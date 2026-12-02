@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -87,6 +88,15 @@ func relayFailureOf(err error) relayFailure {
 	}
 	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, rpc.ErrNotSent) || errors.Is(err, rpc.ErrNotWritten) { // machine_offline or transport proved nothing went out
 		return relayFailedNotNow
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) && re.Code == assistantwire.CodeConversationBusy {
+		var status struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(re.Data, &status) == nil && status.Reason == logicalSwitchingReason {
+			return relayFailedNotNow
+		}
 	}
 	code, coded := relayErrCode(err)
 	switch {

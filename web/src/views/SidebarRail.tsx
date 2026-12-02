@@ -40,6 +40,7 @@ export function CollapseButton({ collapsed, chord, size = "md", onToggle }: { co
       onClick={(e) => (onToggle ?? toggleSidebarColumn)(document.activeElement === e.currentTarget)}
       aria-label={label}
       aria-expanded={!collapsed}
+      data-sidebar-collapse
       title={chord ? `${label} (${formatChord(chord)})` : label}
       className={cx(SIDEBAR_CONTROL, size === "sm" ? "size-7" : "size-8")}
     >
@@ -70,7 +71,7 @@ const RAIL_ITEM = "touch-hit relative flex size-9 shrink-0 items-center justify-
  * the way back is on screen, so the fold can be kept across reloads (lib/layout.ts). The Agents' list and the
  * conversations are what fold away; ⌘K finds any of them.
  */
-export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false }: { route: Route; onSearch: () => void; onNewAgent: () => void; hideCollapse?: boolean }) {
+export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false, onPeek }: { route: Route; onSearch: () => void; onNewAgent: () => void; hideCollapse?: boolean; /** A mouse or a pen came onto it (true) or left it (false): it may unfold over the page (SidebarPeek). */ onPeek?: (on: boolean) => void }) {
   const { phase, online, total, main, more: allMore, sections } = useNavPages();
   // the open sidebar's order, standing up: the assistant, search, the main chat and a new chat, then the pages in the
   // open sidebar's groups, a line between groups (P-D4); a folded group's pages and More wait behind the rail's More
@@ -104,7 +105,7 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false 
     );
   };
   return (
-    <aside data-sidebar-rail className="flex h-full w-full flex-col items-center bg-canvas py-2.5">
+    <aside data-sidebar-rail onPointerEnter={(e) => e.pointerType !== "touch" && onPeek?.(true)} onPointerLeave={() => onPeek?.(false)} className="flex h-full w-full flex-col items-center bg-canvas py-2.5">
       {!hideCollapse && (
         <div data-rail-top-controls className="flex flex-col items-center">
           <CollapseButton collapsed chord={bindings["left-sidebar"]} />

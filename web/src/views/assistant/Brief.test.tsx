@@ -16,7 +16,8 @@ vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../..
 import { FeedLineView } from "./Tasks";
 import { NeedsYouBody } from "./TaskRows";
 import { AcceptRow, meta } from "./Brief";
-import { getState, reset } from "../../lib/store";
+import { getState, putTodo, reset, updateTodoCache } from "../../lib/store";
+import { defaultManager, noteConversation } from "../../lib/manager-choice";
 import { loadPages } from "../../lib/lazy-page";
 import { setAgentOpenMode } from "../../lib/agent-open";
 import { handoffFrom } from "../../lib/handoff";
@@ -238,6 +239,69 @@ describe("a brief item", () => {
     expect(api).toHaveBeenCalledWith("/todos/todo_v1/accept", { method: "POST", json: { asked_at: ASKED } });
     expect(host.querySelector("[data-brief-accepted=accepted]")?.textContent).toBe("已验收");
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "通过")).toBe(false);
+  });
+
+  it.each([200, 409])("keeps a settled round off a fresh mount after HTTP %i, outside the loaded to-dos", async (status) => {
+    const row = { id: "archived", title: "Example", asked_at: ASKED };
+    expect(getState().todos.some((todo) => todo.id === row.id)).toBe(false);
+    draw(item(body({ accept: [row] })));
+    if (status === 409) api.mockRejectedValueOnce(new ApiError(status, "Already handled", {}));
+    await act(async () => [...rows("accept")[0].querySelectorAll("button")].find((b) => b.textContent === t("assistant-brief.accept"))!.click());
+    expect(host.querySelector(`[data-brief-accepted=${status === 200 ? "accepted" : "handled"}]`)).not.toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    draw(item(body({ accept: [{ ...row, handled: true }] })));
+    expect(host.querySelector("[data-brief-accepted=handled]")).not.toBeNull();
+    expect(rows("accept")[0].querySelectorAll("button")).toHaveLength(1);
+    expect(api.mock.calls.filter(([path, opts]) => path.endsWith("/accept") && opts.method === "POST")).toHaveLength(1);
+  });
+
+  it("follows only this manager's current ask and keeps a fresh round on a reopened task actionable", () => {
+    const next = "2026-11-06T01:02:03.123456790Z";
+    const row = { id: "rounds", title: "Example", asked_at: ASKED };
+    const todo: Todo = { ...row, created_at: ASKED, updated_at: ASKED, ask: { asked_at: ASKED, verdict: "Verify" } };
+    const before = getState().todos;
+    const pass = () => rows("accept").map((r) => [...r.querySelectorAll("button")].some((b) => b.textContent === "通过" && !b.disabled));
+    try {
+      act(() => updateTodoCache(() => ({ todos: [{ ...todo, manager: "other", ask: { asked_at: next, verdict: "Verify" } }, todo] })));
+      draw(item(body({ accept: [row, { ...row, asked_at: next }] })));
+      expect(pass()).toEqual([true, true]); // An older list cannot settle the fresh ask.
+      act(() => putTodo({ ...todo, manager: defaultManager(), ask: undefined }));
+      expect(pass()).toEqual([false, true]);
+      act(() => putTodo({ ...todo, manager: defaultManager(), reopened_at: next, ask: { asked_at: next, verdict: "Verify" } }));
+      expect(pass()).toEqual([false, true]);
+    } finally {
+      act(() => updateTodoCache(() => ({ todos: before })));
+    }
+  });
+
+  it("keeps a personal Pass retryable while the final verification write is pending", () => {
+    const row = { id: "verify", title: "Example", asked_at: ASKED };
+    const todo: Todo = { ...row, created_at: ASKED, updated_at: ASKED, supervision: { supervisor: "example", state: "user_check" }, ask: { asked_at: ASKED, verdict: "Verify" } };
+    const before = getState().todos;
+    try {
+      act(() => putTodo(todo, true));
+      draw(item(body({ accept: [row] })));
+      act(() => putTodo({ ...todo, ask: undefined }));
+      expect(host.querySelector("[data-brief-accepted]")).toBeNull();
+    } finally {
+      act(() => updateTodoCache(() => ({ todos: before })));
+    }
+  });
+
+  it("posts a historical round to the manager that supplied its conversation", async () => {
+    const conversation = "other-brief";
+    noteConversation(conversation, "other");
+    try {
+      draw({ ...item(), conversation });
+      await act(async () => [...rows("accept")[0].querySelectorAll("button")].find((b) => b.textContent === t("assistant-brief.accept"))!.click());
+      expect(api).toHaveBeenCalledWith("/todos/todo_v1/accept", {
+        method: "POST", headers: { "X-Persona-Manager": "other" }, json: { asked_at: ASKED },
+      });
+    } finally {
+      noteConversation(conversation, undefined);
+    }
   });
 
   it("says when the decision is recorded for the supervisor because no Agent can take it", async () => {

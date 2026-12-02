@@ -127,6 +127,9 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 			return "", fmt.Errorf("stop: %w", err)
 		}
 		s.logf("agent_interrupt %s on %s (from %s)", short(c.SessionID), am.ID, short(self))
+		if !over && self != "" {
+			s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
+		}
 		stopped = !over && (res.Settled || s.interruptLanded(ctx, am.ID, c.SessionID))
 	}
 	const overSaid = "%s on %s had already ended its turn: nothing was interrupted, and its background work is still running " +
@@ -178,6 +181,9 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 			return "", fmt.Errorf("stopped it, but sending the new instruction failed: %w", err)
 		}
 		return "", err
+	}
+	if self != "" {
+		s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
 	}
 	if t, ok := s.taskOf(ctx, am.ID, c.SessionID); ok && (t.Origin == self || t.Supervision != nil && t.Supervision.Supervisor == self) {
 		// The conversation shows what it told its task, as for agent_send to a task (routed); marked when it cut in, and

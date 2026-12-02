@@ -46,7 +46,8 @@ export function AssistantFace({ session, last }: { session?: Session; last?: Pic
 
 /** The header menu's Persona part: "Details" (the profile), "Knowledge", "Back to main chat", an ordinary conversation's
  *  "Archive" (the sidebar row's action), "Compact context", the main conversation's "Clear context" and "New main chat"
- *  (when the hub can), "Copy info"; `dialogs` goes with them. Empty for an agent. */
+ *  (when the hub can), "Copy info"; `dialogs` goes with them. Empty for an agent. The menu draws them in the phone's
+ *  sections and order (views/agent-menu-layout.ts groupAssistantMenu). */
 const NewMainDialog = lazyDialog(() => import("./NewMainDialog").then((m) => m.NewMainDialog));
 
 export function useAssistantMenu(session: Session | undefined): { items: MenuItem[]; dialogs: React.ReactNode } {
@@ -72,7 +73,7 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
   const cwd = session.cwd || assistant?.cwd || "~/.persona/assistant";
   const title = !isMain && session.title && session.title !== "Claude Code" ? session.title : undefined;
   const items: MenuItem[] = [
-    { key: "profile", label: t("assistant-assistantchat.details"), icon: "info", onSelect: () => navigate({ name: "profile" }) },
+    { key: "profile", label: t("assistant-assistantchat.details"), icon: "person", onSelect: () => navigate({ name: "profile" }) },
     { key: "kb", label: t("assistant-assistantchat.knowledge"), icon: "book", onSelect: () => navigate({ name: "kb" }) },
     ...(assistant?.main && !isMain ? [{ key: "main", label: t("assistant-assistantchat.back_to_main"), icon: "home" as const, onSelect: () => navigate(conversationPage(assistant.main!, assistant.machine_id, shownManager())) }] : []),
     ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [conversationArchiveItem(session)] : []),

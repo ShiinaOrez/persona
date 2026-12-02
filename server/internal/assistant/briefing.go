@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -194,4 +195,47 @@ func (s *Service) briefAsked(f *briefFacts, shown []string) {
 		}
 	}
 	s.saveAcceptLocked(ctx)
+}
+
+// presentBriefAcceptance annotates the response copy of the run's snapshot. Keep unknown
+// sections and row fields intact so that a rolling upgrade can read a newer writer's card.
+func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedItem {
+	var body map[string]json.RawMessage
+	var rows []json.RawMessage
+	if json.Unmarshal(it.Body, &body) != nil || json.Unmarshal(body["accept"], &rows) != nil {
+		return it
+	}
+	changed := false
+	for i, raw := range rows {
+		var row struct {
+			ID      string    `json:"id"`
+			AskedAt time.Time `json:"asked_at"`
+		}
+		if json.Unmarshal(raw, &row) != nil || row.ID == "" || row.AskedAt.IsZero() {
+			continue
+		}
+		a, readable, hasAsk := s.askCopyReadable(row.ID)
+		if !readable {
+			break
+		}
+		if hasAsk && a.AskedAt.Equal(row.AskedAt) {
+			todo, found, err := s.todo(ctx, row.ID)
+			if err != nil {
+				continue
+			}
+			if found && (ownerPassPending(&a, todo) || a.AcceptedAt.IsZero() && acceptRoundWaits(&a, todo, false)) {
+				continue
+			}
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &fields)
+		fields["handled"] = json.RawMessage("true")
+		rows[i], _ = json.Marshal(fields)
+		changed = true
+	}
+	if changed {
+		body["accept"], _ = json.Marshal(rows)
+		it.Body, _ = json.Marshal(body)
+	}
+	return it
 }

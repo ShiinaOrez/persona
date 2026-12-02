@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { MenuItem } from "../ui/menu-model";
-import { groupAgentMenu } from "./agent-menu-layout";
+import { groupAgentMenu, groupAssistantMenu } from "./agent-menu-layout";
 
 const action = (key: string): MenuItem => ({ key, label: key, onSelect: () => {} });
 const keys = (items: MenuItem[]) => items.map((item) => item.key);
@@ -33,4 +33,17 @@ it("keeps a panel's own Delete separate from deleting the Agent chat", () => {
   const children = items[0].children as MenuItem[];
   expect(keys(children)).toEqual(["pane:delete", "delete"]);
   expect(children[0].onSelect).toBe(removeTask.onSelect);
+});
+
+it("lays a Persona conversation's menu out in the phone's sections and order, every item once", () => {
+  // the order the chat builds them in (ChatView `own`, AssistantChat useAssistantMenu)
+  const built = ["profile", "kb", "main", "archive", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "extension-thing"];
+  const items = groupAssistantMenu(built.map(action));
+  expect(keys(items)).toEqual(["kb", "profile", "search", "extension-thing", "main", "cwd", "copyinfo", "sid", "resume", "export", "compact", "info", "rename", "stop", "archive"]);
+  expect(items.filter((item) => item.divider).map((item) => item.key)).toEqual(["cwd", "compact", "info", "archive"]);
+  // the main conversation: no way back, no Archive, its context section whole
+  const main = groupAssistantMenu(["profile", "kb", "compact", "clear", "newmain", "copyinfo", "background-activity", "info", "sid", "cwd"].map(action));
+  expect(keys(main)).toEqual(["kb", "profile", "background-activity", "cwd", "copyinfo", "sid", "compact", "clear", "newmain", "info"]);
+  expect(main.filter((item) => item.divider).map((item) => item.key)).toEqual(["cwd", "compact", "info"]);
+  expect(groupAssistantMenu([])).toEqual([]);
 });

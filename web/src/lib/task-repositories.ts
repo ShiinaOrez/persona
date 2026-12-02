@@ -168,6 +168,33 @@ export function underRepository(identity: RepositoryIdentity, url: unknown): boo
   return !!rest && rest.length <= 512 && parts.length <= 20 && parts.every((part) => /^[A-Za-z0-9._~-]+$/.test(part) && part !== "." && part !== "..");
 }
 
+const GENERIC_LINK_SEGMENTS: ReadonlyArray<readonly [RepositoryLinkKind, string]> = [
+  ["pull_request", "merge_requests"],
+  ["pull_request", "pulls"],
+  ["pull_request", "pull-requests"],
+  ["pull_request", "pull"],
+  ["issue", "issues"],
+];
+const isMergeRequestURL = (provider: string, url: string) => provider === "gitlab" || url.includes("/merge_requests/");
+
+function parseGenericLinkURL(identity: RepositoryIdentity, raw: string): { kind: RepositoryLinkKind; number: string; url: string } | null {
+  if (!raw || raw.length > 2048) return null;
+  let url: URL, base: URL;
+  try { url = new URL(raw); base = new URL(identity.canonical_url); } catch { return null; }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+    || url.search || url.hash || (raw.includes("?") && !url.search)
+    || url.origin !== base.origin) return null;
+  const prefix = `/${identity.path.replace(/^\/+|\/+$/g, "").toLowerCase()}/`;
+  const path = url.pathname.toLowerCase();
+  for (const [kind, segment] of GENERIC_LINK_SEGMENTS) {
+    if (!path.startsWith(prefix + segment + "/")) continue;
+    const number = path.slice(prefix.length + segment.length + 1);
+    if (!number || number.includes("/") || !LINK_NUMBER.test(number)) return null;
+    return { kind, number, url: `${identity.canonical_url}/${segment}/${number}` };
+  }
+  return null;
+}
+
 /**
  * Reads an issue/PR link of a repository from either form the store accepts: a pasted URL (held to the saved identity
  * exactly as `repository.NormalizeLink` does) or a saved kind + number. Null when it does not belong to this repository.
@@ -176,6 +203,7 @@ export function underRepository(identity: RepositoryIdentity, url: unknown): boo
  */
 export function repositoryLinkView(identity: RepositoryIdentity, link: TaskRepositoryLink | RepositoryLinkInput, saved: readonly TaskRepositoryLink[] = []): RepositoryLinkView | null {
   if (isExtensionProvider(identity.provider)) return extensionLinkView(identity, link, saved);
+  if (identity.provider === "git") return genericLinkView(identity, link, saved);
   const segments = LINK_SEGMENTS[identity.provider as keyof typeof LINK_SEGMENTS];
   if (!segments) return null;
   let kind: string | undefined, number: string | undefined;
@@ -214,6 +242,26 @@ export function repositoryLinkView(identity: RepositoryIdentity, link: TaskRepos
   const title = repositoryLinkTitle(link.title);
   return { kind, number, url, label, ...(title ? { title } : {}) };
 }
+function genericLinkView(identity: RepositoryIdentity, link: TaskRepositoryLink | RepositoryLinkInput, saved: readonly TaskRepositoryLink[]): RepositoryLinkView | null {
+  let resolved: { kind: RepositoryLinkKind; number: string; url: string } | null = null;
+  let storedTitle: string | undefined;
+  if ("canonical_url" in link) {
+    if (!validTaskRepositoryLink(identity, link)) return null;
+    resolved = { kind: link.kind, number: link.number, url: link.canonical_url };
+    storedTitle = link.title;
+  } else if (link.url !== undefined) {
+    resolved = parseGenericLinkURL(identity, link.url.trim());
+  } else {
+    const stored = saved.find((value) => value.kind === link.kind && value.number === link.number);
+    if (!stored || !validTaskRepositoryLink(identity, stored)) return null;
+    resolved = { kind: stored.kind, number: stored.number, url: stored.canonical_url };
+    storedTitle = stored.title;
+  }
+  if (!resolved) return null;
+  const label = resolved.kind === "issue" ? `#${resolved.number}` : `${isMergeRequestURL(identity.provider, resolved.url) ? "MR !" : "PR #"}${resolved.number}`;
+  const title = repositoryLinkTitle(link.title ?? storedTitle);
+  return { ...resolved, label, ...(title ? { title } : {}) };
+}
 function extensionLinkView(identity: RepositoryIdentity, link: TaskRepositoryLink | RepositoryLinkInput, saved: readonly TaskRepositoryLink[]): RepositoryLinkView | null {
   let stored: TaskRepositoryLink | undefined;
   if ("canonical_url" in link) stored = link;
@@ -233,6 +281,9 @@ export function validTaskRepositoryLink(identity: RepositoryIdentity, link: Task
   if (!link || !["issue", "pull_request"].includes(link.kind) || typeof link.number !== "string" || !LINK_NUMBER.test(link.number)) return false;
   if (isExtensionProvider(identity.provider)) {
     if (!underRepository(identity, link.canonical_url)) return false;
+  } else if (identity.provider === "git") {
+    const parsed = parseGenericLinkURL(identity, link.canonical_url);
+    if (!parsed || parsed.kind !== link.kind || parsed.number !== link.number || parsed.url !== link.canonical_url) return false;
   } else {
     const segments = LINK_SEGMENTS[identity.provider as keyof typeof LINK_SEGMENTS];
     if (!segments || link.canonical_url !== linkURL(identity, link.kind, link.number)) return false;
@@ -248,7 +299,7 @@ const revision = (n: unknown): n is number => Number.isSafeInteger(n) && (n as n
 export function validRepositoryIdentity(identity: RepositoryIdentity | undefined, includeReferences = false): identity is RepositoryIdentity {
   const extension = !!identity && isExtensionProvider(identity.provider);
   const reference = includeReferences && identity?.provider === "reference";
-  if (!identity || (!extension && !reference && !["github", "gitlab"].includes(identity.provider)) || typeof identity.instance_url !== "string"
+  if (!identity || (!extension && !reference && !["github", "gitlab", "git"].includes(identity.provider)) || typeof identity.instance_url !== "string"
     || typeof identity.path !== "string" || !identity.path || identity.canonical_url !== `${identity.instance_url}/${identity.path}`) return false;
   try {
     const instance = new URL(identity.instance_url);

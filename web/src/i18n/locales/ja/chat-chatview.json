@@ -29,6 +29,7 @@
   "resume_placeholder": "メッセージを送るとコンピューターでこのセッションが再開されます…",
   "agent_placeholder": "今日は何をしましょうか〜",
   "queue_placeholder": "補足（キューに入れて送信）",
+  "queue_placeholder_background": "補足（バックグラウンド完了後に送信）",
   "draft_title": "コンピューターの入力欄に未送信のテキストがあります",
   "not_now": "今は送信しない",
   "clear_and_send": "クリアして送信",

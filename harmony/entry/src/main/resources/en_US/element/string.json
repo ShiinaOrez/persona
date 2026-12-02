@@ -12275,6 +12275,78 @@
     {
       "name": "devices_this",
       "value": "This device"
+    },
+    {
+      "name": "hub_unreachable",
+      "value": "Couldn’t reach the Hub. Check that it is running and that this phone can reach its address."
+    },
+    {
+      "name": "hub_tour_title",
+      "value": "Persona walkthrough"
+    },
+    {
+      "name": "hub_tour_play",
+      "value": "Play walkthrough"
+    },
+    {
+      "name": "hub_tour_pause",
+      "value": "Pause"
+    },
+    {
+      "name": "hub_tour_try",
+      "value": "Try the interactive demo"
+    },
+    {
+      "name": "hub_tour_note",
+      "value": "12-second silent tour of the machine list, agent details and pairing approval."
+    },
+    {
+      "name": "hub_tour_error",
+      "value": "The video could not play. You can still explore the interactive demo."
+    },
+    {
+      "name": "workspace_local_name",
+      "value": "Name on this phone. Leave blank to use the Hub name."
+    },
+    {
+      "name": "machine_rename",
+      "value": "Rename Computer"
+    },
+    {
+      "name": "machine_rename_hint",
+      "value": "Visible to devices on this Hub. Leave blank to use the computer ID."
+    },
+    {
+      "name": "machine_name_invalid",
+      "value": "Use up to 40 characters without control characters."
+    },
+    {
+      "name": "machine_rename_forbidden",
+      "value": "This device does not have permission to rename computers."
+    },
+    {
+      "name": "workspace_disconnected",
+      "value": "Not connected"
+    },
+    {
+      "name": "workspace_pair_again",
+      "value": "Pairing required"
+    },
+    {
+      "name": "workspace_pair_action",
+      "value": "Pair Again"
+    },
+    {
+      "name": "machine_admin_remove",
+      "value": "Remove in Hub Admin…"
+    },
+    {
+      "name": "machine_admin_unavailable",
+      "value": "Could not open the Hub admin page."
+    },
+    {
+      "name": "machine_admin_root",
+      "value": "Open the admin page at the Hub’s direct address to remove this computer."
     }
   ]
 }

@@ -103,6 +103,87 @@ func TestTaskRepositoryOwnershipPreservesExplicitReference(t *testing.T) {
 	}
 }
 
+func TestReportedRuntimeDeliveryPRAcceptsMultiHostAndExtensionLinks(t *testing.T) {
+	ctx := t.Context()
+	st := repositorystore.New(todoTestDB(t))
+	s, f := newQuietServiceOn(t, st)
+	todo := agentTask(t, s, f)
+	a := todo.Agents[0]
+
+	const (
+		genericDelivery = "https://git.example.com/team/app/merge_requests/2466"
+		genericRef      = "https://git.example.com/team/app/merge_requests/881"
+		gitlabDelivery  = "https://gitlab.example.com/group/sub/app/-/merge_requests/42"
+		giteaDelivery   = "https://codeberg.org/team/app/pulls/17"
+		bbDelivery      = "https://bitbucket.org/workspace/app/pull-requests/9"
+		extDelivery     = "https://code.acme.test/team/app/reviews/12"
+		extRef          = "https://code.acme.test/team/app/reviews/13"
+	)
+	extIdentity := repository.Identity{
+		Provider:     "ext:acme-code/acme",
+		InstanceURL:  "https://code.acme.test",
+		Path:         "team/app",
+		CanonicalURL: "https://code.acme.test/team/app",
+	}
+	extSource := repository.SourceSnapshot{Identity: extIdentity, CloneURL: extIdentity.CanonicalURL, ProviderName: "Acme Code"}
+	if _, _, err := st.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{
+		{URL: genericDelivery, Role: repository.LinkRoleDelivery},
+		{URL: genericRef, Role: repository.LinkRoleReference},
+		{URL: gitlabDelivery, Role: repository.LinkRoleDelivery},
+		{URL: giteaDelivery, Role: repository.LinkRoleDelivery},
+		{URL: bbDelivery, Role: repository.LinkRoleDelivery},
+		{
+			URL:  extDelivery,
+			Role: repository.LinkRoleDelivery,
+			Resolved: &repository.ResolvedLink{
+				Source: extSource,
+				Link:   repository.TaskLink{Kind: "pull_request", Number: "12", CanonicalURL: extDelivery},
+			},
+		},
+		{
+			URL:  extRef,
+			Role: repository.LinkRoleReference,
+			Resolved: &repository.ResolvedLink{
+				Source: extSource,
+				Link:   repository.TaskLink{Kind: "pull_request", Number: "13", CanonicalURL: extRef},
+			},
+		},
+	}, "explicit"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{genericDelivery, genericDelivery},
+		{"https://Git.Example.com/Team/App/merge_requests/2466", genericDelivery},
+		{gitlabDelivery, gitlabDelivery},
+		{giteaDelivery, giteaDelivery},
+		{bbDelivery, bbDelivery},
+		{extDelivery, extDelivery},
+	} {
+		got, err := s.reportedRuntimeDeliveryPR(ctx, todo, a.MachineID, a.SessionID, tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("reportedRuntimeDeliveryPR(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, refURL := range []string{genericRef, extRef} {
+		if _, err := s.reportedRuntimeDeliveryPR(ctx, todo, a.MachineID, a.SessionID, refURL); err == nil || !strings.Contains(err.Error(), "reference") {
+			t.Errorf("reportedRuntimeDeliveryPR(%q) = %v, want reference refusal", refURL, err)
+		}
+	}
+	for _, bad := range []string{
+		"not-a-url",
+		"https://git.example.com/team/app/issues/1",
+		"https://git.example.com/team/app/merge_requests/2466?token=secret",
+	} {
+		if _, err := s.reportedRuntimeDeliveryPR(ctx, todo, a.MachineID, a.SessionID, bad); err == nil || !strings.Contains(err.Error(), "full pull request URL") {
+			t.Errorf("reportedRuntimeDeliveryPR(%q) = %v, want full pull request URL error", bad, err)
+		}
+	}
+}
+
 func TestTaskRepositoryOwnershipRequiresIndependentPublishedHead(t *testing.T) {
 	for _, name := range []string{"owned", "own push", "wrong push branch", "other author", "other branch", "unpushed commit", "other PR", "old node", "unavailable"} {
 		t.Run(name, func(t *testing.T) {

@@ -6,7 +6,7 @@
 import { t } from "../i18n";
 import { backgroundWaiting, stateOf } from "./format";
 import { took } from "./tasks";
-import type { Session, Workflow, WorkflowAgent, WorkflowPhaseStats } from "./types";
+import type { AgentState, Session, Workflow, WorkflowAgent, WorkflowPhaseStats } from "./types";
 import type { AgentStatus } from "./work-groups";
 
 export type WorkflowStatus = "running" | "completed" | "failed" | "killed" | "stalled";
@@ -453,6 +453,34 @@ export function backgroundCommandLine(s: Session | undefined): WaitLine | null {
   const tasks = backgroundCommands(s);
   const line = commandLine(tasks, tasks[0]?.started_at);
   return s.background_stalled_since && !s.background_waiting ? { ...line, stalled: s.background_stalled_since } : line;
+}
+
+const TERMINAL_TASK_STATUSES = new Set(["completed", "ended", "done", "failed", "killed", "stopped"]);
+
+export interface HeldBackgroundInput {
+  state: AgentState;
+  backgroundEnded: boolean;
+  streaming: boolean;
+  outgoing: boolean;
+  awaiting: boolean;
+  replyFinished: boolean;
+}
+
+/** Running shell/monitor background commands still open (no terminal status or ended_at). */
+export function activeBackgroundCommands(s: Session | undefined): NonNullable<Session["background"]> {
+  if (!s) return [];
+  return backgroundCommands(s).filter((b) => (!b.status || !TERMINAL_TASK_STATUSES.has(b.status)) && !b.ended_at);
+}
+
+/** Running shell/monitor background commands still holding an open foreground turn after the reply is written. */
+export function heldBackgroundCommands(
+  s: Session | undefined,
+  active: HeldBackgroundInput,
+): NonNullable<Session["background"]> {
+  if (!s || active.state !== "working" || active.backgroundEnded || active.streaming || active.outgoing || active.awaiting || !active.replyFinished) {
+    return [];
+  }
+  return activeBackgroundCommands(s);
 }
 
 /** The hub says the agent's turn is over and a workflow it launched keeps it working: the chat draws that turn finished. */

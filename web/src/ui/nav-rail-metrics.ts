@@ -1,4 +1,4 @@
-// Shared geometry and timing for the chat's left-gutter user-input navigator.
+// Shared geometry and timing for the chat's right-gutter user-input navigator.
 export const NAV_RAIL_METRICS = {
   padding: 24,
   activeOffset: 40,

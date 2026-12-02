@@ -30,13 +30,19 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 		}
 		return ContextResult{}
 	}
+	firstAfterClear, _ := ctx.Value(directionClearFirstTurnKey{}).(bool)
 	if p.RecoveryOnly {
+		if firstAfterClear {
+			return ContextResult{}
+		}
 		return s.compactRecoveryContext(ctx, p)
 	}
 	background := s.isBackgroundSession(ctx, p.SessionID)
 	snapshot := ""
 	cleanRound := s.cleanRoundSession(p.SessionID)
-	if !cleanRound { // a granted schedule's round reads nothing from outside (schedule_grant.go)
+	if firstAfterClear {
+		snapshot = s.directionClearSnapshot(ctx, p.MachineID, p.SessionID)
+	} else if !cleanRound { // a granted schedule's round reads nothing from outside (schedule_grant.go)
 		if track, suppressMain := s.contextTrack(ctx, p, background); track != "" || suppressMain {
 			// a conversation in a track other than the main space: its own short context, not the snapshot (space_context.go)
 			text := ""
@@ -85,7 +91,22 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			text = strings.TrimRight(text, "\n") + "\n\n" + q
 		}
 	}
+	if firstAfterClear {
+		return ContextResult{Text: text, CompactInstructions: prompts.RenderCompactInstructions(answerLanguage(s.hello(ctx).Locale))}
+	}
 	return s.contextResult(ctx, p, text, c.BackgroundStarted, cleanRound)
+}
+
+func (s *Service) directionClearSnapshot(ctx context.Context, machine, session string) string {
+	loc := s.location(ctx)
+	web := s.webBase(ctx)
+	open, total := s.snapshotOpenTodos(ctx, web)
+	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true,
+		Tasks: s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
+	text := fitSnapshot(scopeSnapshot(snapshot, session))
+	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
+	text = appendSnapshotSection(text, s.leaderRulebooksSection(ctx, machine, session))
+	return appendSnapshotSection(text, s.leaderDecisionsSection(ctx, machine, session))
 }
 
 // contextResult is Context's answer with text as its <persona-context> text: with the view errors to report, the

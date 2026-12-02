@@ -38,9 +38,27 @@ func TestTaskPushThroughTheApp(t *testing.T) {
 		return task.Push
 	}
 
-	plain := created(do("POST", "/api/v1/assistant/tasks", `{"title":"早报","prompt":"给我早报","repeat":"daily","time":"09:00","enabled":true}`))
+	// New recurring tasks created without push default to asked (#21109); explicit push "" pushes every run;
+	// new one-shot tasks without push still push every run.
+	plain := created(do("POST", "/api/v1/assistant/tasks", `{"title":"早报","prompt":"给我早报","repeat":"daily","time":"09:00","enabled":true,"push":""}`))
 	if plain.Push != pushEvery {
-		t.Fatalf("a task created without push pushes every run: %+v", plain)
+		t.Fatalf("a daily task created with explicit push \"\" pushes every run: %+v", plain)
+	}
+	dailyDefault := created(do("POST", "/api/v1/assistant/tasks", `{"title":"每日巡检","prompt":"有异常才提醒","repeat":"daily","time":"10:00","enabled":true}`))
+	if dailyDefault.Push != pushAsked {
+		t.Fatalf("a daily task created without push defaults to asked: %+v", dailyDefault)
+	}
+	intervalDefault := created(do("POST", "/api/v1/assistant/tasks", `{"title":"间隔巡检","prompt":"检查状态","repeat":"interval","every_minutes":15,"enabled":true}`))
+	if intervalDefault.Push != pushAsked {
+		t.Fatalf("an interval task created without push defaults to asked: %+v", intervalDefault)
+	}
+	cronDefault := created(do("POST", "/api/v1/assistant/tasks", `{"title":"定时巡检","prompt":"检查状态","repeat":"cron","cron":"0 9 * * 1-5","enabled":true}`))
+	if cronDefault.Push != pushAsked {
+		t.Fatalf("a cron task created without push defaults to asked: %+v", cronDefault)
+	}
+	onceDefault := created(do("POST", "/api/v1/assistant/tasks", `{"title":"喝水","prompt":"提醒我喝水","repeat":"once","at":"2099-01-01T09:00:00Z","enabled":true}`))
+	if onceDefault.Push != pushEvery {
+		t.Fatalf("a one-shot task created without push still pushes every run: %+v", onceDefault)
 	}
 	mail := created(do("POST", "/api/v1/assistant/tasks", `{"title":"新邮件","prompt":"看看邮箱","repeat":"interval","every_minutes":5,"enabled":true,"push":"asked"}`))
 	if mail.Push != pushAsked || !strings.Contains(do("GET", "/api/v1/assistant/tasks", "").Body.String(), `"push":"asked"`) {
@@ -76,9 +94,9 @@ func TestTaskPushThroughTheApp(t *testing.T) {
 	}
 }
 
-// The scheduling tools take push: "asked" for a task that watches something, "every" to go back; left out, a new task
-// pushes every run and an existing one keeps what it had. Changing push alone does not turn a follow-up into a daily
-// routine.
+// The scheduling tools default new recurring tasks (every, cron, daily routine) to push: "asked" when push is
+// omitted, keep one-shot follow-ups pushing every run, accept explicit push: "every" / "asked", and preserve
+// an existing task's push when omitted. Changing push alone does not turn a follow-up into a daily routine.
 func TestScheduleToolsTakePush(t *testing.T) {
 	h := newStorelessService(t, newFakeHub().withMachine())
 	ctx := context.Background()
@@ -178,6 +196,210 @@ func TestScheduleToolsTakePush(t *testing.T) {
 	for _, l := range strings.Split(list, "\n") {
 		if strings.Contains(l, rt.ID) && strings.Contains(l, "notify_user") {
 			t.Fatalf("a task that pushes every run is listed plainly: %s", l)
+		}
+	}
+}
+
+// New recurring tasks (every, cron, daily routine) created without push default to asked (#21109);
+// one-shot follow-ups keep pushing every run, and explicit push: "every" still overrides the default.
+func TestNewRecurringTasksDefaultToPushAsked(t *testing.T) {
+	h := newStorelessService(t, newFakeHub().withMachine())
+	ctx := context.Background()
+	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main", "server" })
+	tool := func(session, name string, args map[string]any) string {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		out, err := h.runTool(ctx, "server", session, name, raw)
+		if err != nil {
+			t.Fatalf("%s(%v): %v", name, args, err)
+		}
+		return out
+	}
+	byTitle := func(title string) Task {
+		t.Helper()
+		sc := h.loadSchedule(ctx)
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		for _, task := range sc.tasks {
+			if task.Title == title {
+				return task
+			}
+		}
+		t.Fatalf("task %q not found", title)
+		return Task{}
+	}
+
+	// Omitted push on recurring tasks defaults to asked.
+	out := tool("main", "schedule_followup", map[string]any{"title": "every-default", "prompt": "巡检", "every": "30m"})
+	if !strings.Contains(out, "notify_user") {
+		t.Fatalf("every without push should explain notify_user: %q", out)
+	}
+	if got := byTitle("every-default"); got.Repeat != repeatInterval || got.Push != pushAsked || got.SessionID != "" {
+		t.Fatalf("every without push: %+v", got)
+	}
+
+	out = tool("main", "schedule_followup", map[string]any{"title": "cron-default", "prompt": "巡检", "cron": "0 9 * * 1-5"})
+	if !strings.Contains(out, "notify_user") {
+		t.Fatalf("cron without push should explain notify_user: %q", out)
+	}
+	if got := byTitle("cron-default"); got.Repeat != repeatCron || got.Push != pushAsked || got.SessionID != "" {
+		t.Fatalf("cron without push: %+v", got)
+	}
+
+	out = tool("main", "schedule_routine", map[string]any{"title": "daily-default", "prompt": "巡检", "time": "09:00"})
+	if !strings.Contains(out, "notify_user") {
+		t.Fatalf("daily routine without push should explain notify_user: %q", out)
+	}
+	if got := byTitle("daily-default"); got.Repeat != repeatDaily || got.Push != pushAsked {
+		t.Fatalf("daily routine without push: %+v", got)
+	}
+
+	out = tool("main", "schedule_routine", map[string]any{"title": "routine-cron-default", "prompt": "巡检", "cron": "0 10 * * 1-5"})
+	if !strings.Contains(out, "notify_user") {
+		t.Fatalf("cron routine without push should explain notify_user: %q", out)
+	}
+	if got := byTitle("routine-cron-default"); got.Repeat != repeatCron || got.Push != pushAsked {
+		t.Fatalf("cron routine without push: %+v", got)
+	}
+
+	// One-shot follow-up without push keeps every-run push.
+	out = tool("main", "schedule_followup", map[string]any{"title": "once-default", "prompt": "提醒开会", "at": "30m"})
+	if strings.Contains(out, "notify_user") {
+		t.Fatalf("one-shot without push should push every run: %q", out)
+	}
+	if got := byTitle("once-default"); got.Repeat != repeatOnce || got.Push != pushEvery || got.SessionID != "main" {
+		t.Fatalf("one-shot without push: %+v", got)
+	}
+
+	// Explicit push: "every" overrides the new recurring default on all recurring paths.
+	out = tool("main", "schedule_followup", map[string]any{"title": "every-explicit", "prompt": "报进度", "every": "1h", "push": "every"})
+	if strings.Contains(out, "notify_user") {
+		t.Fatalf("every with push=every should push every run: %q", out)
+	}
+	if got := byTitle("every-explicit"); got.Repeat != repeatInterval || got.Push != pushEvery {
+		t.Fatalf("every with push=every: %+v", got)
+	}
+
+	out = tool("main", "schedule_followup", map[string]any{"title": "cron-explicit", "prompt": "周报", "cron": "0 17 * * 5", "push": "every"})
+	if strings.Contains(out, "notify_user") {
+		t.Fatalf("cron with push=every should push every run: %q", out)
+	}
+	if got := byTitle("cron-explicit"); got.Repeat != repeatCron || got.Push != pushEvery {
+		t.Fatalf("cron with push=every: %+v", got)
+	}
+
+	out = tool("main", "schedule_routine", map[string]any{"title": "daily-explicit", "prompt": "早报", "time": "08:30", "push": "every"})
+	if strings.Contains(out, "notify_user") {
+		t.Fatalf("daily routine with push=every should push every run: %q", out)
+	}
+	if got := byTitle("daily-explicit"); got.Repeat != repeatDaily || got.Push != pushEvery {
+		t.Fatalf("daily routine with push=every: %+v", got)
+	}
+}
+
+// Existing stored tasks — including recurring tasks persisted without any "push" JSON field — must keep their
+// every-run push behavior unchanged across load, views, completion gating, schedule_routine edits, PUT edits,
+// legacy routines PUT, and scheduleOwn reschedules (#21109). Built-in default morning/evening briefings also
+// keep pushing every run.
+func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
+	ctx := context.Background()
+	n := newFakeHub().withMachine()
+	st := &memStore{vals: map[string][]byte{
+		// Stored JSON intentionally omits the "push" key on daily, interval, and cron tasks (and has one explicit "asked").
+		tasksKey: []byte(`[
+			{"id":"legacy_daily","title":"旧早报","prompt":"给我早报","repeat":"daily","time":"09:00","enabled":true,"run_machine_id":"server","run_session_id":"own-legacy-daily"},
+			{"id":"legacy_interval","title":"旧巡检","prompt":"查一下","repeat":"interval","every_minutes":30,"at":"2099-01-01T09:00:00Z","enabled":true,"run_machine_id":"server","run_session_id":"own-legacy-interval"},
+			{"id":"legacy_cron","title":"旧周报","prompt":"写周报","repeat":"cron","cron":"0 17 * * 5","enabled":true,"run_machine_id":"server","run_session_id":"own-legacy-cron"},
+			{"id":"legacy_asked","title":"旧静默","prompt":"盯邮箱","repeat":"interval","every_minutes":10,"at":"2099-01-01T09:00:00Z","enabled":true,"push":"asked","run_machine_id":"server","run_session_id":"own-legacy-asked"}
+		]`),
+	}}
+	h := newServiceOn(t, n, st)
+	setSettings(t, h, func(v *Settings) { v.Main, v.MachineID = "main-1", "server" })
+
+	// 1. Loaded tasks without a stored "push" field read as pushEvery (""), NOT pushAsked.
+	for _, id := range []string{"legacy_daily", "legacy_interval", "legacy_cron"} {
+		got, ok := taskByID(h, id)
+		if !ok {
+			t.Fatalf("missing task %s", id)
+		}
+		if got.Push != pushEvery || got.pushesOnlyAsked() {
+			t.Fatalf("stored %s without push field turned into %q", id, got.Push)
+		}
+	}
+	if got, ok := taskByID(h, "legacy_asked"); !ok || got.Push != pushAsked {
+		t.Fatalf("stored legacy_asked lost push=asked: %+v", got)
+	}
+
+	// 2. Completion push / mirror gating keeps pushing legacy tasks without "push", while legacy_asked stays quiet.
+	for _, sid := range []string{"own-legacy-daily", "own-legacy-interval", "own-legacy-cron"} {
+		sess := proto.Session{SessionID: sid, Status: proto.StatusDone, Assistant: true, LastText: "结果好了。"}
+		n.setSessions("server", sess)
+		if h.quietTaskOwnFinish(ctx, sess) || h.quietTaskTurn(ctx, "server", sid) {
+			t.Fatalf("legacy task %s without push field must not be suppressed", sid)
+		}
+	}
+	askedSess := proto.Session{SessionID: "own-legacy-asked", Status: proto.StatusDone, Assistant: true, LastText: "没有新邮件。"}
+	n.setSessions("server", askedSess)
+	if !h.quietTaskOwnFinish(ctx, askedSess) || !h.quietTaskTurn(ctx, "server", "own-legacy-asked") {
+		t.Fatal("legacy_asked should remain quiet")
+	}
+
+	// 3. TaskViews preserve empty Push on legacy tasks.
+	views := h.taskViews(ctx)
+	for _, v := range views {
+		if strings.HasPrefix(v.ID, "legacy_") && v.ID != "legacy_asked" && v.Push != pushEvery {
+			t.Fatalf("taskView %s push = %q, want %q", v.ID, v.Push, pushEvery)
+		}
+	}
+
+	// 4. Editing a legacy task via schedule_routine (with id, omitting push) keeps pushEvery.
+	raw, _ := json.Marshal(map[string]any{"id": "legacy_daily", "time": "09:30"})
+	if _, err := h.runTool(ctx, "server", "main-1", "schedule_routine", raw); err != nil {
+		t.Fatalf("schedule_routine edit legacy_daily: %v", err)
+	}
+	if got, _ := taskByID(h, "legacy_daily"); got.Push != pushEvery || got.Time != "09:30" {
+		t.Fatalf("schedule_routine edit without push changed legacy_daily push: %+v", got)
+	}
+
+	// 5. Editing a legacy task via PUT /api/v1/assistant/tasks/{id} omitting push keeps pushEvery.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/v1/assistant/tasks/legacy_cron", strings.NewReader(
+		`{"title":"旧周报","prompt":"写周报 v2","repeat":"cron","cron":"0 17 * * 5","enabled":true}`)))
+	if rec.Code != 200 {
+		t.Fatalf("PUT legacy_cron: %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := taskByID(h, "legacy_cron"); got.Push != pushEvery {
+		t.Fatalf("PUT without push changed legacy_cron push: %+v", got)
+	}
+
+	// 6. Legacy PUT /api/v1/assistant/routines keeps pushEvery on legacy_daily.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("PUT", "/api/v1/assistant/routines", strings.NewReader(
+		`{"routines":[{"id":"legacy_daily","title":"旧早报","prompt":"给我早报","time":"09:15","enabled":true}]}`)))
+	if rec.Code != 200 {
+		t.Fatalf("PUT routines: %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := taskByID(h, "legacy_daily"); got.Push != pushEvery || got.Time != "09:15" {
+		t.Fatalf("legacy routines PUT changed legacy_daily push: %+v", got)
+	}
+
+	// 7. Rescheduling an existing interval task via scheduleOwn without push keeps pushEvery.
+	sc := h.loadSchedule(ctx)
+	sc.mu.Lock()
+	sc.runs = append(sc.runs, ScheduleRun{RefID: "legacy_interval", SessionID: "own-legacy-interval", Status: runOK})
+	sc.mu.Unlock()
+	raw, _ = json.Marshal(map[string]any{"title": "旧巡检", "prompt": "查一下 v2", "every": "30m"})
+	if _, err := h.runTool(ctx, "server", "own-legacy-interval", "schedule_followup", raw); err != nil {
+		t.Fatalf("scheduleOwn legacy_interval: %v", err)
+	}
+	if got, _ := taskByID(h, "legacy_interval"); got.Push != pushEvery {
+		t.Fatalf("scheduleOwn without push changed legacy_interval push: %+v", got)
+	}
+
+	// 8. Built-in default morning/evening briefings still push every run.
+	for _, def := range tasksFrom(defaultRoutines("zh-Hans"), nil) {
+		if def.Push != pushEvery {
+			t.Fatalf("default routine %s push = %q, want %q", def.ID, def.Push, pushEvery)
 		}
 	}
 }

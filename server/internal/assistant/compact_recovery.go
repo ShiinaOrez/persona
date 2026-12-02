@@ -289,8 +289,9 @@ type compactRecoveryCache struct {
 	busy    map[[2]string]bool
 }
 type compactRecoveryCached struct {
-	data compactRecoveryData
-	at   time.Time
+	data  compactRecoveryData
+	at    time.Time
+	epoch int64
 }
 
 func (s *Service) prepareCompactRecovery(ctx context.Context, p ContextParams) {
@@ -298,6 +299,7 @@ func (s *Service) prepareCompactRecovery(ctx context.Context, p ContextParams) {
 		return
 	}
 	key := [2]string{p.MachineID, p.SessionID}
+	caller, _ := ctx.Value(logicalAuthenticatedKey{}).(logicalAuthenticated)
 	c := &s.compactRecovery
 	c.mu.Lock()
 	if c.busy[key] {
@@ -322,7 +324,7 @@ func (s *Service) prepareCompactRecovery(ctx context.Context, p ContextParams) {
 		if c.entries == nil || len(c.entries) >= 512 {
 			c.entries = map[[2]string]compactRecoveryCached{}
 		}
-		c.entries[key] = compactRecoveryCached{data: data, at: time.Now()}
+		c.entries[key] = compactRecoveryCached{data: data, at: time.Now(), epoch: caller.Epoch}
 	}()
 }
 
@@ -341,7 +343,8 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 		c.mu.Lock()
 		entry, ok := c.entries[[2]string{p.MachineID, p.SessionID}]
 		c.mu.Unlock()
-		if ok && time.Since(entry.at) < 2*time.Minute {
+		caller, _ := ctx.Value(logicalAuthenticatedKey{}).(logicalAuthenticated)
+		if ok && entry.epoch == caller.Epoch && time.Since(entry.at) < 2*time.Minute {
 			data = entry.data
 			cached = true
 		}

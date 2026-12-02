@@ -20,6 +20,7 @@
   "cmd_clear_confirm": "确定清空此 Agent 的对话？之前的上下文将不会保留。",
   "replaced": "已替换输入框中的内容",
   "undo": "撤销",
+  "comment_removed": "已删除评论 {n}",
   "file_too_large": "文件过大（上限 200 MB）",
   "upload_failed": "上传失败：{error}",
   "suggestion": "{suggestion}（Tab 填入）",

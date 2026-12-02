@@ -138,6 +138,10 @@ func (s *Service) askedInSnapshot(ctx context.Context) map[string]bool {
 // snapshotTasks are the open todos plus recent conversation tasks that have ended, the highest-priority first: all of
 // them (scopeSnapshot shows a conversation the first snapshotTaskLimit of its own).
 func (s *Service) snapshotTasks(ctx context.Context, web string) []prompts.SnapshotTask {
+	return s.snapshotTasksIncludingRecent(ctx, web, true)
+}
+
+func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, includeRecent bool) []prompts.SnapshotTask {
 	var list []Todo
 	if s.ensureTodosLoaded(ctx) != nil {
 		return nil
@@ -149,7 +153,7 @@ func (s *Service) snapshotTasks(ctx context.Context, web string) []prompts.Snaps
 		if asked[t.ID] {
 			continue // questions have their own line in the snapshot
 		}
-		if t.DoneAt == nil || (t.Origin != "" && time.Since(*t.DoneAt) < 24*time.Hour && time.Since(t.UpdatedAt) < 7*24*time.Hour) {
+		if t.DoneAt == nil || (includeRecent && t.Origin != "" && time.Since(*t.DoneAt) < 24*time.Hour && time.Since(t.UpdatedAt) < 7*24*time.Hour) {
 			list = append(list, t)
 		}
 	}

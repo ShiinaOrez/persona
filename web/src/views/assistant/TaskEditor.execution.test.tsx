@@ -36,7 +36,7 @@ const click=async(label:string)=>{
 beforeEach(()=>{
  resetManagerChoice();setRosterDefault('assistant');
  writes=[];reject=false;catalog='available';onSaved.mockClear();onClose.mockClear();
- saved={...blankTask(),id:'job',title:'Check files',prompt:'Summarize files',model_revision:0};
+ saved={...blankTask(),id:'job',title:'Check files',prompt:'Summarize files',push:undefined,model_revision:0};
  Object.assign(getState(),{features:['task_execution'],machines:[{id:'box',name:'Computer',online:true}]});
  vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
   const path=String(input);

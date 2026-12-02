@@ -483,14 +483,22 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 		return "", fmt.Errorf("interaction %s expired", ix.ID)
 	}
 	if approval {
-		return s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
+		out, err := s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
+		if err == nil && self != "" {
+			s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
+		}
+		return out, err
 	}
 	rawAnswers, err := interactionAnswerRaw(ix, a.Answers, a.AnswerItems)
 	if err != nil {
 		return "", err
 	}
 	if ix.Kind == proto.IxScreen {
-		return s.answerScreenCard(ctx, self, ix, rawAnswers, a.Allow, a.Reason)
+		out, err := s.answerScreenCard(ctx, self, ix, rawAnswers, a.Allow, a.Reason)
+		if err == nil && self != "" {
+			s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
+		}
+		return out, err
 	}
 	answers, err := interactionAnswers(ix, rawAnswers)
 	if err != nil {
@@ -508,6 +516,9 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	}
 	if !res.OK {
 		return "", interactionEnded(ix.ID, res.Status)
+	}
+	if self != "" {
+		s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
 	}
 	if res.Status == proto.AnswerQueued {
 		return "The answer is queued and will be delivered when the Agent can receive it.", nil

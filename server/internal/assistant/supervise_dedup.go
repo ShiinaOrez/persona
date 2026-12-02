@@ -288,7 +288,7 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 		if hasTodoDelivery(g) {
 			continue
 		}
-		stable := g.TaskResultID != "" || g.Kind == sigAdmissionWait || g.Kind == sigPRConflict || g.Kind == sigDraftPR || g.Kind == sigPRMerged || g.Kind == sigNeedsUserExternalInfo || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
+		stable := g.TaskResultID != "" || g.Kind == sigAdmissionWait || g.Kind == sigAgentSendReplies || g.Kind == sigPRConflict || g.Kind == sigDraftPR || g.Kind == sigPRMerged || g.Kind == sigNeedsUserExternalInfo || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
 			g.Kind == sigTodoReady || g.todoV2Wake() || g.Kind == sigInbox && g.Inbox != nil && g.Inbox.ToAgent == "unhandled" || g.inboxForwardFailed()
 		if !stable {
 			// Unmarked legacy deliveries retain their established acknowledgment path.
@@ -462,7 +462,8 @@ func (s *Service) clearTaskBoundSignalDedup(ctx context.Context, todoID, kind st
 }
 
 // retractSuperviseSignal removes a superseded generation. An empty key looks for a stale pending wake under the
-// same id, such as one restored after a restart. A completion of the expanded batch can already be pending there.
+// same id, such as one restored after a restart or still waiting in durable SupervisePending before restore runs.
+// A completion of the expanded batch can already be pending there.
 func (s *Service) retractSuperviseSignal(g superviseSignal) {
 	b := &s.supervise
 	b.mu.Lock()
@@ -470,25 +471,23 @@ func (s *Service) retractSuperviseSignal(g superviseSignal) {
 	id := g.id()
 	cur, pending := b.pending[id]
 	if g.Key == "" {
-		if !pending || s.agentSendReplyWakeCurrent(cur) {
+		if pending {
+			if s.agentSendReplyWakeCurrent(cur) {
+				return
+			}
+			g.Key = cur.Key
+		} else {
+			if old, removed, ok := s.retractStaleSupervisePending(id); !ok {
+				s.logf("supervise: could not retract superseded %s signal", g.Kind)
+			} else if removed {
+				b.forgetToldLocked(old)
+			}
 			return
 		}
-		g.Key = cur.Key
 	}
 	if pending && cur.Key == g.Key {
 		delete(b.pending, id)
-		if to := cur.batchTo; to != "" {
-			held := false
-			for _, other := range b.pending {
-				if other.batchTo == to {
-					held = true
-					break
-				}
-			}
-			if !held {
-				delete(b.batch, to)
-			}
-		}
+		clearEmptyBatchBucketLocked(b, cur.batchTo)
 	}
 	b.forgetToldLocked(g)
 	if !s.updateSupervisePending(func(pending map[string]superviseSignal) {
@@ -496,6 +495,31 @@ func (s *Service) retractSuperviseSignal(g superviseSignal) {
 	}) {
 		s.logf("supervise: could not retract superseded %s signal", g.Kind)
 	}
+}
+
+func (s *Service) retractStaleSupervisePending(id string) (superviseSignal, bool, bool) {
+	r := &s.relays
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !s.relayLocked(context.Background()) {
+		return superviseSignal{}, false, false
+	}
+	cur, ok := r.st.SupervisePending[id]
+	if !ok || s.agentSendReplyWakeCurrent(cur) {
+		return superviseSignal{}, false, true
+	}
+	previous := maps.Clone(r.st.SupervisePending)
+	next := maps.Clone(previous)
+	ackSupervisePendingLocked(next, []superviseSignal{cur})
+	if len(next) == 0 {
+		next = nil
+	}
+	r.st.SupervisePending = next
+	if err := s.saveRelayLocked(); err != nil {
+		r.st.SupervisePending = previous
+		return superviseSignal{}, false, false
+	}
+	return cur, true, true
 }
 
 func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {

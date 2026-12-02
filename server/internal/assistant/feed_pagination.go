@@ -15,12 +15,14 @@ import (
 var errFeedCursor = errors.New("invalid feed cursor")
 
 type feedCursor struct {
-	Version      int       `json:"version"`
-	Conversation string    `json:"conversation"`
-	Since        time.Time `json:"since"`
-	Until        time.Time `json:"until"`
-	AfterAt      time.Time `json:"after_at"`
-	AfterID      string    `json:"after_id"`
+	Version      int        `json:"version"`
+	Conversation string     `json:"conversation"`
+	Since        time.Time  `json:"since"`
+	Until        time.Time  `json:"until"`
+	AfterAt      time.Time  `json:"after_at"`
+	AfterID      string     `json:"after_id"`
+	ClearAt      *time.Time `json:"clear_at,omitempty"`
+	BeforeClear  bool       `json:"before_clear,omitempty"`
 }
 
 func parseFeedCursor(raw, conversation string) (feedCursor, error) {
@@ -49,15 +51,52 @@ func inFeedWindow(it FeedItem, c feedCursor, plan *TaskPlan) bool {
 		(within(cardSentAt(it)) || within(cardChangedAt(it))))
 }
 
+type feedClearWindow struct {
+	at     *time.Time
+	before bool
+}
+
+type feedClearWindowKey struct{}
+
+func (s *Service) feedClearWindow(ctx context.Context, conversation string, before bool) (feedClearWindow, error) {
+	st, ok := s.store().(logicalConversationStore)
+	if !ok {
+		return feedClearWindow{}, nil
+	}
+	c, err := st.LogicalConversation(ctx, s.settings(ctx).MachineID, conversation)
+	if err != nil || c == nil || c.ClearFloorAt == nil {
+		return feedClearWindow{}, err
+	}
+	return feedClearWindow{at: c.ClearFloorAt, before: before}, nil
+}
+
+func sameFeedClearAt(a, b *time.Time) bool {
+	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
+}
+
 // pagedFeed preserves since and until across every page. The cursor advances by
 // (at,id), never by since: old updates may fill an entire first page.
 func (s *Service) pagedFeed(ctx context.Context, conversation string, since time.Time, cursor string) ([]FeedItem, string, error) {
-	c := feedCursor{Version: 1, Conversation: conversation, Since: since, Until: decisionNow()}
+	window, _ := ctx.Value(feedClearWindowKey{}).(feedClearWindow)
+	c := feedCursor{Version: 1, Conversation: conversation, Since: since, Until: decisionNow(), ClearAt: window.at, BeforeClear: window.before}
+	if window.at != nil {
+		if window.before {
+			c.Until = *window.at
+			if c.Since.After(c.Until) {
+				return []FeedItem{}, "", nil
+			}
+		} else {
+			c.AfterAt, c.AfterID = *window.at, ""
+		}
+	}
 	if cursor != "" {
 		var err error
 		c, err = parseFeedCursor(cursor, conversation)
 		if err != nil {
 			return nil, "", err
+		}
+		if c.BeforeClear != window.before || !sameFeedClearAt(c.ClearAt, window.at) || window.at != nil && ((!window.before && c.AfterAt.Before(*window.at)) || (window.before && c.Until.After(*window.at))) {
+			return nil, "", errFeedCursor
 		}
 	}
 	var items []FeedItem
@@ -93,7 +132,7 @@ func (s *Service) pagedFeed(ctx context.Context, conversation string, since time
 		next = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	for i, item := range items {
-		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item), nil)
+		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)

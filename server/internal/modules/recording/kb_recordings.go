@@ -180,6 +180,11 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		if e == nil {
 			return
 		}
+		// ?now=1: only the meetings some device records now (recordings_now.go), for a computer's Meetings page
+		if r.URL.Query().Get("now") == "1" {
+			apierr.WriteJSON(w, map[string]any{"now": s.recordingsNow(e, time.Now())})
+			return
+		}
 		kept, deleted := writersOf(e).RecordingStates()
 		// Those saved into a track are listed too (with space), so the phone sends them no more than the others.
 		if more, gone := s.spaceRecordingStates(r.Context()); len(more)+len(gone) > 0 {

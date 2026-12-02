@@ -17,8 +17,9 @@ import (
 // answer here. A transaction never waits on an extension: the service resolves an extension's links first (ResolvedLink).
 
 const (
-	GitHub = "github"
-	GitLab = "gitlab"
+	GitHub  = "github"
+	GitLab  = "gitlab"
+	Generic = repositorywire.GenericProvider
 )
 
 // Provider states for clients: available, off (installed but switched off, failing or not running) and missing (the

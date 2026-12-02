@@ -12275,6 +12275,78 @@
     {
       "name": "devices_this",
       "value": "本机"
+    },
+    {
+      "name": "hub_unreachable",
+      "value": "未能连接 Hub。请确认 Hub 正在运行，且手机可以访问该地址。"
+    },
+    {
+      "name": "hub_tour_title",
+      "value": "Persona 演示短片"
+    },
+    {
+      "name": "hub_tour_play",
+      "value": "播放短片"
+    },
+    {
+      "name": "hub_tour_pause",
+      "value": "暂停播放"
+    },
+    {
+      "name": "hub_tour_try",
+      "value": "进入互动演示"
+    },
+    {
+      "name": "hub_tour_note",
+      "value": "12 秒无声短片，演示机器总览、Agent 详情和新电脑确认。"
+    },
+    {
+      "name": "hub_tour_error",
+      "value": "短片暂时无法播放，可以直接进入互动演示。"
+    },
+    {
+      "name": "workspace_local_name",
+      "value": "名称仅在这台手机上显示，留空可恢复 Hub 名称。"
+    },
+    {
+      "name": "machine_rename",
+      "value": "修改电脑名称"
+    },
+    {
+      "name": "machine_rename_hint",
+      "value": "此 Hub 的所有设备都能看到新名称。留空可恢复电脑 ID。"
+    },
+    {
+      "name": "machine_name_invalid",
+      "value": "名称最多 40 个字符，不能包含控制字符。"
+    },
+    {
+      "name": "machine_rename_forbidden",
+      "value": "当前设备没有修改电脑名称的权限。"
+    },
+    {
+      "name": "workspace_disconnected",
+      "value": "未连接"
+    },
+    {
+      "name": "workspace_pair_again",
+      "value": "需要重新配对"
+    },
+    {
+      "name": "workspace_pair_action",
+      "value": "重新配对"
+    },
+    {
+      "name": "machine_admin_remove",
+      "value": "前往 Hub 管理页移除…"
+    },
+    {
+      "name": "machine_admin_unavailable",
+      "value": "无法打开 Hub 管理页。"
+    },
+    {
+      "name": "machine_admin_root",
+      "value": "请在 Hub 的直连地址打开管理页，移除这台电脑。"
     }
   ]
 }

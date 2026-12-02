@@ -185,15 +185,23 @@ describe("selection comments from the Agent's file panel", () => {
     await writeNote("Check this heading.");
     const text = await send();
     await act(async () => root.render(<><QuoteStack blocks={splitQuotes(text)!.quotes} mid={MID} sid={SID} /><SidePanel /></>));
-    const jump = host.querySelector<HTMLButtonElement>('[data-comment-block="1"] button')!;
-    expect(jump).not.toBeNull();
-    await act(async () => jump.click());
+    // the bubble folds its comments into a chip (SentCommentsChip); its card holds each comment and its jump
+    const jumpButton = () => document.querySelector<HTMLButtonElement>('[data-sent-comments-popover] [data-comment-block="1"] button');
+    const jump = async () => {
+      expect(document.querySelector("[data-sent-comments-popover]")).toBeNull();
+      act(() => host.querySelector<HTMLButtonElement>("[data-sent-comments-chip]")!.click());
+      await vi.waitFor(() => expect(jumpButton()).not.toBeNull());
+      await act(async () => jumpButton()!.click());
+      expect(document.querySelector("[data-sent-comments-popover]")).toBeNull(); // a jump closes the card
+    };
+    expect(host.querySelector("[data-comment-block]")).toBeNull();
+    await jump();
     await vi.waitFor(() => expect(sourceText(2)).not.toBeNull());
     expect(getPanel()).toMatchObject({ kind: "file", path: "/work/page.html", mid: MID, sid: SID, line: 2, to: 2 });
     expect(sourceText(2).parentElement?.classList.contains("bg-accent-tint")).toBe(true);
     await act(async () => buttonNamed(t("session-files-fileview.mode_preview")).click());
     await vi.waitFor(() => expect(frame()).not.toBeNull());
-    await act(async () => jump.click());
+    await jump();
     await vi.waitFor(() => expect(sourceText(2)).not.toBeNull());
     expect(frame()).toBeNull();
   });

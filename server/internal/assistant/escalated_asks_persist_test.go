@@ -10,10 +10,10 @@ import (
 )
 
 // After a supervisor escalates a pending interaction via ask_escalate:
-// 1. escalatedUserSessions records the session so superviseWatch suppresses duplicate sigNeedsYou nudges.
-// 2. The escalated ID and content fingerprint persist across manager restarts, preventing restoreRoute or
-//    recreated terminal/question dialogs from re-locking the card under a supervisor.
-// 3. Resolving the escalated interaction clears its persisted ID and fingerprint.
+//  1. escalatedUserSessions records the session so superviseWatch suppresses duplicate sigNeedsYou nudges.
+//  2. The escalated ID and content fingerprint persist across manager restarts, preventing restoreRoute or
+//     recreated terminal/question dialogs from re-locking the card under a supervisor.
+//  3. Resolving the escalated interaction clears its persisted ID and fingerprint.
 func TestEscalatedAsksPersistAcrossRestartAndSuppressNeedsYou(t *testing.T) {
 	st := newFleetMem()
 	e := newRouteEnv(t, st, true)

@@ -24,7 +24,9 @@ import { RepositoryMark } from "./RepositoryMark";
 import { SearchField } from "./SearchField";
 
 const hostOf = (identity: RepositoryIdentity) => { try { return new URL(identity.instance_url).host; } catch { return identity.instance_url; } };
-const linkTag = (identity: RepositoryIdentity, view: RepositoryLinkView) => `${identity.provider === "gitlab" && view.kind === "pull_request" ? "!" : "#"}${view.number}`;
+const isMergeRequest = (identity: RepositoryIdentity, view: RepositoryLinkView) =>
+  view.kind === "pull_request" && (identity.provider === "gitlab" || view.url.includes("/merge_requests/"));
+const linkTag = (identity: RepositoryIdentity, view: RepositoryLinkView) => `${isMergeRequest(identity, view) ? "!" : "#"}${view.number}`;
 /** The address a person recognises as the project, without the scheme every row shares. */
 const repositoryAddress = (identity: RepositoryIdentity) => identity.canonical_url.replace(/^https?:\/\//, "");
 /**
@@ -95,7 +97,7 @@ function LinkRow({ identity, view, labels, pr, referenceBadge, onRemove, disable
   }
   const kind = (isExtensionProvider(identity.provider) ? repositoryLinkKindLabel(view.kind, labels) : undefined)
     ?? t(view.kind === "issue" ? "task-repositories.issue" : "task-repositories.pull_request");
-  const icon = view.kind === "issue" ? "target" : identity.provider === "gitlab" ? "merge" : "pullRequest";
+  const icon = view.kind === "issue" ? "target" : isMergeRequest(identity, view) ? "merge" : "pullRequest";
   const tag = linkTag(identity, view);
   const title = view.title || pr?.title?.trim();
   const state = pr?.state === "open" && pr.draft ? "draft" : pr?.state;

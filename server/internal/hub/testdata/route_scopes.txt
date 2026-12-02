@@ -633,6 +633,7 @@ agents.control       POST /api/v1/agents/sessions/{id}/read
 -                    POST /api/v1/assistant/conversation-switches
 assistant.ask        POST /api/v1/assistant/conversations
 -                    POST /api/v1/assistant/conversations/{id}/archive
+-                    POST /api/v1/assistant/conversations/{id}/clear
 -                    POST /api/v1/assistant/conversations/{id}/compact
 -                    POST /api/v1/assistant/conversations/{id}/inputs/resolve
 -                    POST /api/v1/assistant/conversations/{id}/model/restore

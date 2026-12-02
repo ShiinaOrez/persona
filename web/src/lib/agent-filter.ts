@@ -86,7 +86,9 @@ export const agentIntroducedUnreadCount = (sessions: readonly Session[], mutes: 
 
 /** "All", and the states that have agents right now; the chosen one stays while it empties, so it can be left. */
 export function shownFilters(selection: AgentFilter, counts: FilterCounts): AgentFilter[] {
-  return AGENT_FILTERS.map((f) => f.key).filter((k) => k === "all" || (k === selection && k !== "feishu") || counts[k] > 0);
+  // In a tab is no longer offered (the owner, 2026-12-02): nearly every Agent runs in a terminal tab, so it hardly
+  // narrows the list; one chosen before stays on the bar while chosen, to switch back from
+  return AGENT_FILTERS.map((f) => f.key).filter((k) => k === "all" || (k === selection && k !== "feishu") || (k !== "terminal" && counts[k] > 0));
 }
 
 /** The tab filter tracks current membership. Other filters can also retain rows shown earlier in the visit. */

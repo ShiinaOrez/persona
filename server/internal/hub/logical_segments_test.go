@@ -3,8 +3,10 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,7 +20,8 @@ import (
 
 type segmentTestDevices struct {
 	*mirrorDevices
-	rows map[string][]proto.Session
+	rows       map[string][]proto.Session
+	clearReads *atomic.Int64
 }
 
 func (d *segmentTestDevices) Has(machine string) bool { _, ok := d.rows[machine]; return ok }
@@ -65,8 +68,27 @@ func (d *segmentTestDevices) CallNode(_ context.Context, machine, method string,
 	var p struct {
 		Session string `json:"session_id"`
 		After   *int   `json:"after_seq"`
+		Index   bool   `json:"user_inputs"`
 	}
 	_ = json.Unmarshal(raw, &p)
+	if d.clearReads != nil {
+		if machine == "root" && (method == "session.items" || method == "session.item" || method == proto.MethodSessionInputPreviews || method == proto.MethodSessionItemsWindow) {
+			d.clearReads.Add(1)
+		}
+		if method == "session.item" {
+			return json.Marshal(proto.Item{ID: "line1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "before clear"})
+		}
+		if method == "session.items" && p.Index {
+			index := proto.UserInputIndex{History: "target-history", Inputs: []proto.UserInputPosition{}}
+			if machine == "root" {
+				index.History, index.Total, index.Inputs = "source-history", 1, []proto.UserInputPosition{{ID: "line1#0", Seq: 1}}
+			}
+			return json.Marshal(index)
+		}
+		if method == "session.items" && machine == "target" {
+			return json.RawMessage(`{"items":[],"history":"target-history","from_seq":0,"to_seq":0}`), nil
+		}
+	}
 	if method == "session.items" {
 		from := 0
 		if p.After != nil {
@@ -203,4 +225,113 @@ func TestLogicalTransportAliasesReleaseOwnershipWithTheSnapshot(t *testing.T) {
 	if retained != "" || h.localMachine("retained-root") != nil {
 		t.Fatal("deleted logical root retained transport ownership")
 	}
+}
+
+func TestDirectionClearFloorTransports(t *testing.T) {
+	h, srv, _ := newBusHub(t)
+	database := managerDB(t, h)
+	ctx := t.Context()
+	var sourceReads atomic.Int64
+	h.cfg.Machines = []MachineConfig{{ID: "root", Name: "Root"}, {ID: "target", Name: "Target"}}
+	for _, cfg := range h.cfg.Machines {
+		registerMachine(h, newManagedMachineForSegmentTest(h, cfg))
+	}
+	raw := &segmentTestDevices{mirrorDevices: newMirrorDevices(h), clearReads: &sourceReads, rows: map[string][]proto.Session{
+		"root":   {{SessionID: "clear-chat", Assistant: true, Agent: "claude", Status: proto.StatusIdle}},
+		"target": {{SessionID: "empty-chat", Assistant: true, Agent: "claude", Status: proto.StatusIdle}},
+	}}
+	if err := database.AdoptConversation(ctx, "root", "clear-chat", "clear-first", "claude", "source-history"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.BeginConversationSwitch(ctx, "root", "clear-chat", db.ConversationSwitch{OperationID: "clear", ExpectedEpoch: 1, SourceSegment: "clear-first", Request: json.RawMessage(`{"direction_clear":{}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	var target conversationlog.Segment
+	target.ID, target.MachineID, target.SessionID = "clear-second", "target", "empty-chat"
+	target.Engine, target.SourceHistory = "claude", "target-history"
+	if err := database.PrepareConversationSegment(ctx, "root", "clear-chat", "clear", target, db.SegmentRoute{}, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.ActivateConversationSegment(ctx, "root", "clear-chat", "clear", 1); err != nil {
+		t.Fatal(err)
+	}
+	dialAssistantWithStore(t, h, srv.URL, false, database, func(o *assistant.BusOptions) { o.Devices = raw; o.Logf = func(string, ...any) {} })
+	h.applyDeviceStatesFrom(devicesOwner, devicewire.States{Machines: []devicewire.State{
+		{Machine: proto.Machine{ID: "root", Online: true}, Info: proto.NodeInfo{Home: "/home/example"}, Connected: true},
+		{Machine: proto.Machine{ID: "target", Online: true}, Info: proto.NodeInfo{Home: "/home/example"}, Connected: true},
+	}})
+	get := func(t *testing.T, path string) map[string]any {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/sessions/root/clear-chat/items"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var data map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&data); err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s returned %d: %v (%v)", path, resp.StatusCode, data, err)
+		}
+		return data
+	}
+	checkEmpty := func(t *testing.T, data map[string]any, field string, start int64) {
+		t.Helper()
+		items, ok := data[field].([]any)
+		if !ok || len(items) != 0 || data["clear_floor_seq"] != float64(2) || sourceReads.Load() != start {
+			t.Fatalf("default %s read %d old pages or indexes: %v", field, sourceReads.Load()-start, data)
+		}
+	}
+	t.Run("HTTP page", func(t *testing.T) {
+		start := sourceReads.Load()
+		checkEmpty(t, get(t, "?turns=2"), "items", start)
+	})
+	t.Run("HTTP navigation index", func(t *testing.T) {
+		start := sourceReads.Load()
+		checkEmpty(t, get(t, "?user_inputs=1&meta_only=1"), "inputs", start)
+	})
+	webSocketRead := func(t *testing.T, since int) {
+		start := sourceReads.Load()
+		conn, _, err := websocket.Dial(ctx, strings.Replace(srv.URL, "http", "ws", 1)+"/api/v1/ws?token="+h.cfg.Token, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.CloseNow()
+		request, err := json.Marshal(map[string]any{"type": "subscribe", "machine_id": "root", "session_id": "clear-chat", "since_seq": since})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, request); err != nil {
+			t.Fatal(err)
+		}
+		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		for {
+			_, msg, err := conn.Read(deadline)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data map[string]any
+			if json.Unmarshal(msg, &data) == nil && data["type"] == "items" && data["session_id"] == "clear-chat" {
+				checkEmpty(t, data, "items", start)
+				break
+			}
+		}
+	}
+	t.Run("WebSocket snapshot", func(t *testing.T) { webSocketRead(t, 0) })
+	t.Run("WebSocket catch-up with an old cursor", func(t *testing.T) { webSocketRead(t, 1) })
+	t.Run("older page and deep link", func(t *testing.T) {
+		start := sourceReads.Load()
+		page := get(t, "?include_before_clear=1&before_seq=2")
+		if !strings.Contains(stringifySegmentEvent(page), "line1#0") || sourceReads.Load() <= start {
+			t.Fatalf("older page did not traverse the boundary: %v", page)
+		}
+		full := get(t, "/line1%230/full")
+		if !strings.Contains(stringifySegmentEvent(full), "before clear") {
+			t.Fatalf("old deep link was lost: %v", full)
+		}
+	})
 }

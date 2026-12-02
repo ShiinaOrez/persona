@@ -1611,8 +1611,8 @@ but watchers like "Tell me when new mail arrives" also push "New mail · No new 
 
 Each task therefore has `push`:
 
-- `""` (every run, default): push each run's answer as before.
-- `"asked"` (only when it explicitly notifies): only `notify_user` pushes reach the phone; no news means no push. Run messages explain this (`task_run.md`).
+- `""` (every run; default for new one-shot follow-ups and legacy stored tasks without `push`): push each run's answer as before.
+- `"asked"` (only when it explicitly notifies; default for new recurring tasks—`daily`, `interval`, `cron`—created without `push`, #21109): only `notify_user` pushes reach the phone; no news means no push. Run messages explain this (`task_run.md`).
   Errors (`TurnError`), model-truncated answers, blockers (⏳), "Scheduled task failed: …", and user-answer cards still push normally.
 
 **Implemented per chat, not per turn.** `asked` tasks use their own chat unless they go on in the chat they came from (`session_id`), and never
@@ -1676,8 +1676,7 @@ Under #20861's overlap rules, a scheduled round whose `task_plan` plans the same
 ### Put it in the Inbox when done (#6430)
 
 Push says whether a run reaches the phone; `inbox` says whether it leaves a row in the Inbox, so a result is not missed behind a quiet unread dot. The two are independent. On the edit page (web `TaskEditor.tsx`, iPhone `AssistantTaskEditor`; shown when the hub has `task_inbox`) the setting is **When done, put it in the Inbox**: **Don't** (`""`, the default; a task from before keeps behaving as it did), **Only if worth a look** (`worthy`: the run puts a row there itself with `inbox_post` when it finds something worth the user's time, tier Needs you) and **Every time** (`every`: after each run that answered, the manager adds a row, tier FYI, titled by the task, saying what the run answered; `assistantTurnSettled` → `inboxPostEvery`). A run's start message says which one applies (`task_run`). `schedule_routine` / `schedule_followup` take `inbox` (`off` / `worthy` / `every`, left out keeps it) and their descriptions say to set it only when the user asked. `inbox_post` itself (`assistant/inbox_post.go`, `prompts/mcp/inbox/inbox_post.md`) is for the user's own request too ("tell me if there is anything worth a look"): its description allows it only on the user's explicit request or a task's setting, and `reason` (required) names which, shown on the row. A Just me meeting turn and a health conversation refuse it, like `notify_user`. The rows and their source: `docs/assistant/inbox.md` ("Assistant rows").
-`null`, non-string, unknown values return 400. `schedule_routine` / `schedule_followup` accept optional `push` (`every` / `asked`); omission defaults new tasks to every run,
-preserves existing values. `schedule_routine` with `id` / `push` can change only this field on any task. Web, iOS / Mac, Android editors include the switch (#2570, #2676: shown with hub `task_push` or an already-asked task; "Only when it notifies" hides "Continue original chat", list marks "Push only on notification"; tasks without prior `push` omit it on save for old hubs).
+`null`, non-string, unknown values return 400. `schedule_routine` / `schedule_followup` accept optional `push` (`every` / `asked`) and `POST /api/v1/assistant/tasks` accepts optional `push` (`""` / `"asked"`); omission defaults new recurring tasks (`daily`, `interval`, `cron`) to `"asked"`, defaults new one-shot follow-ups to every run (`""`), and preserves existing values (including stored tasks with no `push` field, which keep every-run push). `schedule_routine` with `id` / `push` can change only this field on any task. Web, iOS / Mac, Android editors include the switch (#2570, #2676: shown with hub `task_push` or an already-asked task; "Only when it notifies" hides "Continue original chat", list marks "Push only on notification"; tasks without prior `push` omit it on save for old hubs).
 
 Each task can separately set **launcher (model), permission mode, effort** (empty = assistant default, unchanged), editable only in the App, not assistant tools
 (no self-escalation). `bypassPermissions` requires startup `--permission-mode` (control requests can't switch): node doesn't use a spare on new startup,
@@ -1917,15 +1916,21 @@ other conversations) goes through one per-conversation queue (`assistant.relay`,
   except `started` and a `report` that is neither a question nor blocked, which are told soon but wait on nobody), and a
   task notice of state `needs`, `interrupted` or `failed`.
 - **What ends the hold.** A timer per conversation drains its queue when the first hold ends. The supervision tick (30
-  seconds) drains any conversation whose hold ended without a timer: after a manager restart (the queue and `spoke` are
-  in settings, the timers are not), or when the conversation list could not be read at that moment. A conversation that is
-  on a turn then gets its queue when the turn ends, as before.
+  seconds) rechecks queued conversations even when a hold timer still exists: the timer may reflect an owner turn
+  whose completion event was missed. It also recovers after a manager restart (the queue and `spoke` are in settings,
+  the timers are not), or when the conversation list could not be read at that moment. Each digest attempt also
+  advances existing queued input when it observes the recipient idle, before it can return early to revalidate or
+  replace a signal. This idle observation refreshes owner-turn completion as well; a busy supervision sweep is not
+  the only recovery path. A conversation on a turn gets its queue when the turn ends.
 - **The queue is ranked.** The next message to go is the best rank among those not held, the one that queued first
   within a rank: (1) late `ask_user` answers, (2) messages that wait on a decision, (3) outcomes to report to the owner
   (a task notice of state `done`; a concern's outcome reaches the conversation this way, since a concern has no message
   of its own), (4) in a direction's lead conversation, the owner's words handed to it (a hand-over,
   `docs/assistant/unified-entry.md` "Across a relay"; in any other conversation one ranks with everything else),
-  (5) everything else. One message goes per turn, as before. A supervision message or task notice that
+  (5) everything else. After five minutes of queue wait, eligible messages go oldest first ahead of newer ranked
+  messages, so repeated automatic turns cannot starve ordinary conversation input. The owner's own submitted card
+  answer still goes first. Aging never bypasses an owner turn, a not-before time, delivery reconciliation or retry
+  backoff. One message goes per turn, as before. A supervision message or task notice that
   replaces the one still queued for the same conversation or task keeps the time the first one queued (`queued_at`,
   the time the queue wait of "Availability metrics" below counts from), so merging never restarts its wait; one that
   only then starts to wait on a decision counts its 5 minutes from then (`decision_at`), its queue wait still from when

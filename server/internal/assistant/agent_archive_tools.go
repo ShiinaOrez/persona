@@ -70,10 +70,16 @@ func (s *Service) toolAgentArchive(ctx context.Context, machine, self string, ar
 		if err := s.forceArchiveConfirmation(fctx, am.ID, c.SessionID); err != nil {
 			return "", err
 		}
+		if self != "" {
+			s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
+		}
 		return fmt.Sprintf("Archived and closed %s. Pending confirmations were rejected or cancelled; nothing was approved. Its transcript was kept; agent_unarchive restores the session.", who), nil
 	case a.Close:
 		return s.archiveAndCloseTool(ctx, machine, self, am, c, who, args)
 	case c.Archived:
+		if self != "" {
+			s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
+		}
 		return fmt.Sprintf("%s was archived already. Nothing changed.%s", who, nativeArchiveWords(s.nativeArchiveView(am.ID, archiveSessionOf(c)))), nil
 	}
 	actx := withArchiveSource(ctx, &proto.ArchiveSource{
@@ -84,6 +90,9 @@ func (s *Service) toolAgentArchive(ctx context.Context, machine, self string, ar
 	})
 	if _, err := s.setAgentArchive(actx, am.ID, c.SessionID, true); err != nil {
 		return "", archiveToolError(who, err)
+	}
+	if self != "" {
+		s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
 	}
 	s.logf("agent_archive %s on %s (from %s)", short(c.SessionID), am.ID, short(self))
 	still := ""
@@ -128,6 +137,9 @@ func (s *Service) archiveAndCloseTool(ctx context.Context, machine, self string,
 	res, err := s.archiveAndCloseAgentSession(cctx, am.ID, c.SessionID)
 	if err != nil {
 		return "", archiveToolError(who, err)
+	}
+	if self != "" {
+		s.dismissAgentSendReplyTarget(self, SessionRef{MachineID: am.ID, SessionID: c.SessionID}, time.Now())
 	}
 	s.logf("agent_archive close %s on %s (from %s): %s", short(c.SessionID), am.ID, short(self), res.Outcome)
 	native := nativeArchiveWords(s.nativeArchiveAwaited(ctx, am.ID, archiveSessionOf(c)))

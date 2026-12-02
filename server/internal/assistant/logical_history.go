@@ -24,6 +24,15 @@ func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
 	return out
 }
 
+// historySegments excludes pre-clear segments before any transcript or navigation source is read.
+func historySegments(c *db.LogicalConversation, includeBeforeClear bool) []conversationlog.Segment {
+	segs := visibleSegments(c)
+	if c.ClearFloorOrdinal > 0 && !includeBeforeClear {
+		segs = slices.DeleteFunc(segs, func(seg conversationlog.Segment) bool { return seg.Ordinal < c.ClearFloorOrdinal })
+	}
+	return segs
+}
+
 // observeReadSource records a newly discovered source history generation during a read path.
 // Unchanged generations skip Postgres entirely to avoid needless transactions and NOWAIT locks;
 // transient ErrConversationSwitchBusy contention during read-path metadata updates is treated
@@ -80,7 +89,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 		}
 		h := mainHandoff{Partial: page.Partial}
 		if hs, ok := s.store().(conversationHistoryStore); ok {
-			segs := visibleSegments(c)
+			segs := historySegments(c, false)
 			for i := len(segs) - 1; i >= 0; i-- {
 				seg := segs[i]
 				source, e := hs.ConversationHistory(ctx, seg.MachineID, seg.SessionID)
@@ -116,7 +125,7 @@ func (s *Service) logicalHistoryCall(ctx context.Context, st logicalConversation
 		return json.Marshal(h)
 	}
 	if p.UserInputs {
-		return s.logicalUserInputs(ctx, st, c, p.MetaOnly, p.Highlights, p.PendingToolUseIDs, p.StarredItemIDs)
+		return s.logicalUserInputs(ctx, st, c, p)
 	}
 	page, err := s.logicalHistoryPage(ctx, st, c, p)
 	if err != nil {
@@ -217,8 +226,16 @@ func mergeLogicalSpan(coverage []conversationlog.Range, end int, seg conversatio
 // Physical line intervals, not normalized-item counts, compose the public cursor.
 // A second read of the root detects activation or source rewrites during a page.
 func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (historyPage, error) {
-	page := historyPage{History: c.History, Items: []proto.Item{}}
-	segs := visibleSegments(c)
+	page := historyPage{History: c.History, Items: []proto.Item{}, ClearFloorSeq: c.ClearFloorSeq}
+	segs := historySegments(c, p.IncludeBeforeClear)
+	floor := 0
+	if c.ClearFloorSeq != nil && !p.IncludeBeforeClear {
+		floor = *c.ClearFloorSeq
+		if p.After != nil {
+			after := max(*p.After, floor)
+			p.After = &after
+		}
+	}
 	forward := p.After != nil || p.Through != nil
 	if !forward {
 		for i, j := 0, len(segs)-1; i < j; i, j = i+1, j-1 {
@@ -227,7 +244,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	}
 	limit := logicalPageLimit(p)
 	var coverage []conversationlog.Range
-	end := 0
+	end := floor
 	moreSource := false
 	strictQueried := 0
 	allStrict := p.Strict
@@ -456,7 +473,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		}
 		page.Items = page.Items[first:]
 	}
-	from, to := 0, end
+	from, to := floor, end
 	if len(coverage) > 0 {
 		from = coverage[0].From
 		to = coverage[len(coverage)-1].Through
@@ -481,7 +498,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		to = from
 	}
 	page.ToSeq = &to
-	if forward || p.Strict {
+	if forward || p.Strict || c.ClearFloorSeq != nil {
 		page.FromSeq = &from
 	}
 	if p.Strict && strictQueried > 0 && allStrict {
@@ -496,7 +513,7 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 	if forward {
 		page.MoreAfter = moreSource || to < end
 	} else {
-		more := from > 0
+		more := from > floor
 		page.HasMore = &more
 	}
 	if p.Through != nil {
@@ -540,22 +557,22 @@ func (s *Service) checkLogicalRead(ctx context.Context, st logicalConversationSt
 	return nil
 }
 
-func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, metaOnly, highlights bool, pendingToolUseIDs, starredItemIDs []string) (json.RawMessage, error) {
-	out := proto.UserInputIndex{History: c.History, Inputs: []proto.UserInputPosition{}}
-	for _, seg := range visibleSegments(c) {
+func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, p historyParams) (json.RawMessage, error) {
+	out := proto.UserInputIndex{History: c.History, Inputs: []proto.UserInputPosition{}, ClearFloorSeq: c.ClearFloorSeq}
+	for _, seg := range historySegments(c, p.IncludeBeforeClear) {
 		if seg.FrozenEnd != nil && *seg.FrozenEnd == 0 {
 			continue
 		}
 		params := map[string]any{"session_id": seg.SessionID, "user_inputs": true}
-		if metaOnly {
+		if p.MetaOnly {
 			params["meta_only"] = true
 		}
-		if highlights {
+		if p.Highlights {
 			params["highlights"] = true
-			if len(pendingToolUseIDs) > 0 {
-				params["pending_tool_use_ids"] = pendingToolUseIDs
+			if len(p.PendingToolUseIDs) > 0 {
+				params["pending_tool_use_ids"] = p.PendingToolUseIDs
 			}
-			if segStars := segmentStarredItemIDs(seg, starredItemIDs); len(segStars) > 0 {
+			if segStars := segmentStarredItemIDs(seg, p.StarredItemIDs); len(segStars) > 0 {
 				params["starred_item_ids"] = segStars
 			}
 		}
@@ -587,7 +604,7 @@ func (s *Service) logicalUserInputs(ctx context.Context, st logicalConversationS
 			if seg.FrozenEnd != nil && it.Seq > *seg.FrozenEnd {
 				continue
 			}
-			if metaOnly {
+			if p.MetaOnly {
 				it = it.WithoutExcerpts()
 			}
 			seq, err := seg.Seq(it.Seq)

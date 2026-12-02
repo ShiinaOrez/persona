@@ -698,6 +698,9 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 	params := map[string]any{"session_id": r.PathValue("sid")}
+	if q.Get("include_before_clear") == "1" {
+		params["include_before_clear"] = true
+	}
 	strict := q.Get("strict") == "1"
 	if strict {
 		params["strict_read"] = true
@@ -2527,9 +2530,10 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 // the batch continues from (only for batches that continue: catch-up, live pushes, after_seq), to_seq the last line it
 // accounts for. Older nodes send none of it.
 type itemSpan struct {
-	History string `json:"history,omitempty"`
-	FromSeq *int   `json:"from_seq,omitempty"`
-	ToSeq   *int   `json:"to_seq,omitempty"`
+	History       string `json:"history,omitempty"`
+	FromSeq       *int   `json:"from_seq,omitempty"`
+	ToSeq         *int   `json:"to_seq,omitempty"`
+	ClearFloorSeq *int   `json:"clear_floor_seq,omitempty"`
 }
 
 func (sp itemSpan) into(m map[string]any) map[string]any {
@@ -2541,6 +2545,9 @@ func (sp itemSpan) into(m map[string]any) map[string]any {
 	}
 	if sp.ToSeq != nil {
 		m["to_seq"] = *sp.ToSeq
+	}
+	if sp.ClearFloorSeq != nil {
+		m["clear_floor_seq"] = *sp.ClearFloorSeq
 	}
 	return m
 }

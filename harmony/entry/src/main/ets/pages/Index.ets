@@ -18,6 +18,7 @@ import { PhoneSessionHeading } from '../components/PhoneSessionHeading';
 import { AgentReadingBar } from '../components/AgentReadingBar';
 import { AgentReadingHeader } from '../models/AgentReadingHeader';
 import { SessionSpace, SessionSpaceTab, sessionSpace, worktreeForSessionSpace } from '../models/SessionSpace';
+import { HubDemoVideo } from '../components/HubDemoVideo';
 import { PhoneFirstRun } from '../components/PhoneFirstRun';
 import { PhonePairingForm } from '../components/PhonePairingForm';
 import { PairingSshForm } from '../components/PairingSshForm';
@@ -1946,9 +1947,10 @@ struct Index {
     this.showSheet = true;
   }
   private compactPairing(): boolean { return this.sheetKind === 'connect' && !this.wide(); }
-  private sheetTitle(): string { return tr(this.sheetKind === 'hub' ? 'hub' : this.sheetKind === 'newagent' ? 'new_agent' : 'welcome'); }
+  private sheetTitle(): string { return tr(this.sheetKind === 'tour' ? 'hub_tour_title' : this.sheetKind === 'hub' ? 'hub' : this.sheetKind === 'newagent' ? 'new_agent' : 'welcome'); }
   @Builder sheetContent() {
-    if (this.sheetKind === 'hub') this.workspaceSheet()
+    if (this.sheetKind === 'tour') HubDemoVideo({ onDemo: () => { this.showSheet = false; this.model.useDemo(); } })
+    else if (this.sheetKind === 'hub') this.workspaceSheet()
     else if (this.sheetKind === 'newagent') this.newAgentForm()
     else if (this.compactPairing() && this.editingPairSsh) {
       PairingSshForm({ draft: this.pairSsh, hubAddress: this.address, onDone: () => { this.editingPairSsh = false; },
@@ -3560,6 +3562,9 @@ struct Index {
     MachineDirectory({model:this.model,selected:selected,settingsScope:true,settingsHeading:!selected,
       active:this.phoneSettingsShown && this.phoneSettingsMachine === selected,
       onMachine:(row:ResourceRow) => this.enterPhoneSettingsMachine(row),
+      onComputer:(row:ResourceRow) => {
+        if (selected && row.key() === selected.key() && this.leavePhoneSettingsMachine('computer',selected)) this.openComputer(row);
+      },
       onDetails:(row:ResourceRow) => {
         if (selected && row.key() === selected.key() && this.leavePhoneSettingsMachine('machine_settings',selected))
           this.pushPlace('machine_settings',JSON.stringify(row));
@@ -4793,6 +4798,9 @@ struct Index {
           active:this.activeChild === this.childKey(name,param),
           onMachine:(row:ResourceRow) => this.pushPlace('machine_agents',JSON.stringify(row)),
           onDetails:(row:ResourceRow) => this.pushPlace('machine_settings',JSON.stringify(row)),
+          onComputer:(row:ResourceRow) => {
+            if (this.activeChild === this.childKey(name,param)) this.openComputer(row);
+          },
           onManage:() => this.pushPlace('machine_settings',''),
           onSession:(row:ResourceRow) => this.openFrom(name,param,row),
           onStorageMap:(row:ResourceRow) => {
@@ -5017,7 +5025,7 @@ struct Index {
         Stack() {
           if (!this.wide()) PhoneFirstRun({error:this.model.error ? trError(this.model.error) : '',pendingCleanup:this.model.pendingCleanupCount>0,
             onScan:()=>this.openSheet('connect', 'scan'),
-            onManual:()=>this.openSheet('connect', 'manual'),onDemo:()=>this.model.useDemo(),onCleanup:()=>this.model.retryCleanup()})
+            onManual:()=>this.openSheet('connect', 'manual'),onDemo:()=>this.openSheet('tour'),onCleanup:()=>this.model.retryCleanup()})
           else Column() {
             Column({ space: 12 }) {
               Image($r('app.media.foreground')).width(72).height(72).objectFit(ImageFit.Contain).borderRadius(18)
@@ -5051,7 +5059,7 @@ struct Index {
                 .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
                 .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis })
                 .backgroundColor(Colors.surface).fontColor(Colors.link)
-                .onClick(() => this.model.useDemo()).id('welcome.demo')
+                .onClick(() => this.openSheet('tour')).id('welcome.demo')
               if (this.model.pendingCleanupCount > 0) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('retry_cleanup')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('retry_cleanup', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('retry_cleanup')).bindTips(tr('retry_cleanup')).onClick(() => this.model.retryCleanup())
             }.width('100%').constraintSize({ maxWidth: 440 }).alignItems(HorizontalAlign.Center)
           }.justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).width('100%').height('100%').padding({left:32,right:32}).backgroundColor(Colors.grouped)

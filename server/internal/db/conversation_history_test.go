@@ -441,3 +441,47 @@ func TestConversationItemsPlanStaysBoundedWithoutStatistics(t *testing.T) {
 		walk(plans[0].Plan)
 	}
 }
+
+func TestConversationItemsContaining(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := context.Background()
+	items := []proto.Item{
+		historyItem("i1", 1, "first wake feed_turn_target"),
+		historyItem("i2", 2, "unrelated turn"),
+		historyItem("i3", 3, "second mention feed_turn_target"),
+		historyItem("i4", 4, "later turn feed_turn_other"),
+	}
+	if err := d.PutConversationPage(ctx, ConversationPage{
+		MachineID: "box", SessionID: "chat", History: "h1", ThroughSeq: 4, Tail: true, Items: items,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := d.ConversationItemsContaining(ctx, "box", "chat", "h1", 0, 4, []byte("feed_turn_target"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Item.ID != "i3" || got[1].Item.ID != "i1" {
+		t.Fatalf("got %+v, want [i3 i1] newest-first", got)
+	}
+
+	bounded, err := d.ConversationItemsContaining(ctx, "box", "chat", "h1", 0, 2, []byte("feed_turn_target"), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bounded) != 1 || bounded[0].Item.ID != "i1" {
+		t.Fatalf("bounded got %+v, want [i1]", bounded)
+	}
+
+	limited, err := d.ConversationItemsContaining(ctx, "box", "chat", "h1", 0, 4, []byte("feed_turn_target"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited) != 1 || limited[0].Item.ID != "i3" {
+		t.Fatalf("limited got %+v, want [i3]", limited)
+	}
+
+	if _, err := d.ConversationItemsContaining(ctx, "box", "chat", "h-stale", 0, 4, []byte("feed_turn_target"), 10); !errors.Is(err, ErrConversationHistoryChanged) {
+		t.Fatalf("stale generation err = %v, want ErrConversationHistoryChanged", err)
+	}
+}

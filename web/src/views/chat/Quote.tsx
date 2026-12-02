@@ -11,7 +11,7 @@ import { plainMarkdown } from "../../lib/plain-markdown";
 import { cx, EASE } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
-import { CommentBlock, CommentsChip, fileCommentPanel, goToComment } from "./CommentCard";
+import { CommentsChip, fileCommentPanel, goToComment, SentCommentsChip, type SentComment } from "./CommentCard";
 import { t } from "../../i18n";
 
 /** "Quoting Persona · 16:45" / "Quoting task "…" · 16:45": who said it, or which task, and when, as far as is known. */
@@ -67,26 +67,29 @@ export function QuoteBars({ draftKey, quotes, onRemove, onAddCommentImages }: {
   );
 }
 
-/** A sent message's leading quote blocks (splitQuotes): the quote card, and a comment card for each comment. `mid`/`sid`
- *  let a file or code comment open its source again. */
+/** A sent message's leading quote blocks (splitQuotes): the quote card, and one "N comments" chip where its comments
+ *  begin, whose card shows each in full (SentCommentsChip). `mid`/`sid` let a file or code comment open its source again. */
 export function QuoteStack({ blocks, mid, sid }: { blocks: readonly string[]; mid?: string; sid?: string }) {
   const quotes = parseQuotes(blocks);
-  let n = 0;
+  const comments: SentComment[] = [];
+  let chipAt = -1;
+  quotes.forEach((q, i) => {
+    if (!q.comment) return;
+    if (chipAt < 0) chipAt = i;
+    const spot = q.comment.spot;
+    const cwd = mid && sid ? getSession(mid, sid)?.cwd : undefined;
+    // the path the agent read is relative to the session's folder; with the folder known it opens again
+    let open = spot && mid && cwd ? () => openSpot({ ...spot, mid, sid, cwd, path: spot.diff || spot.file.startsWith("/") ? spot.path : `${cwd.replace(/\/+$/, "")}/${spot.file}` }) : undefined;
+    if ((q.comment.image && mid && sid) || fileCommentPanel(q.comment.file, mid, sid)) open = () => goToComment(q, { mid, sid });
+    // an element of a preview: that session's preview, at the page it was on (the port is the page's)
+    const el = q.comment.element;
+    const port = el ? Number(new URL(el.url, "http://localhost").port) : 0;
+    if (el && mid && sid && cwd && port) open = () => goToComment({ ...q, comment: { ...q.comment!, element: { ...el, mid, sid, cwd, port } } });
+    comments.push({ quote: q, n: comments.length + 1, open });
+  });
   return (
     <>
-      {quotes.map((q, i) => {
-        if (!q.comment) return <QuoteBlock key={i} text={blocks[i]} />;
-        const spot = q.comment.spot;
-        const cwd = mid && sid ? getSession(mid, sid)?.cwd : undefined;
-        // the path the agent read is relative to the session's folder; with the folder known it opens again
-        let open = spot && mid && cwd ? () => openSpot({ ...spot, mid, sid, cwd, path: spot.diff || spot.file.startsWith("/") ? spot.path : `${cwd.replace(/\/+$/, "")}/${spot.file}` }) : undefined;
-        if ((q.comment.image && mid && sid) || fileCommentPanel(q.comment.file, mid, sid)) open = () => goToComment(q, { mid, sid });
-        // an element of a preview: that session's preview, at the page it was on (the port is the page's)
-        const el = q.comment.element;
-        const port = el ? Number(new URL(el.url, "http://localhost").port) : 0;
-        if (el && mid && sid && cwd && port) open = () => goToComment({ ...q, comment: { ...q.comment!, element: { ...el, mid, sid, cwd, port } } });
-        return <CommentBlock key={i} quote={q} n={++n} open={open} />;
-      })}
+      {quotes.map((q, i) => (q.comment ? i === chipAt && <SentCommentsChip key={i} comments={comments} /> : <QuoteBlock key={i} text={blocks[i]} />))}
     </>
   );
 }

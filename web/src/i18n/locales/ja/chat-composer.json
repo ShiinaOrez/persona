@@ -20,6 +20,7 @@
   "cmd_clear_confirm": "このエージェントのチャットをクリアしますか？これまでのコンテキストは失われます。",
   "replaced": "入力中の内容を置き換えました",
   "undo": "元に戻す",
+  "comment_removed": "コメント {n} を削除しました",
   "file_too_large": "ファイルが大きすぎます（最大200MB）",
   "upload_failed": "アップロードできませんでした：{error}",
   "suggestion": "{suggestion}（Tabで挿入）",

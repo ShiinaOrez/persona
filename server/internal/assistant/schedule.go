@@ -907,7 +907,7 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 		Prompt          string          `json:"prompt"`
 		Title           string          `json:"title"`
 		NewConversation bool            `json:"new_conversation"`
-		Push            *string         `json:"push"`  // left out: a new follow-up pushes every run, one rescheduled keeps its push
+		Push            *string         `json:"push"`  // left out: new recurring defaults to asked, new one-off pushes every run, rescheduled keeps its push
 		Inbox           *string         `json:"inbox"` // left out: a new follow-up puts nothing in the Inbox, one rescheduled keeps its setting
 		Until           json.RawMessage `json:"until"`
 		// The task's own model configuration (schedule_model.go): nil leaves it as it is, "" clears that part.
@@ -1049,6 +1049,8 @@ func (s *Service) toolScheduleFollowup(ctx context.Context, machine, sessionID s
 	}
 	if push != nil {
 		t.Push = *push
+	} else {
+		t.Push = defaultNewTaskPush(t.Repeat)
 	}
 	if inbox != nil {
 		t.Inbox = *inbox
@@ -1425,7 +1427,7 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 		Cron         string          `json:"cron"`
 		Enabled      *bool           `json:"enabled"`
 		Report       *bool           `json:"report"` // left out: kept
-		Push         *string         `json:"push"`   // left out: a new routine pushes every run, an existing one keeps its push
+		Push         *string         `json:"push"`   // left out: a new routine defaults to asked, an existing one keeps its push
 		Inbox        *string         `json:"inbox"`  // left out: a new routine puts nothing in the Inbox, an existing one keeps its setting
 		Until        json.RawMessage `json:"until"`
 		RunIf        json.RawMessage `json:"run_if"`
@@ -1656,6 +1658,8 @@ func (s *Service) toolScheduleRoutine(ctx context.Context, machine, self string,
 	}
 	if push != nil {
 		t.Push = *push
+	} else if i < 0 {
+		t.Push = defaultNewTaskPush(t.Repeat)
 	}
 	if inbox != nil {
 		t.Inbox = *inbox
@@ -2120,6 +2124,10 @@ func (s *Service) runDue(ctx context.Context, now time.Time) {
 			}
 		}
 		if !t.Enabled {
+			continue
+		}
+		if t.continuesSource() && s.directionClearInProgress(ctx, t.MachineID, t.SessionID) {
+			held[t.ID] = now.Add(scheduleIdle)
 			continue
 		}
 		// End time reached: turn it off and record a skip. Do not run, and do not move At.
@@ -3661,13 +3669,17 @@ func humanDuration(d time.Duration) string {
 // broadcastSchedule: the list changed. The scheduler re-reads it, the apps are told (event assistant_schedule) and
 // the hub gets the tasks in the snapshot.
 func (s *Service) broadcastSchedule() {
-	select { // the scheduler re-reads the list
-	case s.sched.wakeup() <- struct{}{}:
-	default:
-	}
+	s.wakeSchedule()
 	ctx := context.Background()
 	s.publish(ctx)
 	s.event(ctx, map[string]any{"type": "assistant_schedule"})
+}
+
+func (s *Service) wakeSchedule() {
+	select {
+	case s.sched.wakeup() <- struct{}{}:
+	default:
+	}
 }
 
 // taskViews are the tasks as the snapshot reports them; nil while the schedule can't be read.
@@ -3854,7 +3866,7 @@ func (s *Service) scheduleRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		push, _, err := pushIn(raw)
+		push, hasPush, err := pushIn(raw)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -3901,6 +3913,9 @@ func (s *Service) scheduleRoutes() {
 		t := editTask(Task{ID: "task_" + randomHex(4), CreatedAt: now.UTC()}, in, now)
 		if _, rich := raw["structured_prompt"]; rich {
 			t.PromptSelections = true
+		}
+		if !hasPush {
+			push = defaultNewTaskPush(t.Repeat)
 		}
 		t.SessionID, t.Push, t.Inbox, t.RunIf, t.Delivery = "", push, inbox, runIf, delivery
 		if err := editTaskState(&t, in, raw, now); err != nil {

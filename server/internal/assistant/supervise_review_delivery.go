@@ -436,9 +436,16 @@ func notLiveError(s *Service, t Todo, pr string, r deployResult) error {
 		"If nothing could be delivered at all, accept it with outcome cannot", t.ID, pr, why)
 }
 
-// otherReviewLink: link is exactly a review request on a host other than GitHub (prLink's merge request form).
+// otherReviewLink: link is a review request on a host other than GitHub.
 func otherReviewLink(link string) bool {
-	return link != "" && !ciPRURL.MatchString(link) && prLink.FindString(link) == link
+	if link == "" || ciPRURL.MatchString(link) {
+		return false
+	}
+	if prLink.FindString(link) == link {
+		return true
+	}
+	_, parsed, err := repository.ParseTaskLink(link)
+	return err == nil && parsed.Kind == "pull_request"
 }
 
 // otherHostDelivery holds t while its review request pr, not a GitHub pull request, is readably not merged by the code

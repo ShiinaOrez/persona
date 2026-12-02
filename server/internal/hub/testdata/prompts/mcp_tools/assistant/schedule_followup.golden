@@ -73,7 +73,7 @@
           "every",
           "asked"
         ],
-        "description": "every (new task default): push each run's answer; asked: only notify_user, for a watch or standing loop; a run continuing this conversation is then not pushed or sent to channels, from Main chat it runs in its own. Omit to keep"
+        "description": "asked (default for new recurring tasks): only notify_user, watches/patrols (same chat skips push/channel; Main uses own); every (default for new one-shots): push every run (pass explicitly for briefings/reports). Omit keeps"
       },
       "inbox": {
         "type": "string",

@@ -110,7 +110,7 @@ async function verifyContextWindow({ page, run, shot, previewRequested, showPrev
   await row.waitFor({ state: "attached" });
   assert.deepEqual(run.aroundReads, [target.seq]);
   const pane = await chat.boundingBox();
-  await page.mouse.move(pane.x + pane.width * 0.75, pane.y + pane.height / 2);
+  await page.mouse.move(pane.x + pane.width * 0.25, pane.y + pane.height / 2); // off the right-hand rail and its leftward card
   await page.waitForFunction(id => {
     const chat = document.querySelector("[data-chat-scroll]");
     const row = chat.querySelector(`[data-line="seg:${id}"]`)?.firstElementChild;
@@ -356,7 +356,7 @@ try {
     assert.ok((await page.locator("[data-nav-preview-excerpt]").textContent()).startsWith(`Answer ${firstOrdinal}.`));
     if (conversation === "main") assert.ok(await page.locator("[data-nav-preview-state]").textContent(), "The loaded question shows its state");
     await shot("loaded-preview");
-    await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2); // off the right-hand rail and its leftward card
     await rail.blur();
     await page.waitForFunction(() => !document.querySelector("[data-nav-preview]"));
     if (COUNT > 50) {

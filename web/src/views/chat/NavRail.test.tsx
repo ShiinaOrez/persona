@@ -104,7 +104,7 @@ describe("NavRail", () => {
     expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain("678");
   });
 
-  it("uses the natural left gutter and removes the rail and its tab stop when the pane shrinks", async () => {
+  it("uses the natural right gutter clear of the scrollbar and removes the rail and its tab stop when the pane shrinks", async () => {
     const sc = scrollerWith(1200, 600, 880);
     let width = 1200;
     Object.defineProperty(sc, "clientWidth", { get: () => width });
@@ -112,7 +112,8 @@ describe("NavRail", () => {
     act(() => root.render(<NavRail ticks={[tick(1), tick(2)]} scroller={sc} onJump={() => {}} reset="example/gutter" />));
     await settle();
     const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
-    expect(rail.style.left).toBe(`${M.edgeGap}px`);
+    expect(rail.style.right).toBe(`${M.edgeGap + 10}px`); // offsetWidth − clientWidth: a 10 px scrollbar
+    expect(rail.style.left).toBe("");
     act(() => rail.focus());
     expect(host.querySelector("[data-nav-preview]")).not.toBeNull();
     width = 1000;
@@ -329,6 +330,28 @@ describe("NavRail", () => {
     expect(host.querySelector("[data-nav-preview-excerpt]")).toBeNull();
   });
 
+  it.each([
+    // a pointer's overlay scrollbar takes no width but shows over the pane's edge: keep the ordinary gap
+    { name: "a pointer over an overlay scrollbar", fine: true, scrollbar: 0, right: M.edgeGap, inset: M.edgeGap },
+    { name: "a pointer beside a classic scrollbar", fine: true, scrollbar: 15, right: M.compactEdge + 15, inset: M.compactEdge },
+    { name: "a touch screen", fine: false, scrollbar: 0, right: M.compactEdge, inset: M.compactEdge },
+  ])("gives a phone-width pane's rail its own room at the transcript's right edge ($name)", async ({ fine, scrollbar, right, inset }) => {
+    finePointer.matches = fine;
+    const sc = scrollerWith(400, 600, 400);
+    Object.defineProperty(sc, "offsetWidth", { value: 400 + scrollbar });
+    const ticks = Array.from({ length: M.compactMinTicks }, (_, i) => tick(i));
+    act(() => root.render(<NavRail ticks={ticks} scroller={sc} onJump={() => {}} reset="example/compact" marks={new Map()} />));
+    await settle();
+    const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+    expect(rail.dataset.navCompact).toBe("true");
+    expect(rail.style.right).toBe(`${right}px`);
+    expect(sc.hasAttribute("data-nav-compact")).toBe(true);
+    expect(sc.style.getPropertyValue("--nav-compact-inset")).toBe(`${inset + M.width + M.previewGap}px`);
+    act(() => root.unmount());
+    root = createRoot(host);
+    expect(sc.hasAttribute("data-nav-compact")).toBe(false);
+  });
+
   it("keeps a preview across the rail/card hit zones but closes immediately when both are left", async () => {
     const sc = scrollerWith(700, 600);
     const jump = vi.fn();
@@ -339,8 +362,10 @@ describe("NavRail", () => {
     const card = host.querySelector<HTMLElement>("[data-nav-preview]")!;
     act(() => button.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: card })));
     expect(host.querySelector("[data-nav-preview]")).toBe(card);
-    expect(card.style.left).toBe(`${M.width}px`);
-    expect(card.style.paddingLeft).toBe(`${M.previewGap}px`);
+    // the card opens leftward, toward the transcript, its padding bridging back to the rail
+    expect(card.style.right).toBe(`${M.width}px`);
+    expect(card.style.paddingRight).toBe(`${M.previewGap}px`);
+    expect(card.style.left).toBe("");
     const rail = host.querySelector<HTMLElement>("[data-nav-rail]")!;
     rail.setPointerCapture = vi.fn();
     const press = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
@@ -831,7 +856,8 @@ describe("NavRail", () => {
 
     // Plain turn keeps exact existing structure (no comment badge or block).
     hover(0);
-    expect(host.querySelector<HTMLElement>("[data-nav-preview]")?.style.paddingLeft).toBe("12px");
+    // the card opens leftward from the right-gutter rail: its bridge to the rail is on its right
+    expect(host.querySelector<HTMLElement>("[data-nav-preview]")?.style.paddingRight).toBe("12px");
     expect(host.querySelector("[data-nav-preview-title]")?.textContent).toBe("Plain question");
     expect(host.querySelector("[data-nav-preview-comment-badge]")).toBeNull();
     expect(host.querySelector("[data-nav-preview-comments]")).toBeNull();

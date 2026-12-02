@@ -6,13 +6,15 @@ import { VerificationFollowUp } from "./VerificationFollowUp";
 import { EvidenceLink } from "./EvidenceLink";
 import { leaveChat, openAgent, openTask } from "../../lib/handoff";
 import { conversationRoute } from "../../lib/conversation-page";
-import { type ReactNode, Suspense, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import { errorText } from "../../lib/api";
-import { getState, putTodo, refreshTodos } from "../../lib/store";
+import { getState, putTodo, refreshTodos, useStore } from "../../lib/store";
 import { updateTodo, type Todo } from "../../lib/todos";
+import { sameManager } from "../../lib/manager-choice";
+import { timeNs } from "../../lib/times";
 import { briefBody } from "../../lib/brief-rows";
-import { acceptBrief, failedKey, handledLater, type BriefBody, type BriefRow, type FeedItem } from "../../lib/feed";
+import { acceptBrief, feedItemManager, failedKey, handledLater, type BriefBody, type BriefRow, type FeedItem } from "../../lib/feed";
 import { safeWebURL, shortDuration } from "../../lib/format";
 import { formatDate, t } from "../../i18n";
 import { Button, cx, toast } from "../../ui/atoms";
@@ -100,8 +102,29 @@ function acceptLabel(row: BriefRow): { label: string; title: string } {
   return { label: t("assistant-brief.accept"), title: t("assistant-brief.accept_row", { title: row.title }) };
 }
 
-export function AcceptRow({ row, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false }: { row: BriefRow; verification?: Todo; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean }) {
-  const [state, setState] = useState<Accepting>("idle");
+/** A brief can outlive the closed-history window. Only a known later round, a reopen,
+ * or the withdrawal of an ask we actually saw can settle it from the live list. */
+function BriefAcceptRow({ row, manager }: { row: BriefRow; manager?: string }) {
+  const todo = useStore((s) => s.todos.find((t) => t.id === row.id && sameManager(t.manager, manager)));
+  const round = timeNs(row.asked_at);
+  const liveRound = timeNs(todo?.ask?.asked_at);
+  const reopened = timeNs(todo?.reopened_at);
+  const matches = round !== null && liveRound === round;
+  const [sawAsk, setSawAsk] = useState(matches);
+  useEffect(() => { if (matches) setSawAsk(true); }, [matches]);
+  // A personal Pass can clear the list's ask before its final verification write succeeds.
+  const reviewState = todo?.supervision?.state;
+  const finishingPass = !row.outcome && (reviewState === "user_check" ||
+    (reviewState === "accepted" && todo?.done_at && todo.stage !== "verify"));
+  const withdrawn = !!todo && !todo.ask && sawAsk && !finishingPass;
+  const ended = round !== null && ((liveRound !== null && liveRound > round) ||
+    (reopened !== null && reopened > round) || withdrawn);
+  return <AcceptRow row={row} handled={row.handled || ended} manager={manager} />;
+}
+
+export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false }: { row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean }) {
+  const [result, setState] = useState<Accepting>("idle");
+  const state = handled && result === "idle" ? "handled" : result;
   // Admit either action synchronously, before React disables the other button.
   const ownAdmission = useRef(false);
   const admitted = admission ?? ownAdmission;
@@ -117,7 +140,7 @@ export function AcceptRow({ row, verification, stacked = false, admission, onBus
     admitted.current = true;
     onBusyChange?.(true);
     setState("busy");
-    acceptBrief(row.id, row.asked_at).then(
+    acceptBrief(row.id, row.asked_at, undefined, manager).then(
       (res) => setState(res),
       (e) => {
         admitted.current = false;
@@ -236,6 +259,7 @@ function clock(iso: string): string {
 export function BriefCard({ item }: { item: FeedItem }) {
   const body: BriefBody | undefined = briefBody(item);
   if (!body) return null;
+  const manager = body.accept.length ? feedItemManager(item) : undefined;
   const past = body.failed.length + body.done.length;
   return (
     <div className="flex flex-col rounded-card bg-surface p-4 shadow-card" data-testid="brief-card">
@@ -282,7 +306,7 @@ export function BriefCard({ item }: { item: FeedItem }) {
       <Section icon="check" tint="bg-green-tint text-green" title={t("assistant-brief.accept_head", { n: body.accept.length })}>
         {body.accept.length === 0 && <div className="py-1 text-meta text-ink-2">{t("assistant-brief.none")}</div>}
         {body.accept.map((r) => (
-          <AcceptRow key={r.id + (r.asked_at ?? "")} row={r} />
+          <BriefAcceptRow key={r.id + (r.asked_at ?? "")} row={r} manager={manager} />
         ))}
       </Section>
       {body.later.length > 0 && (

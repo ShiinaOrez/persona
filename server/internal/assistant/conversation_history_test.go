@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -828,6 +829,42 @@ func (m *memHistoryStore) ConversationItems(_ context.Context, machine, sid, his
 		} else {
 			out = out[:limit]
 		}
+	}
+	return out, nil
+}
+
+func (m *memHistoryStore) ConversationItemsContaining(_ context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := searchKey{machine, sid}
+	h := m.history[k]
+	if h == nil || h.History != history {
+		return nil, db.ErrConversationHistoryChanged
+	}
+	if len(needle) == 0 || through <= after || limit <= 0 {
+		return nil, nil
+	}
+	var out []conversationlog.Item
+	for _, row := range m.items[k] {
+		if row.Item.Seq <= after || row.Item.Seq > through {
+			continue
+		}
+		raw, err := json.Marshal(row.Item)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Contains(raw, needle) {
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Item.Seq != out[j].Item.Seq {
+			return out[i].Item.Seq > out[j].Item.Seq
+		}
+		return out[i].Item.ID > out[j].Item.ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out, nil
 }

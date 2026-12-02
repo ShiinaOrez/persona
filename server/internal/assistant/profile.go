@@ -1314,6 +1314,9 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		} else {
 			list, _ = s.sessions(ctx, d.ID)
 		}
+		if len(list) > 0 {
+			out.Conversations = make([]proto.Session, 0, len(list))
+		}
 		for _, c := range list {
 			if !c.Assistant || c.IsDeleted() || !(withArchived || !c.Archived) {
 				continue

@@ -700,11 +700,7 @@ func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversat
 		return nil
 	}
 	out := map[string]db.ConversationItemSummary{}
-	for _, seg := range visibleSegments(c) {
-		h, err := st.ConversationHistory(ctx, seg.MachineID, seg.SessionID)
-		if err != nil || h == nil || h.History == "" {
-			continue
-		}
+	for _, seg := range historySegments(c, false) {
 		var segIDs []string
 		rawToPublic := map[string]string{}
 		for _, id := range ids {
@@ -722,7 +718,7 @@ func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversat
 		if len(segIDs) == 0 {
 			continue
 		}
-		found := loadPhysicalHighlightItemMeta(ctx, st, seg.MachineID, seg.SessionID, h.History, segIDs)
+		found := loadPhysicalHighlightItemMeta(ctx, st, seg.MachineID, seg.SessionID, "", segIDs)
 		for rawID, summary := range found {
 			pubSeq, err := seg.Seq(summary.Seq)
 			if err != nil {

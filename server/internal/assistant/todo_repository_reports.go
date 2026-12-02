@@ -167,6 +167,9 @@ func (s *Service) toolTodoRepositoryLinksAdd(ctx context.Context, machine, self,
 		return "", err
 	}
 	s.reconcilePRLinkEdit(ctx, in.ID, before, set, prLinkEditInputs("", links))
+	if set.Revision != before.Revision && s.inboxTodoForwardOn(ctx) {
+		s.forwardInboxSoon(ctx)
+	}
 	raw, err := json.Marshal(set)
 	return string(raw), err
 }

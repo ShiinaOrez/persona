@@ -1,4 +1,9 @@
 {
+  "segment_confirmation_required": "请确认打断当前轮次并清理对话。",
+  "segment_clear_unsupported": "更新这台电脑上的 Persona 后即可清理对话。",
+  "segment_clear_ineligible": "此处只能清理进行中的方向负责人对话。",
+  "segment_clear_epoch_changed": "对话已变化。请查看当前状态后重试。",
+  "segment_clear_unavailable": "暂时无法清理对话，请重试。",
   "segment_turn_changed": "当前轮次已变化。请查看最新状态后重试。",
   "segment_turn_unverified": "这台电脑无法安全地只中断这一轮。请等对话结束。",
   "segment_confirmation_expired": "确认已过期。请查看当前轮次后重新确认。",

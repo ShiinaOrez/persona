@@ -151,6 +151,11 @@ export function applySnapshot(conversation: string, res: { views?: Record<string
   for (const k of res.view_blocks ?? []) applyBlock(conversation, k);
 }
 
+/** The clear boundary changes the timeline's registered cards. Keep drafts for explicitly opened cards. */
+export function clearConversationCardSnapshot(conversation: string) {
+  patchConversation(conversation, () => EMPTY);
+}
+
 // The events (docs/assistant/assistant-views.md): each names its conversation.
 onHubEvent("assistant_view", (m) => applyView(String(m.conversation ?? ""), m.view as AssistantView | undefined));
 onHubEvent("assistant_view_action", (m) => applyAction(String(m.conversation ?? ""), m.action as ViewAction | undefined));

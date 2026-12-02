@@ -90,6 +90,9 @@ connectModuleHub(getState, subscribe);
 // The sign-in page is only for a browser that isn't signed in yet (#4603): every load after that would carry it on the
 // first screen for nothing. Its chunk (and its words, the login namespace) loads when it is drawn.
 const Login = lazyPage(() => import("./views/Login").then((m) => m.Login));
+// the folded sidebar unfolding over the page while the pointer rests on the rail (views/SidebarPeek.tsx)
+// (fetched when a pointer first comes onto the rail, which a peek has to rest on anyway; the idle tier has no room)
+const SidebarPeek = lazyPage(() => import("./views/SidebarPeek").then((m) => m.default));
 const AgentsView = lazyPage(() => import("./views/agents/AgentsView").then((m) => m.AgentsView), { routes: ["agents"] });
 const AgentArchives = lazyPage(() => import("./views/agents/AgentArchives").then((m) => m.AgentArchives), { routes: ["agent-archives"] });
 const CompareRuns = lazyPage(() => import("./views/CompareRuns").then((m) => m.CompareRuns), { routes: ["compare"] });
@@ -501,6 +504,14 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const a11y = drawerA11y(narrow, drawer);
   // folded to its icons on a wide screen (⌘⌥B, kept in this browser); a narrow screen keeps the full drawer
   const rail = !narrow && sidebarRail(layout);
+  const [peek, setPeek] = useState(false);
+  if (peek && !rail) setPeek(false);
+  // folded away by a press or Esc while the pointer is on the rail: it unfolds again only once the pointer has left it
+  const peekMuted = useRef(false);
+  const onPeek = useCallback((on: boolean) => {
+    if (!on) peekMuted.current = false;
+    else if (!peekMuted.current) setPeek(true);
+  }, []);
   const macChrome = useMacChromeMode();
   const macWindowed = macChrome === "windowed" && !narrow;
   const sidebarMode: SidebarMode = rail ? "rail" : sidebarShown(layout) ? "expanded" : "hidden";
@@ -792,8 +803,15 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
                   : "w-full",
             )}
           >
-            <SidebarRail route={route} onSearch={() => openPalette("jump")} onNewAgent={openNewAgent} hideCollapse={macWindowed} />
+            <SidebarRail route={route} onSearch={() => openPalette("jump")} onNewAgent={openNewAgent} hideCollapse={macWindowed} onPeek={onPeek} />
           </div>
+        )}
+        {rail && peek && !sidebarAnimating && (
+          <Suspense fallback={null}>
+            <SidebarPeek onClose={(muted) => { peekMuted.current = muted; setPeek(false); }}>
+              <Sidebar route={route} onSearch={searchFromSidebar} onNewAgent={openNewAgent} workspaceActions={workspaceActions} hideCollapse={macWindowed} />
+            </SidebarPeek>
+          </Suspense>
         )}
         {!narrow && !rail && sidebarShown(layout) && <SidebarResize column={sidebarId} />}
       </div>

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -749,7 +750,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			return FeedItem{}, false, err
 		}
 	}
-	s.broadcastFeedItem(ctx, conversation, s.presentPlanFeed(ctx, it, nil))
+	s.broadcastFeedItem(ctx, conversation, s.presentFeedItem(ctx, it, nil))
 	if kind == feedReceipt {
 		s.interruptsSoon() // a task went on after being cut off (interruptions.go)
 	}
@@ -771,8 +772,11 @@ func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, it
 
 const feedPage = 500
 
-// presentPlanFeed projects an embedded plan from the current record when available.
-func (s *Service) presentPlanFeed(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+// presentFeedItem reconciles action cards with the current records before sending them to clients.
+func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+	if it.Kind == modapi.FeedKindBrief {
+		return s.presentBriefAcceptance(ctx, it)
+	}
 	if it.Kind != feedPlan || len(it.Body) == 0 {
 		return it
 	}
@@ -803,7 +807,7 @@ func (s *Service) feedItems(ctx context.Context, conversation string, since time
 		return nil, err
 	}
 	for i, item := range items {
-		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item), nil)
+		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)
@@ -1464,11 +1468,16 @@ func (s *Service) taskRoutes() {
 			apierr.Write(w, http.StatusNotFound, errNoSuchConversation)
 			return
 		}
+		window, err := s.feedClearWindow(r.Context(), r.PathValue("id"), query.Get("before_clear") == "1")
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
 		var items []FeedItem
 		var nextCursor string
-		var err error
-		if paginated {
-			items, nextCursor, err = s.pagedFeed(r.Context(), r.PathValue("id"), since, query.Get("cursor"))
+		if paginated || window.at != nil {
+			ctx := context.WithValue(r.Context(), feedClearWindowKey{}, window)
+			items, nextCursor, err = s.pagedFeed(ctx, r.PathValue("id"), since, query.Get("cursor"))
 		} else {
 			items, err = s.feedItems(r.Context(), r.PathValue("id"), since)
 		}
@@ -1513,7 +1522,7 @@ func (s *Service) taskRoutes() {
 		// Replace the embedded snapshot only once the item has passed that check.
 		for i, item := range items {
 			if item.Kind == feedPlan && plans[item.Ref] != nil {
-				items[i] = s.presentPlanFeed(r.Context(), item, plans[item.Ref])
+				items[i] = s.presentFeedItem(r.Context(), item, plans[item.Ref])
 			}
 		}
 		if items == nil {
@@ -1528,17 +1537,21 @@ func (s *Service) taskRoutes() {
 		}
 		out := map[string]any{"items": items, "plans": plans, "task_cards": cards}
 		if !skipSnapshot {
-			views, err := s.conversationViews(r.Context(), r.PathValue("id"))
+			ctx := r.Context()
+			if window.at != nil {
+				ctx = db.WithAssistantViewSnapshotWindow(ctx, *window.at, window.before)
+			}
+			views, err := s.conversationViews(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			actions, err := s.conversationViewActions(r.Context(), r.PathValue("id"))
+			actions, err := s.conversationViewActions(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			blocks, err := s.conversationViewBlockKeys(r.Context(), r.PathValue("id"))
+			blocks, err := s.conversationViewBlockKeys(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
@@ -1549,6 +1562,9 @@ func (s *Service) taskRoutes() {
 		}
 		if pendingIDs != nil {
 			out["pending_plan_ids"] = pendingIDs
+		}
+		if window.at != nil {
+			out["clear_floor_at"] = window.at
 		}
 		if paginated {
 			out["next_cursor"] = nextCursor

@@ -81,7 +81,9 @@ func (o CodexOption) Role() string {
 		if strings.Contains(l, "session") || strings.Contains(l, "conversation") || strings.Contains(l, "these files") {
 			return RoleSession
 		}
-	case strings.HasPrefix(l, "no, and tell codex what to do differently"), strings.HasPrefix(l, "cancel this request"):
+	case strings.HasPrefix(l, "no, and tell codex what to do differently"),
+		strings.HasPrefix(l, "no, and tell trae cli what to do differently"),
+		strings.HasPrefix(l, "cancel this request"):
 		return RoleCancel
 	case strings.HasPrefix(l, "no, continue without"), strings.HasPrefix(l, "no, but continue without"):
 		return RoleDecline
@@ -133,7 +135,7 @@ func (q *CodexQuestionDialog) Selected() *CodexOption {
 const CodexPlaceholder = "Ask Codex to do anything"
 
 var (
-	codexOptionRE       = lazyre.New(`^(\s*)(›\s+)?(\d+)\.\s+(\S.*)$`)
+	codexOptionRE       = lazyre.New(`^(\s*)([›❯]\s+)?(\d+)\.\s+(\S.*)$`)
 	codexShortcutRE     = lazyre.New(`\s+\((?:[a-z]|esc)\)$`)
 	codexQuestionRE     = lazyre.New(`^\s*Question (\d+)/(\d+)\b`)
 	codexColumnsRE      = lazyre.New(`^(.*?\S)\s{2,}(\S.*)$`)
@@ -143,13 +145,36 @@ var (
 	codexDialogFooterRE = lazyre.New(`\b(?:to (?:confirm|cancel)|esc cancel|enter (?:to )?(?:confirm|submit))\b`)
 )
 
+// A TRAE CLI composer can hold a draft beginning with an option number. Its prompt sits directly
+// below the composer rule and ends the screen, apart from an optional model/status line.
+var traexNumberedDraftRE = lazyre.New(`^❯[ \t]+\d+\.(?:[ \t]|$)`)
+var traexSolidRuleRE = lazyre.New(`^[─━]{4,}$`)
+
+func traexNumberedDraft(lines []string) string {
+	if len(lines) < 2 {
+		return ""
+	}
+	last := lines[len(lines)-1]
+	if codexStatusRE.MatchString(last) && !numberedRE.MatchString(last) {
+		lines = withoutBlankTail(lines[:len(lines)-1])
+	}
+	if len(lines) < 2 || !traexNumberedDraftRE.MatchString(lines[len(lines)-1]) {
+		return ""
+	}
+	rule := strings.TrimSpace(lines[len(lines)-2])
+	if !traexSolidRuleRE.MatchString(rule) && !labeledRE.MatchString(rule) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(lines[len(lines)-1], "❯"))
+}
+
 // ReadCodex reads a Codex screen, best read with its colors: without them a draft the user typed cannot be told from
 // the box's dim placeholder beyond the known placeholder texts.
 func ReadCodex(screen string) CodexScreen {
 	raw := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
 	plain := make([]string, len(raw))
 	for i, l := range raw {
-		plain[i] = strings.TrimRight(strings.ReplaceAll(Plain(l), " ", " "), " ")
+		plain[i] = strings.TrimRight(strings.ReplaceAll(Plain(l), "\u00a0", " "), " ")
 	}
 	for len(plain) > 0 && strings.TrimSpace(plain[len(plain)-1]) == "" {
 		plain, raw = plain[:len(plain)-1], raw[:len(raw)-1]
@@ -158,18 +183,30 @@ func ReadCodex(screen string) CodexScreen {
 		return CodexScreen{}
 	}
 	last := strings.ToLower(strings.Join(strings.Fields(lastText(plain, 3)), " ")) // a footer the pane wrapped reads whole
-	switch {
-	case strings.Contains(strings.Join(plain[:min(3, len(plain))], "\n"), "T R A N S C R I P T") && strings.Contains(last, "q to quit"):
+	if strings.Contains(strings.Join(plain[:min(3, len(plain))], "\n"), "T R A N S C R I P T") && strings.Contains(last, "q to quit") {
 		return CodexScreen{View: CodexTranscript}
-	case codexDialogFooterRE.MatchString(last) || strings.Contains(last, "clear notes") ||
-		strings.Contains(strings.Join(plain[max(0, len(plain)-80):], "\n"), "Implement this plan?"):
-		if a := codexApproval(plain); a != nil {
+	}
+	if draft := traexNumberedDraft(plain); draft != "" {
+		return CodexScreen{View: CodexComposer, Draft: draft}
+	}
+	if codexDialogFooterRE.MatchString(last) || strings.Contains(last, "clear notes") ||
+		strings.Contains(strings.Join(plain[max(0, len(plain)-80):], "\n"), "Implement this plan?") {
+		// Footer-like text above the composer, or in a Markdown quote, does not own the keyboard.
+		live := plain[dialogTop(plain):]
+		rows := strings.Split(lastText(live, 3), "\n")
+		for i, row := range rows {
+			if isBlockquote(row) {
+				rows[i] = ""
+			}
+		}
+		footer := strings.ToLower(strings.Join(strings.Fields(strings.Join(rows, " ")), " "))
+		if a := codexApproval(live); a != nil {
 			return CodexScreen{View: CodexApproval, Approval: a}
 		}
-		if q := codexQuestion(plain); q != nil {
+		if q := codexQuestion(live); q != nil {
 			return CodexScreen{View: CodexQuestion, Question: q}
 		}
-		if strings.Contains(last, "confirm") && strings.Contains(last, "cancel") {
+		if strings.Contains(footer, "confirm") && strings.Contains(footer, "cancel") {
 			return CodexScreen{View: CodexDialog}
 		}
 	}
@@ -498,7 +535,7 @@ func codexQuestion(plain []string) *CodexQuestionDialog {
 }
 
 // codexFirstOptionRE is a Codex picker's first option, under the cursor or not ("› 1. Switch to …", "  1. Keep …").
-var codexFirstOptionRE = lazyre.New(`^\s*(?:[❯›>]\s*)?1\.\s+\S`)
+var codexFirstOptionRE = lazyre.New(`^[ \t]*(?:[❯›>][ \t]*)?1\.[ \t]+\S`)
 
 // CodexDialogHead is the first line of the dialog at the bottom of a Codex screen (View CodexDialog: a picker such as
 // "Approaching rate limits", which lists its options under a paragraph of its own): the first line of that paragraph,
@@ -508,13 +545,11 @@ func CodexDialogHead(screen string) string {
 	if ReadCodex(screen).View != CodexDialog {
 		return ""
 	}
-	lines := strings.Split(strings.ReplaceAll(screen, "\r", ""), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimRight(strings.ReplaceAll(Plain(lines[i]), " ", " "), " ")
-	}
+	lines := dialogLines(screen)
+	lines = lines[dialogTop(lines):]
 	opt := -1
 	for i := len(lines) - 1; i >= 0; i-- {
-		if codexFirstOptionRE.MatchString(lines[i]) {
+		if codexFirstOptionRE.MatchString(lines[i]) && (!isBlockquote(lines[i]) || angleNumberedCursor(lines, i)) {
 			opt = i
 			break
 		}

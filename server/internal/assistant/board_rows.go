@@ -184,10 +184,7 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 	var out []awaitingAccept
 	for id, a := range asks {
 		t, ok := s.todoNow(id)
-		if !ok || acceptAskEnded(&a, t) || acceptAskStale(&a, t) {
-			continue
-		}
-		if !includeReturned && (!a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision)) {
+		if !ok || !acceptRoundWaits(&a, t, includeReturned) {
 			continue
 		}
 		var review *TaskReview
@@ -203,6 +200,12 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 		return strings.Compare(x.todo, y.todo)
 	})
 	return out
+}
+
+// acceptRoundWaits applies the same lifecycle rules to current lists and historical brief actions.
+func acceptRoundWaits(a *acceptAsk, t Todo, includeReturned bool) bool {
+	return !acceptAskEnded(a, t) && !acceptAskStale(a, t) &&
+		(includeReturned || a.RecheckAt.IsZero() && !ownerDecisionReturned(t.Supervision))
 }
 
 // boardRowMarkdown is one row: its number and what it is, then how long it has waited, whether it was nudged, who asked and a link.

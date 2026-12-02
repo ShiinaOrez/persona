@@ -71,7 +71,7 @@ func buildItemsFrameMap(opts itemsFrameOpts, items []proto.Item, span itemSpan, 
 }
 
 func splitChunkSpan(orig itemSpan, chunk []proto.Item, first, last bool, prevTo int) itemSpan {
-	sp := itemSpan{History: orig.History}
+	sp := itemSpan{History: orig.History, ClearFloorSeq: orig.ClearFloorSeq}
 	if first {
 		sp.FromSeq = orig.FromSeq
 	} else if orig.ToSeq != nil {
@@ -122,9 +122,10 @@ func canDowngradeRewriteBroadcast(opts itemsFrameOpts, items []proto.Item) (int,
 
 func marshalRewriteResetFrame(opts itemsFrameOpts, resetSeq int) ([][]byte, error) {
 	span := itemSpan{
-		History: opts.span.History,
-		FromSeq: &resetSeq,
-		ToSeq:   &resetSeq,
+		History:       opts.span.History,
+		ClearFloorSeq: opts.span.ClearFloorSeq,
+		FromSeq:       &resetSeq,
+		ToSeq:         &resetSeq,
 	}
 	resetOpts := itemsFrameOpts{
 		machineID: opts.machineID,

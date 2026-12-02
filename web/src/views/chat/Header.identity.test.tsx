@@ -14,6 +14,7 @@ import { resetManagerChoice } from "../../lib/manager-choice";
 import { getLayout, setSidebarCollapsed, toggleMaximized } from "../../lib/layout";
 import { t } from "../../i18n";
 import type { Session } from "../../lib/types";
+import "../../test/agent-menu";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const session: Session = { machine_id: "demo", session_id: "main", title: "Persona", cwd: "/", status: "idle", state: "idle", assistant: true };

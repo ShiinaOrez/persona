@@ -311,8 +311,8 @@ node web/e2e/user-navigation.mjs <loopback-web-origin> <artifact-directory>
 
 The URL is an origin without a route or token. The runner uses `playwright-core` with the installed `chrome` channel, checks the mock's HTTP health and WebSocket hello, and opens the actual app's conversation page. Browser routes supply entirely invented inputs and answers, including instructions without question marks. All browser HTTP writes and WebSocket client commands are intercepted rather than forwarded to the hub; unrelated mock messages are suppressed, external requests are blocked, and no existing browser profile or account is used. It does not exercise model delivery or claim production-hub acceptance.
 
-Checks run in light and dark at 1440 × 900 and 390 × 844. Wide cases verify the visible resting rail in the left
-gutter, rightward bell-shaped expansion, a bold single-line query and up to three lines of reply, a continuous hover
+Checks run in light and dark at 1440 × 900 and 390 × 844. Wide cases verify the visible resting rail in the right
+gutter clear of the scrollbar, leftward bell-shaped expansion, a card opening leftward over the transcript, a bold single-line query and up to three lines of reply, a continuous hover
 bridge, and immediate preview dismissal after mouse-out. They verify body-scroll ownership, click and drag landing,
 keyboard previews and jumps, Escape cancellation and Tab reachability after idle. At 390 px this short fixture has symmetric padding and a separate scrollbar. The 240-input conversation
 reaches every input by keyboard, jumps to three positions and checks native wheel scrolling and viewport-bounded
@@ -328,8 +328,8 @@ node web/e2e/chat-scrollbar.mjs <loopback-web-origin> <artifact-directory>
 
 Use the same exclusively owned mock-backed server as the navigation runner, preferably `vite preview` after a production build. All app HTTP/WebSocket traffic is answered by invented data; no writes reach the mock or a real hub. The runner checks 1600, 640 and 390 px pointer layouts, touch-only 390 px, the largest app text size, light/dark, reduced motion, forced colors and an unsupported-scrollbar-color fallback. It measures independent edge/rail hit areas and content clearance, scroll/idle colors and unchanged geometry, and drags the **native** thumb to verify real scroll movement. The 180-second deadline prints a final success/failure/timeout verdict. Screenshots and `results.json` stay outside git.
 
-The navigation hit strip is 16 px inside the left edge of the chat pane when the natural gutter fits. The native
-thumb uses the right edge. The transcript uses symmetric padding in both wide and narrow cases.
+The navigation hit strip is 16 px inside the native scrollbar at the right edge of the chat pane when the natural
+gutter fits; a point on the scrollbar never reaches the rail. The transcript uses symmetric padding in both wide and narrow cases.
 `useChatScrollbar` reveals the thumb during scrolling, scrollbar hover or drag, then fades after one second of idle
 through `--chat-scrollbar-fade` (220 ms, disabled by Reduce Motion). Forced colors and unsupported browsers use native presentation.
 

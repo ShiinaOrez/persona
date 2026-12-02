@@ -383,8 +383,14 @@ func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
 		e.f.items = []proto.Item{{ID: "spoof", Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(turn1Prompt)}}
 		e.f.mu.Unlock()
 		done := e.raise(ix)
-		if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 1 {
-			t.Fatalf("spoofed owner input was treated as unattended: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
+		waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
+		e.settle()
+		if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 0 {
+			t.Fatalf("spoofed owner input was treated as unattended or pushed: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
+		}
+		if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": ix.MachineID,
+			"session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}); err == nil {
+			t.Fatal("another conversation could answer a spoofed owner-turn permission")
 		}
 		allow := true
 		if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {

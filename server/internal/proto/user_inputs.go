@@ -157,6 +157,7 @@ type UserInputIndex struct {
 	Total             int                 `json:"total"`
 	Inputs            []UserInputPosition `json:"inputs"`
 	History           string              `json:"history"`
+	ClearFloorSeq     *int                `json:"clear_floor_seq,omitempty"`
 	HighlightsPending bool                `json:"highlights_pending,omitempty"`
 }
 

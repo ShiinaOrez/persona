@@ -7,9 +7,11 @@ import { credentialOwner, getToken, subscribeCredentialOwner } from "../../lib/a
 import { anchorOf, jumpToComment, onJumpToComment, rangeFor, readElementBounds, sameBounds } from "../../lib/comment-marks";
 import { textQuote, type TextAnchor } from "../../lib/comments";
 import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote, useQuotes, type CommentImage, type CommentImagePicker } from "../../lib/drafts";
+import { focusComposer } from "../../lib/card-keys";
 import { useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose } from "../../lib/model-config";
 import { focusKind } from "../../lib/shortcuts";
+import { hasFinePointer } from "../../lib/viewport";
 import { cx } from "../../ui/atoms";
 import { scrollBehavior } from "../../ui/stream/motion";
 import type { CommentBarAnchor, CommentBarBounds } from "./CommentBar";
@@ -338,6 +340,23 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     closeDraft();
   };
 
+  // Saved with Enter or ✓, the words go on in the message box (the owner, 2026-12-02): with a pointer the composer takes
+  // the focus once the bar has gone, its caret at the end. A touch screen keeps its keyboard down, and a comment left by
+  // clicking elsewhere (keepDraft) leaves the focus where that click put it.
+  const typeOn = () => {
+    if (!hasFinePointer()) return;
+    requestAnimationFrame(() => {
+      if (!focusComposer()) return;
+      const el = document.activeElement;
+      if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
+      else if (el instanceof HTMLElement && el.isContentEditable) {
+        const selection = document.getSelection();
+        selection?.selectAllChildren(el);
+        selection?.collapseToEnd();
+      }
+    });
+  };
+
   const keepDraft = () => {
     const note = draftNoteRef.current.trim();
     if (note || draftRef.current?.quote.id) saveDraft(note);
@@ -613,7 +632,10 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           onRemoveImage={(id) => {
             if (draft.quote.id) setCommentImages(key, draft.quote.id, (images) => images.filter((image) => image.id !== id));
           }}
-          onSave={saveDraft}
+          onSave={(note) => {
+            saveDraft(note);
+            typeOn();
+          }}
           onCancel={cancelDraft}
           onDismiss={keepDraft}
           onYield={keepDraft}
@@ -641,6 +663,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           onSave={(body) => {
             if (key) setNote(key, editingPin.id, body, true);
             setEditingPin(null);
+            typeOn();
           }}
           onCancel={() => {
             if (key) cancelNote(key, editingPin.id, editingPin.originalBody, editingPin.originalImages);

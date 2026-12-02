@@ -19,14 +19,14 @@ func TestWriteGuardSubtreeRefusesRelocatingProtectedAncestors(t *testing.T) {
 	n.cdirs.found = []string{workClaude}
 
 	secrets := map[string]string{
-		filepath.Join(home, ".claude", ".credentials.json"):                       "claude-cred",
-		filepath.Join(home, ".claude", "settings.json"):                           "claude-settings",
-		filepath.Join(home, ".codex", "auth.json"):                                "codex-auth",
-		filepath.Join(home, ".config", "gh", "hosts.yml"):                         "gh-token",
-		filepath.Join(home, ".local", "share", "keyrings", "login.keyring"):       "keyring",
+		filepath.Join(home, ".claude", ".credentials.json"):                          "claude-cred",
+		filepath.Join(home, ".claude", "settings.json"):                              "claude-settings",
+		filepath.Join(home, ".codex", "auth.json"):                                   "codex-auth",
+		filepath.Join(home, ".config", "gh", "hosts.yml"):                            "gh-token",
+		filepath.Join(home, ".local", "share", "keyrings", "login.keyring"):          "keyring",
 		filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"): "agy-token",
-		filepath.Join(customData, "hub.json"):                                     "hub-secret",
-		filepath.Join(workClaude, "settings.json"):                                "work-settings",
+		filepath.Join(customData, "hub.json"):                                        "hub-secret",
+		filepath.Join(workClaude, "settings.json"):                                   "work-settings",
 	}
 	for p, body := range secrets {
 		makeFile(t, p, body)

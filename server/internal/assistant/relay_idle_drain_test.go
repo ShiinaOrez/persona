@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -296,4 +297,140 @@ func TestDrainHeldRelaysPreservesSpokeWhenRetractionUnavailable(t *testing.T) {
 	waitFor(t, "drainHeldRelays delivers once store recovers", func() bool {
 		return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 0
 	})
+}
+
+// A live timer is not evidence that its original owner-turn deadline still applies.
+// In particular, missing a turn-end event must not postpone recovery until the
+// 30-minute safety timer fires. Repeated recovery passes must still protect an
+// actually running owner turn and a message's own not-before deadline.
+func TestDrainHeldRelaysRechecksLiveOwnerHold(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+		due    time.Duration
+		want   int
+	}{
+		{"finished owner turn", proto.StatusIdle, 0, 1},
+		{"active owner turn", proto.StatusWorking, 0, 0},
+		{"future rate limit", proto.StatusIdle, time.Hour, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ownerTurnTimes(t, time.Hour, time.Hour)
+			presenceTimes(t, 0, time.Hour)
+			s, f := newQuietService(t)
+			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+			ctx := context.Background()
+			s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
+			s.ownerRoundsSeen([]proto.Session{{SessionID: "conv1", Status: proto.StatusWorking}})
+			msg := relayMsg{From: "conv2", Tool: "conversation_send", Text: "queued before turn ended", At: time.Now().UTC()}
+			if tc.due > 0 {
+				msg.Due = time.Now().Add(tc.due)
+			}
+			s.queueRelay("conv1", msg)
+			s.drainAfter("server", "conv1", time.Hour)
+			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: tc.status})
+			for range 3 {
+				s.drainHeldRelays(ctx, time.Now())
+			}
+			if tc.want > 0 {
+				waitFor(t, "idle queue recovers despite live owner timer", func() bool {
+					return f.sentTo("conv1") == 1 && s.queuedFor("conv1") == 0 && !drainingNow(s, "conv1")
+				})
+			} else if got := f.sentTo("conv1"); got != 0 || s.queuedFor("conv1") != 1 {
+				t.Fatalf("sent %d, queued %d; protected message must stay queued", got, s.queuedFor("conv1"))
+			}
+		})
+	}
+}
+
+// A digest that restores a revalidation-only signal because the recipient has
+// queued input must still advance that input at an observed idle boundary. No
+// SessionsChanged callback or periodic sweep is supplied: repeated digests are
+// the only observations, as when another supervisor pass is still busy.
+func TestDigestRetriesAdvanceIdleRelaysAcrossTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		automatic bool
+		owner     bool
+		quiet     bool
+	}{
+		{"already idle", false, false, false},
+		{"continuous automatic turns", true, false, false},
+		{"new owner turns", true, true, false},
+		{"owner quiet window remains protected", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			presenceTimes(t, 0, time.Hour)
+			if tc.quiet {
+				ownerPresentFor = time.Hour
+			}
+			s, f, task := newPRConflictTask(t, &memStore{})
+			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+			ctx := context.Background()
+			row := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
+			f.setSessions("server", row)
+			if err := s.applyPRStatus(ctx, task, TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-idle-relay", Conflicts: true, CheckedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			g, ok := pendingPRConflict(s, task.ID)
+			if !ok {
+				t.Fatal("missing revalidation-only signal")
+			}
+			s.queueRelay("conv1", relayMsg{From: "conv2", Tool: "conversation_send", Text: "original-conversation", At: time.Now()})
+			s.queueRelay("conv1", relayMsg{From: "task", Tool: superviseTool, Text: "original-supervision", At: time.Now()})
+			if err := s.deliverApprovalResult(approvalJournalEntry{ID: "approval-idle-relay", MachineID: "server", SessionID: "conv1", Status: "approved", Result: "original-approval"}); err != nil {
+				t.Fatal(err)
+			}
+			// All three have already waited: newly generated automatic traffic
+			// must not consume the idle boundaries ahead of the original batch.
+			s.relays.mu.Lock()
+			for i := range s.relays.st.Queue["conv1"] {
+				s.relays.st.Queue["conv1"][i].QueuedAt = time.Now().Add(-6 * time.Minute)
+			}
+			s.relays.mu.Unlock()
+			countOriginal := func() int {
+				n := 0
+				for _, text := range f.noticesTo("conv1") {
+					if strings.Contains(text, "original-") {
+						n++
+					}
+				}
+				return n
+			}
+			for turn := 0; turn < 3 && countOriginal() < 3; turn++ {
+				before := countOriginal()
+				if tc.automatic {
+					row.Status = proto.StatusWorking
+					f.setSessions("server", row)
+					if tc.owner {
+						s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
+						s.ownerRoundsSeen([]proto.Session{row})
+						s.drainAfter("server", "conv1", time.Hour)
+					}
+					for range 3 {
+						s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", time.Now(), time.Time{})
+					}
+					if countOriginal() != before {
+						t.Fatal("queued input interrupted an active turn")
+					}
+				}
+				row.Status = proto.StatusIdle
+				f.setSessions("server", row) // no SessionsChanged / ownerRoundsSeen callback
+				s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{g}, "", time.Now(), time.Time{})
+				if tc.quiet {
+					if countOriginal() != 0 {
+						t.Fatal("digest bypassed the owner quiet window")
+					}
+					return
+				}
+				waitFor(t, "digest retry to advance the idle queue", func() bool { return countOriginal() > before })
+				waitFor(t, "idle relay drain to finish", func() bool { return !drainingNow(s, "conv1") })
+			}
+			for _, marker := range []string{"original-conversation", "original-supervision", "original-approval"} {
+				if got := strings.Count(strings.Join(f.noticesTo("conv1"), "\n"), marker); got != 1 {
+					t.Fatalf("%s delivered %d times, want once", marker, got)
+				}
+			}
+		})
+	}
 }

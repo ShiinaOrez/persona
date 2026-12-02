@@ -494,13 +494,15 @@ export function taskInputSettings(d: Task, saved?: Task | null): Record<string, 
   // Presence distinguishes a deliberate rule change from an old client's repeat echo.
   body.cron = d.repeat === "cron" ? (d.cron ?? "").trim() : "";
   body.session_id = d.session_id ?? "";
-  if ((d.push ?? "") !== (saved?.push ?? "")) body.push = d.push ?? "";
+  const push = d.push ?? "";
+  if (saved ? push !== (saved.push ?? "") : d.repeat !== "once" || push !== "") body.push = push;
   if (d.repeat !== "once" && Boolean(d.fresh_each_run) !== Boolean(saved?.fresh_each_run)) body.fresh_each_run = Boolean(d.fresh_each_run);
   return body;
 }
 
 /** The JSON for POST (no `saved`) or PUT. Execution overrides are sparse; empty explicitly restores inheritance.
- *  `push` goes only when changed from `saved`. `session_id` "" makes runs use the task's own conversation; `at` is left out when there is none (Go can't read "").
+ *  On PUT `push` goes only when changed from `saved`; on POST recurring tasks always send `push` (so explicit "" overrides the hub's "asked" default) while one-offs omit "".
+ *  `session_id` "" makes runs use the task's own conversation; `at` is left out when there is none (Go can't read "").
  *  `until` follows untilBody: omit to keep, null to clear. Changed state text includes the revision the editor started with. */
 export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> {
   const prompt = d.prompt.trim();
@@ -627,9 +629,9 @@ export const TEMPLATES: Template[] = [
   },
 ];
 
-/** A blank task: every workday at 09:00. */
+/** A blank task: every workday at 09:00, pushing only when it alerts. */
 export function blankTask(): Task {
-  return { id: "", title: "", prompt: "", repeat: "daily", time: "09:00", weekdays: WORKDAYS, every_minutes: 30, enabled: true };
+  return { id: "", title: "", prompt: "", repeat: "daily", time: "09:00", weekdays: WORKDAYS, every_minutes: 30, enabled: true, push: "asked" };
 }
 
 export function fromTemplate(t: Template): Task {

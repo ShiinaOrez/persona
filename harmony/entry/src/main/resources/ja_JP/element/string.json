@@ -12275,6 +12275,78 @@
     {
       "name": "devices_this",
       "value": "このデバイス"
+    },
+    {
+      "name": "hub_unreachable",
+      "value": "Hub に接続できません。Hub が起動していて、このスマートフォンからアドレスにアクセスできるか確認してください。"
+    },
+    {
+      "name": "hub_tour_title",
+      "value": "Persona の紹介動画"
+    },
+    {
+      "name": "hub_tour_play",
+      "value": "動画を再生"
+    },
+    {
+      "name": "hub_tour_pause",
+      "value": "一時停止"
+    },
+    {
+      "name": "hub_tour_try",
+      "value": "デモを操作する"
+    },
+    {
+      "name": "hub_tour_note",
+      "value": "約12秒の無音動画で、マシン、エージェント、接続の承認を紹介します。"
+    },
+    {
+      "name": "hub_tour_error",
+      "value": "動画を再生できませんでした。操作デモは利用できます。"
+    },
+    {
+      "name": "workspace_local_name",
+      "value": "この端末での表示名。空欄で Hub の名前に戻ります。"
+    },
+    {
+      "name": "machine_rename",
+      "value": "コンピュータ名を変更"
+    },
+    {
+      "name": "machine_rename_hint",
+      "value": "この Hub の全端末に表示されます。空欄でコンピュータ ID に戻ります。"
+    },
+    {
+      "name": "machine_name_invalid",
+      "value": "制御文字を含まない40文字以内の名前を入力してください。"
+    },
+    {
+      "name": "machine_rename_forbidden",
+      "value": "この端末にはコンピュータの名前を変更する権限がありません。"
+    },
+    {
+      "name": "workspace_disconnected",
+      "value": "未接続"
+    },
+    {
+      "name": "workspace_pair_again",
+      "value": "再ペアリングが必要"
+    },
+    {
+      "name": "workspace_pair_action",
+      "value": "再ペアリング"
+    },
+    {
+      "name": "machine_admin_remove",
+      "value": "Hub 管理画面で削除…"
+    },
+    {
+      "name": "machine_admin_unavailable",
+      "value": "Hub 管理画面を開けませんでした。"
+    },
+    {
+      "name": "machine_admin_root",
+      "value": "Hub の直接アドレスで管理画面を開き、このコンピュータを削除してください。"
     }
   ]
 }

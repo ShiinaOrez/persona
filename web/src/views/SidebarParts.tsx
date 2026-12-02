@@ -32,8 +32,6 @@ import { useWorkspaceBoardSetting } from "../lib/workspace-board-setting";
 import type { Session } from "../lib/types";
 import type { MenuItem } from "../ui/atoms";
 import { agentsFoldAction, setAgentsFolded } from "../lib/sidebar-api";
-import { SESSION_LIST_STYLE } from "../ui/list-metrics";
-import { FoldAllButton } from "../ui/FoldAllButton";
 import type { IconName } from "../ui/icons";
 import type { MenuNode } from "../lib/node-actions";
 import type { MenuAt } from "../ui/menu-model";
@@ -222,12 +220,12 @@ export { GroupCount, Section, SidebarGroup } from "./SidebarSection";
 
 const FOLD_LABEL = { "open-block": "sidebar.open_all", "fold-groups": "sidebar.fold_all", "open-groups": "sidebar.open_all" } as const;
 
-/** The Agents title row's one fold control (#3222): it acts on the list under the controls, never on the grouping
- *  tabs, quick filters, search or Filter. Its action follows the group headings on screen, folded by hand, by the
- *  keyboard shortcut or by it, and the block's own fold under the Agents title (`block`, absent where the list cannot
- *  fold), so a click always changes something; a list without groups shows no button (#6447, lib/sidebar-api.ts
- *  `agentsFoldAction`). The row around it is its tooltip's box. */
-export function GroupFoldButton({ groups, onAction, block, flat }: { groups: React.RefObject<HTMLElement | null>; onAction: () => void; block?: { folded: boolean; toggle: () => void }; flat?: boolean }) {
+/** The Agents list's one fold control (#3222), a row of the title row's ⋯ (the owner, 2026-12-02): it acts on the
+ *  list under the controls, never on the grouping tabs, quick filters, search or Filter. Its action follows the group
+ *  headings on screen, folded by hand, by the keyboard shortcut or by it, and the block's own fold under the Agents
+ *  title (`block`, absent where the list cannot fold), so choosing it always changes something; a list without groups
+ *  has no row (#6447, lib/sidebar-api.ts `agentsFoldAction`). */
+export function useGroupFoldItem({ groups, onAction, block, flat }: { groups: React.RefObject<HTMLElement | null>; onAction: () => void; block?: { folded: boolean; toggle: () => void }; flat?: boolean }): MenuItem | null {
   const [seen, setSeen] = useState({ groups: 0, open: false });
   useEffect(() => {
     const root = groups.current;
@@ -245,12 +243,17 @@ export function GroupFoldButton({ groups, onAction, block, flat }: { groups: Rea
   }, [groups]);
   const action = agentsFoldAction({ blockFolded: Boolean(block?.folded), flat, groups: seen.groups, open: seen.open });
   if (!action) return null;
-  const run = () => {
-    if (action === "open-block") block?.toggle();
-    setAgentsFolded(action === "fold-groups");
-    onAction();
+  return {
+    key: "fold-all",
+    label: t(FOLD_LABEL[action]),
+    // corners in for Collapse all, out for Expand all (ui/FoldAllButton.tsx)
+    icon: action === "fold-groups" ? "foldToggle" : "unfoldToggle",
+    onSelect: () => {
+      if (action === "open-block") block?.toggle();
+      setAgentsFolded(action === "fold-groups");
+      onAction();
+    },
   };
-  return <FoldAllButton label={t(FOLD_LABEL[action])} expand={action !== "fold-groups"} onClick={run} className={SESSION_LIST_STYLE.foldButton} testId="agents-fold-all" />;
 }
 
 

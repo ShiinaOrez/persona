@@ -1,4 +1,9 @@
 {
+  "segment_confirmation_required": "このターンを中断して会話をクリアするには、確認してください。",
+  "segment_clear_unsupported": "会話をクリアするには、このコンピュータの Persona を更新してください。",
+  "segment_clear_ineligible": "ここでは進行中の方向リーダーの会話のみクリアできます。",
+  "segment_clear_epoch_changed": "会話の状態が変わりました。現在の状態を確認してから再試行してください。",
+  "segment_clear_unavailable": "会話をクリアできませんでした。もう一度お試しください。",
   "segment_turn_changed": "ターンが変わりました。現在の状態を確認してから再試行してください。",
   "segment_turn_unverified": "このコンピュータでは、このターンだけを安全に中断できません。会話の処理が終わるまでお待ちください。",
   "segment_confirmation_expired": "確認の有効期限が切れました。現在のターンを確認してから、もう一度承認してください。",

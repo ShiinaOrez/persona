@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // A Codex-compatible CLI can run in herdr panes without being recognized by the host. The node therefore finds
@@ -996,7 +997,30 @@ func traexPaneThread(owners map[int][]string, preferred string, parent func(int)
 	return owners[roots[0]][0]
 }
 
-var traexChoiceRe = lazyre.New(`(?m)^\s*[›❯>]\s*1\.\s+\S`)
+var traexWorkedForRE = lazyre.New(`^\s*(?:─{2,}\s*)?Worked for \d`)
+
+// traexScreenStatus reuses the screen reader used to guard sends, so a Markdown list above the live composer cannot
+// mark a resting pane blocked. The run hint below the last completed turn still detects work without a title spinner.
+func traexScreenStatus(text string) string {
+	cs := screen.ReadCodex(text)
+	switch cs.View {
+	case screen.CodexApproval, screen.CodexQuestion, screen.CodexDialog:
+		return proto.StatusBlocked
+	}
+	if cs.Working {
+		return proto.StatusWorking
+	}
+	lines := strings.Split(screen.Plain(text), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if traexWorkedForRE.MatchString(lines[i]) {
+			break
+		}
+		if strings.Contains(lines[i], "esc to interrupt") {
+			return proto.StatusWorking
+		}
+	}
+	return proto.StatusDone
+}
 
 // traexStatus: working from the title's spinner at once; otherwise the screen, read at most every 2s.
 func (n *Node) traexStatus(ctx context.Context, p host.Agent) string {
@@ -1009,20 +1033,17 @@ func (n *Node) traexStatus(ctx context.Context, p host.Agent) string {
 	if ok && time.Since(s.at) < 2*time.Second {
 		return s.status
 	}
-	status := proto.StatusDone
+	var status string
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	text, err := n.readPane(rctx, p.PaneID, "visible", 40)
 	cancel()
-	switch {
-	case err != nil:
+	if err != nil {
 		status = s.status // keep the last known
 		if status == "" {
 			status = proto.StatusUnknown
 		}
-	case strings.Contains(text, "esc to interrupt"):
-		status = proto.StatusWorking
-	case traexChoiceRe.MatchString(text):
-		status = proto.StatusBlocked
+	} else {
+		status = traexScreenStatus(text)
 	}
 	traexCache.Lock()
 	traexCache.status[p.PaneID] = traexState{status, time.Now()}

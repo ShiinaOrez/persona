@@ -212,27 +212,29 @@ func (s *Service) historyEligible(ctx context.Context, machine, sid string) bool
 }
 
 type historyParams struct {
-	SessionID         string   `json:"session_id"`
-	ItemID            string   `json:"item_id"`
-	Before            *int     `json:"before_seq"`
-	After             *int     `json:"after_seq"`
-	From              *int     `json:"from_seq"`
-	Through           *int     `json:"through_seq"`
-	Limit             int      `json:"limit"`
-	Turns             int      `json:"turns"`
-	LazyImages        bool     `json:"lazy_images"`
-	FoldWork          bool     `json:"fold_work"`
-	Strict            bool     `json:"strict_read"`
-	UserInputs        bool     `json:"user_inputs"`
-	MetaOnly          bool     `json:"meta_only"`
-	Highlights        bool     `json:"highlights"`
-	PendingToolUseIDs []string `json:"pending_tool_use_ids,omitempty"`
-	StarredItemIDs    []string `json:"starred_item_ids,omitempty"`
+	SessionID          string   `json:"session_id"`
+	ItemID             string   `json:"item_id"`
+	IncludeBeforeClear bool     `json:"include_before_clear"`
+	Before             *int     `json:"before_seq"`
+	After              *int     `json:"after_seq"`
+	From               *int     `json:"from_seq"`
+	Through            *int     `json:"through_seq"`
+	Limit              int      `json:"limit"`
+	Turns              int      `json:"turns"`
+	LazyImages         bool     `json:"lazy_images"`
+	FoldWork           bool     `json:"fold_work"`
+	Strict             bool     `json:"strict_read"`
+	UserInputs         bool     `json:"user_inputs"`
+	MetaOnly           bool     `json:"meta_only"`
+	Highlights         bool     `json:"highlights"`
+	PendingToolUseIDs  []string `json:"pending_tool_use_ids,omitempty"`
+	StarredItemIDs     []string `json:"starred_item_ids,omitempty"`
 }
 
 type historyPage struct {
 	Items          []proto.Item `json:"items"`
 	History        string       `json:"history"`
+	ClearFloorSeq  *int         `json:"clear_floor_seq,omitempty"`
 	FromSeq        *int         `json:"from_seq,omitempty"`
 	ToSeq          *int         `json:"to_seq,omitempty"`
 	CommittedToSeq *int         `json:"committed_to_seq,omitempty"`
