@@ -129,7 +129,8 @@ describe("按机器 folds what has nothing going on", () => {
 
     await act(async () => fold()!.click());
     await flush();
-    expect(row("a2")).toBeNull();
+    // they fold away with the sidebar's fold motion (no jump): out of reach at once, dropped once folded
+    expect(row("a2")?.closest("[inert]")).toBeTruthy();
     expect(fold()?.textContent).toContain(t("sidebar.more_idle", { count: 2 }));
     expect(Object.values(kept()).sort()).toEqual(["0", "1"]); // folded again by hand: kept folded
   });
