@@ -1,7 +1,7 @@
 // The pinned Agents a press away (the owner, 2026-12-02): they are the most used, and their Pinned group sits at the
-// list's top, often scrolled out of sight. A chip at the end of the quick filters' line, "Pinned N ⌄" (with the
-// attention dot while one of them needs you), opens a menu of them in pin order: each one's state, title and when it
-// last moved; choosing one opens its chat. It reads the same pins and sessions as the list, so the complete and the
+// list's top, often scrolled out of sight. An icon button on the Agents title row, "📌 N" as the ⋯ and + beside it (a
+// dot in its corner while one of them needs you; "Pinned" is its name for the tooltip and screen readers), opens a menu
+// of them in pin order: each one's state, title and when it last moved; choosing one opens its chat. It reads the same pins and sessions as the list, so the complete and the
 // paged lists both have it; loaded off the first screen, and nothing pinned draws nothing.
 import { useMemo } from "react";
 import { t } from "../../i18n";
@@ -15,7 +15,7 @@ import { rowKey, useActiveKey } from "../SidebarParts";
 import { cx, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
-export default function PinnedQuickChip({ onNavigate }: { onNavigate?: () => void }) {
+export default function PinnedQuickChip({ onNavigate, className, countClassName }: { onNavigate?: () => void; /** The title row's icon button and its count (Sidebar.tsx PIN_BUTTON, TITLE_COUNT). */ className?: string; countClassName?: string }) {
   const sessions = useAgentSessions();
   const pins = useStore((s) => s.pins);
   const pinned = useMemo(() => (pins ? pinnedSessions(sessions, pins) : []), [sessions, pins]);
@@ -48,16 +48,13 @@ export default function PinnedQuickChip({ onNavigate }: { onNavigate?: () => voi
         aria-label={`${label} ${pinned.length}`}
         title={label}
         onClick={menu.open}
-        className={cx(
-          "touch-hit relative z-10 ml-auto flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-[11.5px] text-ink-2 transition-colors hover:bg-hover hover:text-ink",
-          menu.anchor && "bg-hover",
-        )}
+        className={cx(className, "text-ink-3", menu.anchor && "bg-hover")}
       >
-        <Icon name="pin" size={11} stroke={2} className="shrink-0" />
-        {label}
-        <span className="text-ink-3 tabular-nums">{pinned.length}</span>
-        {needs && <span aria-hidden data-pinned-quick-needs className="size-1.5 shrink-0 rounded-full bg-attention" />}
-        <Icon name="chevron" size={9} stroke={2.4} className="shrink-0" />
+        <span className="relative shrink-0">
+          <Icon name="pin" size={12} stroke={2} />
+          {needs && <span aria-hidden data-pinned-quick-needs className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-attention ring-1 ring-canvas" />}
+        </span>
+        <span className={countClassName}>{pinned.length}</span>
       </button>
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={320} header={label} items={items} />}
     </>

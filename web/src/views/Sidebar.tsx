@@ -75,6 +75,7 @@ import { buildTerminalTree, filterTerminalTree, shellsOnly, type TermSpace } fro
 import type { LinkTargetSpace } from "./LinkTodoDialog";
 import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
+import { SegmentedTrack } from "../ui/Segmented";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
 import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY, sidebarScrollHeld } from "../lib/sidebar-api";
@@ -148,6 +149,12 @@ const LinkTodoDialog = memo(lazyDialog(() => import("./LinkTodoDialog").then((m)
 const AllChatsPopover = lazyDialog(() => import("./assistant/AllChatsPopover").then((m) => m.AllChatsPopover));
 const BotmuxModeChip = lazy(() => import("./BotmuxModeChip"));
 const PinnedQuickChip = lazy(() => import("./agents/PinnedQuickChip"));
+/** The pinned Agents a press away, on the Agents title row from the first pin on (its menu: agents/PinnedQuickChip.tsx,
+ *  loaded off the first screen). */
+function PinnedAgentsButton({ onNavigate }: { onNavigate?: () => void }) {
+  const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
+  return hasPinned ? <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} className={PIN_BUTTON} countClassName={TITLE_COUNT} /></Suspense> : null;
+}
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
 const ConversationRowMenu = lazy(() => import("./ConversationRowMenu"));
 const SidebarConversationArrange = lazy(() => import("./assistant/SidebarConversationArrange"));
@@ -1054,6 +1061,11 @@ const AGENTS_TITLE = `min-w-0 flex-1 ${SECTION_TITLE}`;
  *  On a touch screen each takes a real 44 px box 4 px apart, as the fold-all button has: centred touch-hit squares
  *  would overlap and the later button would take the earlier one's taps. */
 const TITLE_ICON_TOUCH = "size-7 before:absolute before:-inset-0.5 before:content-[''] [@media(pointer:coarse)]:size-11";
+/** A count beside a title-row icon (the ⋯'s filters, the pinned Agents'). */
+const TITLE_COUNT = "text-[11px] tabular-nums leading-none";
+/** The pinned Agents' button (agents/PinnedQuickChip.tsx): an icon button as the ⋯ and + beside it, so the title keeps
+ *  its room in the sidebar's default width. */
+const PIN_BUTTON = cx("touch-hit relative z-10 flex shrink-0 items-center justify-center gap-0.5 rounded-[5px] hover:bg-hover hover:text-ink-2", TITLE_ICON_TOUCH);
 /** And the row drops its end padding there, so its last box ends where the rows' ⋯ boxes do, its icon in their column. */
 const TITLE_ROW_TOUCH = "[@media(pointer:coarse)]:pr-0";
 
@@ -1072,7 +1084,7 @@ function ListMenuButton({ open, onClick, buttonRef, filter }: {
   return (
     <button ref={buttonRef} type="button" title={label} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={onClick} data-testid="agents-list-menu" className={cx("touch-hit relative z-10 flex shrink-0 items-center justify-center gap-0.5 rounded-[5px] hover:bg-hover hover:text-ink-2", TITLE_ICON_TOUCH, lit ? "font-semibold text-accent" : "text-ink-3", open && "bg-hover")}>
       <Icon name="more" size={12} stroke={2} />
-      {count > 0 && <span className="text-[11px] tabular-nums leading-none">{count}</span>}
+      {count > 0 && <span className={TITLE_COUNT}>{count}</span>}
     </button>
   );
 }
@@ -1261,7 +1273,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     onCounts: reportCounts,
     hideAgentIntroducedUnread: effectiveHideAgentIntroduced,
     onAgentIntroducedUnread: reportAgentIntroducedUnread,
-    bar: (counts) => quickFilters ? <FilterBar selection={filter} counts={counts ?? NO_COUNTS} onChoose={chooseFilter} onNavigate={onNavigate} /> : null,
+    bar: (counts) => quickFilters ? <FilterBar selection={filter} counts={counts ?? NO_COUNTS} onChoose={chooseFilter} /> : null,
   } : undefined, [quickFilters, filter, effectiveHideAgentIntroduced, botmuxHidden, chooseFilter, reportCounts, reportAgentIntroducedUnread]);
   const groupsRef = useRef<HTMLDivElement>(null);
   // the words ⌘K's "Filter Agents list" put on the list, its search (#6589): only its words, which the hub matches as
@@ -1389,6 +1401,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
         <span className={AGENTS_TITLE}>Agents</span>
       )}
       {folded && <StateTally counts={tallyCounts} />}
+      {!folded && <PinnedAgentsButton onNavigate={onNavigate} />}
       {!folded && <GroupingBar groupings={groupings} selection={grouping} onChoose={chooseGrouping} />}
       <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
       {add && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
@@ -1862,13 +1875,14 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
           <span className={AGENTS_TITLE}>Agents</span>
         )}
         {folded && <SessionTally sessions={live} folded />}
+        {!folded && <PinnedAgentsButton onNavigate={onNavigate} />}
         {!folded && <GroupingBar groupings={availableGroupings} selection={shownGrouping} onChoose={chooseGroupingOutOfChatList} />}
         {/* Filter and fold all are rows of the ⋯ (2026-12-02), which carries the filters' count (#6589) */}
         <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} />
         {add && !snapshot && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
       </div>
       <Collapse open={!folded} sidebarFold>
-        <FilterBar selection={filter} counts={filterTotals} onChoose={choose} onNavigate={onNavigate} />
+        <FilterBar selection={filter} counts={filterTotals} onChoose={choose} />
       </Collapse>
       </div>
     }>
@@ -2038,6 +2052,9 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
 /** How Agents are grouped (#2812): a button on the Agents title row naming the grouping ("By to-do"), its menu the
  *  groupings as a radio set. It took a row of five segments under the title before; the choice changes seldom, the
  *  list under it daily. With one grouping offered there is nothing to choose and no button. */
+/** The Agents title row's grouping button. */
+const TITLE_PILL = "touch-hit relative z-10 flex h-5 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-ink-2 hover:bg-hover hover:text-ink";
+
 const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }: { groupings: readonly { key: AgentGrouping; label: string; short: string }[]; selection: AgentGrouping; onChoose: (g: AgentGrouping) => void }) {
   const menu = useMenu();
   const current = groupings.find((g) => g.key === selection);
@@ -2052,7 +2069,7 @@ const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }
         aria-label={`${t("sidebar.grouping_header")}: ${current.label}`}
         title={t("sidebar.grouping_header")}
         onClick={menu.open}
-        className={cx("touch-hit relative z-10 flex h-5 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] px-1.5 text-[11px] font-medium text-ink-2 hover:bg-hover hover:text-ink", menu.anchor ? "bg-hover" : "bg-field")}
+        className={cx(TITLE_PILL, menu.anchor ? "bg-hover" : "bg-field")}
       >
         {current.label}
         <Icon name="chevron" size={10} stroke={2.4} className="shrink-0" />
@@ -2066,21 +2083,21 @@ const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }
  *  last chip keeps a line that fits clear of the fade. */
 const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
 
-/** Quick filters describe the visible inventory; an empty Lark filter is never offered. */
-const FilterBar = memo(function FilterBar({ selection, counts, onChoose, onNavigate }: { selection: AgentFilter; counts: FilterCounts; onChoose: (f: AgentFilter) => void; onNavigate?: () => void }) {
+/** Quick filters describe the visible inventory; an empty Lark filter is never offered. One segmented control (the
+ *  design system's track and sliding thumb; the owner, 2026-12-02: chips read as loose and the chosen one did not stand
+ *  out); the pinned Agents are a button on the title row (PinnedAgentsButton), not a filter. */
+const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { selection: AgentFilter; counts: FilterCounts; onChoose: (f: AgentFilter) => void }) {
   const keys = shownFilters(selection, counts);
-  // the pinned Agents' chip at the line's end (agents/PinnedQuickChip.tsx), from the first pin on
-  const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
   const format = useBotmuxMode();
   const shown = useBotmuxShown();
   const editable = useAgentsDisplayEditable();
   const botmuxMode = shown !== true ? "hide" : format;
   const showBotmuxChip = counts.feishu > 0 || shown === false;
-  if (keys.length < 2 && !showBotmuxChip && !hasPinned) return null;
+  if (keys.length < 2 && !showBotmuxChip) return null;
   return (
     // one line that scrolls sideways, as the phone's chips do, never a second row under the title
     <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
-      {keys.length > 1 && <div role="radiogroup" aria-label={t("sidebar.quick_filters")} className="contents">
+      {keys.length > 1 && <SegmentedTrack role="radiogroup" label={t("sidebar.quick_filters")} className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5" thumbClassName="rounded-full">
       {keys.map((k) => {
         const f = AGENT_FILTERS.find((x) => x.key === k)!;
         const on = k === selection;
@@ -2091,12 +2108,13 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose, onNavig
             type="button"
             role="radio"
             aria-checked={on}
+            data-selected={on}
             aria-label={n === undefined ? f.label : `${f.label} ${n}`}
             title={f.label}
             onClick={() => onChoose(k)}
             className={cx(
-              "touch-hit relative z-10 flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-[11.5px] transition-[background-color,color,box-shadow] duration-150",
-              on ? "bg-surface font-medium text-ink shadow-btn" : "text-ink-2 hover:bg-hover hover:text-ink",
+              "touch-hit relative z-[1] flex h-6 items-center gap-1 whitespace-nowrap rounded-full px-[7px] text-[11.5px] transition-colors duration-150",
+              on ? "font-medium text-ink" : "text-ink-2 hover:text-ink",
             )}
           >
             {f.state && <StatusMark state={f.state} size="sm" waiting={k === "bg_waiting"} />}
@@ -2106,9 +2124,8 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose, onNavig
           </button>
         );
       })}
-      </div>}
+      </SegmentedTrack>}
       {showBotmuxChip && <Suspense fallback={null}><BotmuxModeChip mode={botmuxMode} disabled={!editable} /></Suspense>}
-      {hasPinned && <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} /></Suspense>}
       <span aria-hidden className="w-4 shrink-0" />
     </div>
   );
