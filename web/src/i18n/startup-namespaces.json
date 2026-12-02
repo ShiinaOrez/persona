@@ -303,7 +303,6 @@
   "lib-extension-ui",
   "lib-feed",
   "lib-format",
-  "lib-hub-update.state_",
   "lib-hubs",
   "lib-inbox",
   "lib-inbox-events.agent_started",

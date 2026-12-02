@@ -12347,6 +12347,26 @@
     {
       "name": "machine_admin_root",
       "value": "请在 Hub 的直连地址打开管理页，移除这台电脑。"
+    },
+    {
+      "name": "schedule_push",
+      "value": "跑完推送"
+    },
+    {
+      "name": "schedule_push_every",
+      "value": "每次"
+    },
+    {
+      "name": "schedule_push_asked",
+      "value": "仅在主动提醒时"
+    },
+    {
+      "name": "schedule_push_every_note",
+      "value": "每次运行完都把回答推送到手机。"
+    },
+    {
+      "name": "schedule_push_asked_note",
+      "value": "只有这次运行判断你需要知道、主动提醒你时才推送，没事就不打扰；出错、被打断照常推送。"
     }
   ]
 }

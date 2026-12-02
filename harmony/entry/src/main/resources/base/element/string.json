@@ -12347,6 +12347,26 @@
     {
       "name": "machine_admin_root",
       "value": "Open the admin page at the Hub’s direct address to remove this computer."
+    },
+    {
+      "name": "schedule_push",
+      "value": "Push when done"
+    },
+    {
+      "name": "schedule_push_every",
+      "value": "Every run"
+    },
+    {
+      "name": "schedule_push_asked",
+      "value": "Only when it alerts"
+    },
+    {
+      "name": "schedule_push_every_note",
+      "value": "Each run's answer is pushed to your phone."
+    },
+    {
+      "name": "schedule_push_asked_note",
+      "value": "Pushes only when a run decides you need to know and alerts you; otherwise it stays quiet. Errors and interruptions are still pushed."
     }
   ]
 }

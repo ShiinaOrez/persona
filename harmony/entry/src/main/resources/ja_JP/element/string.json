@@ -12347,6 +12347,26 @@
     {
       "name": "machine_admin_root",
       "value": "Hub の直接アドレスで管理画面を開き、このコンピュータを削除してください。"
+    },
+    {
+      "name": "schedule_push",
+      "value": "完了時にプッシュ"
+    },
+    {
+      "name": "schedule_push_every",
+      "value": "毎回"
+    },
+    {
+      "name": "schedule_push_asked",
+      "value": "知らせるときだけ"
+    },
+    {
+      "name": "schedule_push_every_note",
+      "value": "実行が終わるたびに回答をスマートフォンにプッシュします。"
+    },
+    {
+      "name": "schedule_push_asked_note",
+      "value": "実行時にあなたが知るべきだと判断して通知した場合のみプッシュし、何もなければ邪魔しません。エラーや中断は通常どおりプッシュします。"
     }
   ]
 }

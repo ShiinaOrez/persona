@@ -963,7 +963,9 @@ export struct Conversation {
     return this.primaryStop() || this.sending || !!this.model.draft.trim() || this.attachments.attachments.length > 0 || !!this.model.sourceContext;
   }
   private trailingActionWidth(size: number): number {
-    const micWidth = this.talkMode && !this.expandedComposer() && this.composerAvailable() ? 0 : size;
+    const explicitlyExpanded = this.fieldFocused || this.modeMenuOpen || this.model.draft.length > 0 ||
+      this.attachments.attachments.length > 0 || !!this.model.sourceContext;
+    const micWidth = this.talkMode && !explicitlyExpanded && this.composerAvailable() ? 0 : size;
     return micWidth + (this.hasComposerAction() ? Tokens.touch : 0);
   }
   private expandedComposer(): boolean {
