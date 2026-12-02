@@ -5,6 +5,7 @@ package node
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -90,5 +91,41 @@ func TestAgyCompanionRowRefusedLinuxRealFlock(t *testing.T) {
 	release()
 	if _, _, held := n.agyOpenCall("session.send", acpRow); held {
 		t.Error("refused after the terminal's agy released the flock")
+	}
+}
+
+// The session list's sweep reads /proc/locks once for all the lock files it asks about (#21257): a held lock, one a CLI
+// left behind and a missing one read as the single probe reads each, and with /proc/locks unreadable the files that
+// exist are unknown and a missing one is still missing.
+func TestAgyPresenceLockStatesLinux(t *testing.T) {
+	if _, err := os.ReadFile(agyProcLocksPath); err != nil {
+		t.Skipf("/proc/locks unreadable in this environment: %v", err)
+	}
+	dir := t.TempDir()
+	const missing = "33333333-4444-4555-8666-777777777777"
+	agyPresenceLockFile(t, dir, agyTestID)
+	agyPresenceLockFile(t, dir, agyOtherTestID)()
+	var paths []string
+	for _, id := range []string{agyTestID, agyOtherTestID, missing} {
+		paths = append(paths, filepath.Join(dir, "presence", id+".lock"))
+	}
+	want := []agyLockState{agyLockHeld, agyLockFree, agyLockMissing}
+	if got := agyPresenceLockStates(paths); !slices.Equal(got, want) {
+		t.Fatalf("swept %v, want %v", got, want)
+	}
+	for i, p := range paths {
+		if got := agyPresenceLockState(p); got != want[i] {
+			t.Fatalf("%s alone: %v, want %v", filepath.Base(p), got, want[i])
+		}
+	}
+	if got := agyPresenceLockStates(nil); len(got) != 0 {
+		t.Fatalf("nothing asked: %v", got)
+	}
+
+	old := agyProcLocksPath
+	agyProcLocksPath = filepath.Join(dir, "nonexistent-proc-locks")
+	t.Cleanup(func() { agyProcLocksPath = old })
+	if got := agyPresenceLockStates(paths); !slices.Equal(got, []agyLockState{agyLockUnknown, agyLockUnknown, agyLockMissing}) {
+		t.Fatalf("with /proc/locks unreadable: %v", got)
 	}
 }

@@ -18,3 +18,12 @@ func agyPresenceLockState(path string) agyLockState {
 	}
 	return agyLockUnknown
 }
+
+// agyPresenceLockStates is agyPresenceLockState for each of paths.
+func agyPresenceLockStates(paths []string) []agyLockState {
+	states := make([]agyLockState, len(paths))
+	for i, path := range paths {
+		states[i] = agyPresenceLockState(path)
+	}
+	return states
+}
