@@ -11,12 +11,11 @@ import {
   type UIGauge, type UIImageSource, type UIRowAction, type UIRowControl, type UISpark, type UITile,
 } from "../../lib/extension-ui-v6";
 import { t } from "../../i18n";
-import { cx, Dialog, Button, Menu, Spinner } from "../../ui/atoms";
+import { Button, cx, Dialog, Menu, Pill, Spinner, Switch } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { contextMenuProps } from "../../ui/context-menu";
 import type { MenuAt, MenuItem } from "../../ui/menu-model";
-import { Pill, Switch } from "../settings/SettingsParts";
 import { Slider } from "../../ui/Slider";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { NEW_ICON_GLYPH } from "./icon-map";

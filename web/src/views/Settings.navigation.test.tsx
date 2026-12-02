@@ -468,8 +468,9 @@ describe("Settings category navigation", () => {
     expect(selection().value).toBe("latest");
     expect(localStorage.getItem("persona.main-chat-return-position")).toBeNull();
 
+    // Settings is one long page on a desktop: General's section stays drawn after Labs is opened, and the choice is in it
     await act(async () => navigate("/settings?tab=labs"));
-    expect(selection()).toBeNull();
+    expect(selection().closest("[data-settings-section]")?.getAttribute("data-settings-section")).toBe("general");
   });
 
   it("switches a module off and back on from General and reflects another tab's choice", async () => {

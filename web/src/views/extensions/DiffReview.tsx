@@ -18,10 +18,9 @@ import { toneOf, type UIAction, type UIItem, type UIView } from "../../lib/exten
 import { ago } from "../../lib/format";
 import { useMedia } from "../../lib/viewport";
 import { t } from "../../i18n";
-import { Button, cx, Dialog, Spinner } from "../../ui/atoms";
+import { Button, cx, Dialog, Pill, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { scrollBehavior } from "../../ui/stream/motion";
-import { Pill } from "../settings/SettingsParts";
 import { Avatar, Box, card, LH, LoadLine, MARK, PILL, whenDone, type CodeHandlers } from "./CodeViews";
 import { ViewMarkdown } from "./ViewBody";
 import { ReviewContext, useReview, type ReviewApi } from "./review-context";
