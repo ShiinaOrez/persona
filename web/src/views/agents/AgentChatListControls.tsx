@@ -27,7 +27,7 @@ import type { Session } from "../../lib/types";
 import { ultracodeMarkShown } from "../../lib/ultracode";
 import { CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
 import { BackgroundStallHint } from "../../ui/BackgroundStallHint";
-import { cx } from "../../ui/atoms";
+import { cx, type MenuItem } from "../../ui/atoms";
 import { contextMenuProps } from "../../ui/context-menu";
 import { Icon } from "../../ui/icons";
 import { UltraMark } from "../chat/Ultracode";
@@ -46,63 +46,47 @@ export function activeFilterCount(f: AgentDimensionFilters): number {
   );
 }
 
-// The Agents list's Filter (#4397, #6589): an icon button on the Agents title row, beside fold all and ⋯, whose menu holds
-// the scope, Pinned, the four facets and the chat-list view. Search as Code sits one level down under Search in.
+// The Agents list's Filter (#4397, #6589): a row of the Agents title row's ⋯ (the owner, 2026-12-02: the fold-all and
+// Filter buttons moved into ⋯, so the title row keeps the grouping, ⋯ and +). Chosen, it opens its own menu at the ⋯:
+// the scope, Pinned, the four facets and the chat-list view; Search as Code sits one level down under Search in.
 // The list has no search field of its own: ⌘K (Search chats) finds sessions with the same words and operators, and its
 // "Filter Agents list" puts them on the list.
-export function AgentFilterButton({
-  filters,
-  onChange,
-  facets,
-  chatList,
-  onToggleChatList,
-}: {
+export function useAgentFilterMenu() {
+  return useDeferredMenu(AgentFilterMenu.ready);
+}
+export type AgentFilterMenuControl = ReturnType<typeof useAgentFilterMenu>;
+
+/** Whether something shapes the list (a filter, Search as Code, the chat-list view): the ⋯ is lit while it does. */
+export const agentFilterLit = (filters: AgentDimensionFilters, chatList: boolean) => activeFilterCount(filters) > 0 || filters.searchAsCode || chatList;
+
+/** The ⋯'s Filter row, its count at the end while filters are on; `open` puts the Filter's menu at the ⋯. */
+export function agentFilterItem(filters: AgentDimensionFilters, open: () => void): MenuItem {
+  const count = activeFilterCount(filters);
+  return { key: "filter", label: t("lib-agent-filter.filter"), icon: "filter", hint: count > 0 ? String(count) : undefined, onSelect: open };
+}
+
+/** The Filter's menu while it is open (`menu.anchor`, the ⋯). */
+export function AgentFilterMenuHost({ menu, filters, onChange, facets, chatList, onToggleChatList }: {
+  menu: AgentFilterMenuControl;
   filters: AgentDimensionFilters;
   onChange: (next: AgentDimensionFilters) => void;
   facets: AgentFacetCounts;
   chatList: boolean;
   onToggleChatList: () => void;
 }) {
-  const filterMenu = useDeferredMenu(AgentFilterMenu.ready);
-  const count = activeFilterCount(filters);
-
-  const filterLabel = count > 0 ? `${t("lib-agent-filter.filter")} (${count})` : t("lib-agent-filter.filter");
-  // the title row's other icon buttons' size and colors (⋯, fold all), and their 44 px box on a touch screen (they sit
-  // 4 px apart: centred touch-hit squares would overlap); lit like ⋯ under a sort while something is on
-  const lit = count > 0 || filters.searchAsCode || chatList;
+  if (!menu.anchor) return null;
   return (
-    <>
-      <button
-        type="button"
-        onClick={filterMenu.open}
-        aria-haspopup="menu"
-        aria-expanded={Boolean(filterMenu.anchor)}
-        aria-label={filterLabel}
-        title={filterLabel}
-        data-testid="agent-filter-button"
-        className={cx(
-          "touch-hit relative z-10 flex h-5 min-w-5 shrink-0 items-center justify-center gap-0.5 rounded-[5px] px-0.5 text-[11px] hover:bg-hover hover:text-ink-2 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11",
-          lit ? "font-semibold text-accent" : "text-ink-3",
-          filterMenu.anchor && "bg-hover",
-        )}
-      >
-        <Icon name="filter" size={12} stroke={2} />
-        {count > 0 && <span className="tabular-nums leading-none">{count}</span>}
-      </button>
-      {filterMenu.anchor && (
-        <AgentFilterMenu
-          anchor={filterMenu.anchor}
-          filters={filters}
-          onChange={onChange}
-          facets={facets}
-          count={count}
-          chatList={chatList}
-          onToggleChatList={onToggleChatList}
-          beforeBackClose={filterMenu.beforeBackClose}
-          onClose={filterMenu.close}
-        />
-      )}
-    </>
+    <AgentFilterMenu
+      anchor={menu.anchor}
+      filters={filters}
+      onChange={onChange}
+      facets={facets}
+      count={activeFilterCount(filters)}
+      chatList={chatList}
+      onToggleChatList={onToggleChatList}
+      beforeBackClose={menu.beforeBackClose}
+      onClose={menu.close}
+    />
   );
 }
 
