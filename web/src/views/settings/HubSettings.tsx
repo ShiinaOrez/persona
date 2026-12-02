@@ -102,12 +102,18 @@ function HubUpdates() {
     if (finished) hubUpdateHistory().then(setHistory, () => {});
   }, []);
 
+  const applyFetched = useCallback((s: HubUpdateStatus, before: number) => {
+    if (typeof s?.state !== "string") return;
+    if (revision.current === before) apply(s);
+    setUnsupported(false);
+  }, [apply]);
+
   const load = useCallback(() => {
     const before = revision.current;
     setError("");
     return hubUpdate({ dedupe: false })
       .then((s) => {
-        if (revision.current === before) apply(s);
+        applyFetched(s, before);
         setError("");
         hubUpdateHistory().then(setHistory, () => {});
       })
@@ -116,7 +122,7 @@ function HubUpdates() {
         if (e instanceof ApiError && e.status === 404) setUnsupported(true);
         else setError(errorText(e));
       });
-  }, [apply]);
+  }, [applyFetched]);
 
   const loadBackups = useCallback(async () => {
     setLoadingBackups(true);
@@ -153,7 +159,7 @@ function HubUpdates() {
       refresh = request;
       // A GET started before this push can still be in flight.
       void hubUpdate({ signal: request.signal, dedupe: false }).then((s) => {
-        if (!request.signal.aborted && revision.current === before) apply(s);
+        if (!request.signal.aborted) applyFetched(s, before);
       }, () => {});
     });
     // a reconnect the hub could not resume (a restart into the new version, often): the hub_update pushes missed
@@ -165,7 +171,7 @@ function HubUpdates() {
       off();
       offHello();
     };
-  }, [apply, load]);
+  }, [apply, applyFetched, load]);
 
   const runCheck = useCallback(async (preview: boolean, expectedSource?: string) => {
     const seq = ++checkSeq.current;
@@ -204,7 +210,7 @@ function HubUpdates() {
       const before = revision.current;
       try {
         const next = await hubUpdate({ dedupe: false });
-        if (!stopped && before === revision.current) apply(next);
+        if (!stopped) applyFetched(next, before);
       } catch {
         // Keep the last confirmed progress during a brief connection loss.
       }
@@ -215,7 +221,7 @@ function HubUpdates() {
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [apply, streaming]);
+  }, [applyFetched, streaming]);
 
   const check = async () => {
     if (!status || !canCheckHubUpdate(status)) return;
@@ -300,7 +306,10 @@ function HubUpdates() {
   if (unsupported) {
     return (
       <Group>
-        <p className="px-4 py-3 text-[12.5px] leading-relaxed text-ink-3">{t("settings-hubsettings.unsupported")}</p>
+        <div className="space-y-2 px-4 py-3">
+          <p className="text-[12.5px] leading-relaxed text-ink-3">{t("settings-hubsettings.unsupported")}</p>
+          <Button icon="retry" onClick={() => void load()}>{t("settings-hubsettings.retry")}</Button>
+        </div>
       </Group>
     );
   }

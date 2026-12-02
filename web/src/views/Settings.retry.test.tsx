@@ -100,11 +100,11 @@ describe("settings read retries", () => {
     expect(location.search).toBe(`?tab=${tab}`);
   });
 
-  it("keeps the older hub's unsupported message when its update endpoint is missing", async () => {
+  it("keeps the unsupported message and a retry action while the update endpoint is missing", async () => {
     await render("hub", "/hub/update");
     await fail(0, new ApiError(404, "not found", {}));
     expect(host.textContent).toContain(t("settings-hubsettings.unsupported"));
-    expect(retry()).toBeUndefined();
+    expect(retry()?.disabled).toBe(false);
     expect(host.textContent).not.toContain(t("common.loading"));
   });
 });

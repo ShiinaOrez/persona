@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../spec/fixtures/hub-upgrade/events.json";
 import { initI18n } from "../../i18n";
+import { ApiError } from "../../lib/api";
 import {
   type HubUpdateBackup,
   type HubUpdateEvent,
@@ -26,7 +27,7 @@ let current: HubUpdateStatus;
 let backups: HubUpdateBackup[] = [];
 let onGetUpdate: ((opts?: { signal?: AbortSignal }) => HubUpdateStatus | Promise<HubUpdateStatus>) | undefined;
 let onCheck: (() => HubUpdateStatus | Promise<HubUpdateStatus>) | undefined;
-const events = new Map<string, (msg: Record<string, unknown>) => void>();
+const events = new Map<string, Set<(msg: Record<string, unknown>) => void>>();
 
 const updateApi = vi.fn(async (path: string, opts?: { method?: string; signal?: AbortSignal; json?: unknown }) => {
   switch (path) {
@@ -52,10 +53,10 @@ vi.mock("../../lib/api", async (original) => ({
 vi.mock("../../lib/store", async (original) => ({
   ...(await original<typeof import("../../lib/store")>()),
   onHubEvent: (type: string, fn: (msg: Record<string, unknown>) => void) => {
-    events.set(type, fn);
-    return () => {
-      if (events.get(type) === fn) events.delete(type);
-    };
+    const listeners = events.get(type) ?? new Set();
+    listeners.add(fn);
+    events.set(type, listeners);
+    return () => { listeners.delete(fn); };
   },
 }));
 
@@ -107,10 +108,14 @@ async function mount(status: HubUpdateStatus) {
   await act(async () => root.render(<HubSettings />));
 }
 
-async function pushHubUpdate(update: HubUpdateStatus, redacted = true) {
+async function emitHubEvent(type: string, fields: Record<string, unknown>) {
   await act(async () => {
-    events.get("hub_update")?.({ type: "hub_update", redacted, update });
+    for (const listener of events.get(type) ?? []) listener({ type, ...fields });
   });
+}
+
+function pushHubUpdate(update: HubUpdateStatus, redacted = true) {
+  return emitHubEvent("hub_update", { redacted, update });
 }
 
 beforeEach(async () => {
@@ -156,6 +161,33 @@ describe("HubUpgradeStatus helpers", () => {
 });
 
 describe("Settings › Hub controlled upgrade status UI", () => {
+  it.each(["reconnect", "manual retry", "redacted status refresh"] as const)("recovers from a transient 404 after a %s", async (trigger) => {
+    const status = baseStatus();
+    const getStatus = vi.fn()
+      .mockRejectedValueOnce(new ApiError(404, "Not found", {}))
+      .mockResolvedValue(status);
+    onGetUpdate = getStatus;
+
+    await mount(status);
+    expect(host.textContent).toContain("This hub is too old to check and update its version here.");
+    expect(button("Check for updates")).toBeUndefined();
+
+    if (trigger === "reconnect") {
+      await emitHubEvent("hello", { resumed: false });
+    } else if (trigger === "redacted status refresh") {
+      await pushHubUpdate(status);
+    } else {
+      const retry = button("Retry");
+      expect(retry?.disabled).toBe(false);
+      await act(async () => retry?.click());
+    }
+
+    expect(getStatus).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain("This hub is too old to check and update its version here.");
+    expect(button("Check for updates")?.disabled).toBe(false);
+    expect(button("Update hub")?.disabled).toBe(false);
+  });
+
   it("renders zero extra DOM for legacy Hubs without upgrade and for empty upgrade snapshots", async () => {
     await mount(baseStatus({ upgrade: undefined }));
     expect(updateCard().querySelector("[data-upgrade-status]")).toBeNull();
