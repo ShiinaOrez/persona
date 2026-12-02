@@ -2113,3 +2113,15 @@ computer lists it: use the directory its node attests with the call (`callerCwd`
 A caller's own `model` is only spelled-checked, so a family name (`gemini`) used to reach the launcher as a model ID
 and fail there with `Unknown model ID`. Hold it to the launcher's list before starting (`fitStartModel`), and after a
 model failure suggest the same launcher with its default model, not only the others.
+
+## Relay recovery must recheck live hold timers (#21081)
+
+A hold timer can retain an owner turn's safety deadline after a missed completion event. Periodic recovery must
+refresh the session list even with that timer present; the actual drain still enforces owner and retry guards.
+A missed-turn-end regression that first removes the timer cannot catch this failure. Strict message ranks also
+need bounded aging, or repeated automatic messages can consume every idle boundary ahead of older input.
+
+A digest that restores a revalidation-only signal because its recipient has queued input must advance that input
+at an observed idle boundary before returning. Replacing a queued digest needs the same progress path. Waiting
+only for a later sweep can leave repeated signal checks making no progress; an idle recheck must also refresh the
+owner-turn gate. Test real digest attempts across busy/idle transitions, not only queue selection or a manual sweep.

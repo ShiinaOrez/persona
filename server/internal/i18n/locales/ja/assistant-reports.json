@@ -206,5 +206,8 @@
   "batch_item_redacted_title": "非公開タスク",
   "batch_reload_failed_note": "残りの判断待ち一覧を更新できませんでした。あとで /decisions を送って確認してください。",
   "batch_remaining_heading": "**残りの判断待ち**（{count} 件）",
-  "batch_all_clear": "判断待ちの項目はすべて片付きました。"
+  "batch_all_clear": "判断待ちの項目はすべて片付きました。",
+  "accept_delivery_changed": "レビュー後に成果物の記録が変更されました。担当に最新の成果物の再確認を依頼してから、もう一度承認してください。",
+  "accept_round_changed": "確認のラウンドが変わりました。タスクを更新し、最新の承認ボタンを使用してください。",
+  "accept_store_unavailable": "承認を保存できませんでした。しばらくしてから再試行してください。続く場合は、このタスクをハブの管理者に共有してください。"
 }

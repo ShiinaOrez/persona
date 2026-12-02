@@ -9,6 +9,7 @@ import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import type { ContextRef } from "../../lib/links";
 import { Icon } from "../../ui/icons";
 import { referenceIcon } from "./reference-icon";
+import "./inline-reference.css";
 
 export interface InlineMentionInputHandle {
   element: HTMLElement | null;
@@ -161,7 +162,7 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, onChan
         const node = el.ownerDocument.createElement("span");
         node.setAttribute("contenteditable", "false");
         node.setAttribute(TOKEN, String(marks.length));
-        node.className = "inline-flex max-w-full items-baseline gap-1 rounded-sm align-baseline font-medium text-accent-ink hover:bg-accent-tint";
+        node.className = "inline-reference";
         node.title = preview(part);
         marks.push({ ref: part, node });
         fragment.append(node);
@@ -352,7 +353,7 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, onChan
       }}
     />
     {portals.map(({ ref, node }, i) => createPortal(<>
-      <Icon name={referenceIcon(ref)} size={14} className="relative top-0.5 shrink-0" />
+      <Icon name={referenceIcon(ref)} size={14} className="inline-reference-icon" />
       <span className="min-w-0 truncate">{mentionLabel(ref)}</span>
     </>, node, String(i)))}
   </>;

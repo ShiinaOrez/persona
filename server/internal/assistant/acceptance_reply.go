@@ -476,6 +476,7 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 				row, err := s.commitReviewedTodo(ctx, id, close, nil, true)
 				closed = row != nil
 				if err != nil {
+					s.logf("task %s: owner verification: commit reviewed todo: %v", id, err)
 					b.mu.Lock()
 					if a := b.asks[id]; a != nil && a.AskedAt.Equal(cp.AskedAt) {
 						a.AcceptedAt = previousAcceptedAt
