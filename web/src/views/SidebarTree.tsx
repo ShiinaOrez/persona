@@ -541,10 +541,10 @@ function SpaceTodoTag({ sp, onNavigate }: { sp: Space; onNavigate?: () => void }
   );
 }
 
-// A header row's ⋯ lies over the row's right end (absolute, so it reserves no width and every row's count keeps the
-// same right edge, the machine row's, which has none). With a pointer it shows on hover or keyboard focus and the count
-// under it steps aside (MENU_HIDES) with whatever sits beside the count (MENU_STEP_ASIDE); on a touch screen it is
-// always there and the row keeps room for it (MENU_TOUCH_ROOM here, the 44px the tree's headers reserve).
+// A header row's ⋯ lies over the row's right end, or left of a TreeBlock's fold chevron, which stays (absolute, so it
+// reserves no width and every row's count keeps the same right edge). With a pointer it shows on hover or keyboard
+// focus and the count under it hides (MENU_HIDES), or steps aside with whatever sits beside it (MENU_STEP_ASIDE); on a
+// touch screen it is always there and the count keeps room for it (MENU_TOUCH_ROOM).
 // (Written out in full: Tailwind finds class names by scanning the source for them.)
 const MENU_HIDES = "group-hover/sec:invisible group-has-[[data-row-menu]:focus-visible]/sec:invisible";
 const MENU_STEP_ASIDE = "group-hover/sec:-translate-x-5 group-has-[[data-row-menu]:focus-visible]/sec:-translate-x-5";
@@ -552,16 +552,17 @@ const MENU_TOUCH_ROOM = "[@media(hover:none)]:mr-9";
 
 // A heading's ⋯ for what the heading stands for (a space By project, a lone workspace By repo): on hover with a pointer,
 // always on a touch screen.
-export function HeadingMenuButton({ label, title = label, onOpen, add }: { label: string; title?: string; onOpen: (anchor: HTMLElement) => void; /** A "+" before the ⋯ (the phone's space row: New agent there), shown with it on hover; touch screens use the ⋯'s New agent. */ add?: { label: string; onClick: () => void } }) {
+export function HeadingMenuButton({ label, title = label, onOpen, add, beside }: { label: string; title?: string; onOpen: (anchor: HTMLElement) => void; /** A "+" before the ⋯ (the phone's space row: New agent there), shown with it on hover; touch screens use the ⋯'s New agent. */ add?: { label: string; onClick: () => void }; /** Left of the heading's fold chevron, which stays (TreeBlock), over the count it hides; else over the row's end. */ beside?: boolean }) {
   return (
-    <span className="absolute top-1/2 right-2 z-10 flex -translate-y-1/2 items-center gap-0.5">
+    <span className={cx("absolute top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5", beside ? "right-7" : "right-2")}>
       {add && (
         <button
           type="button"
           aria-label={add.label}
           title={add.label}
           onClick={add.onClick}
-          className="touch-hit relative flex size-5 items-center justify-center rounded-[5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/sec:opacity-100 hover:bg-hover-2 hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:hidden"
+          // beside the chevron, over the end of a title longer than the count it covers: on the sidebar's own ground
+          className={cx("touch-hit relative flex size-5 items-center justify-center rounded-[5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/sec:opacity-100 hover:bg-hover-2 hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:hidden", beside && "bg-canvas")}
         >
           <Icon name="plus" size={12} stroke={2} />
         </button>
@@ -573,7 +574,7 @@ export function HeadingMenuButton({ label, title = label, onOpen, add }: { label
         aria-haspopup="menu"
         title={title}
         onClick={(e) => onOpen(e.currentTarget)}
-        className="touch-hit relative flex size-5 items-center justify-center rounded-[5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/sec:opacity-100 hover:bg-hover-2 hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:size-8 [@media(hover:none)]:opacity-100"
+        className={cx("touch-hit relative flex size-5 items-center justify-center rounded-[5px] text-ink-3 opacity-0 transition-opacity duration-150 group-hover/sec:opacity-100 hover:bg-hover-2 hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:size-8 [@media(hover:none)]:opacity-100", beside && "bg-canvas")}
       >
         <Icon name="more" size={12} />
       </button>
@@ -582,8 +583,8 @@ export function HeadingMenuButton({ label, title = label, onOpen, add }: { label
 }
 
 // A space's ⋯ (rename, pin, mute, mark seen, link a todo).
-function SpaceMenuButton({ sp, onMenu, add }: { sp: Space; onMenu: (sp: Space, anchor: HTMLElement) => void; add?: () => void }) {
-  return <HeadingMenuButton label={t("sidebar.space_actions_named", { name: sp.name })} title={t("sidebar.space_actions")} onOpen={(el) => onMenu(sp, el)} add={add && { label: t("sidebar.new_agent"), onClick: add }} />;
+function SpaceMenuButton({ sp, onMenu, add, beside }: { sp: Space; onMenu: (sp: Space, anchor: HTMLElement) => void; add?: () => void; beside?: boolean }) {
+  return <HeadingMenuButton label={t("sidebar.space_actions_named", { name: sp.name })} title={t("sidebar.space_actions")} onOpen={(el) => onMenu(sp, el)} add={add && { label: t("sidebar.new_agent"), onClick: add }} beside={beside} />;
 }
 
 export type SpaceMenuFn = (sp: Space, anchor: HTMLElement, at?: MenuAt, fold?: MenuNode["fold"]) => void;
@@ -671,7 +672,7 @@ export const GROUP_FILL = "mt-1 flex flex-col gap-px rounded-[11px] bg-surface p
 /** State cards are cards of their own: no fill around them, a little room between them. */
 export const groupFill = (style: AgentRowStyle) => (style === "cards" ? "mt-1 flex flex-col gap-1.5" : GROUP_FILL);
 
-function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, visit, muted, menuButton }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; /** Folded each visit, opened for this one only (useVisitFold). */ visit?: boolean; muted?: boolean; /** `right` ends in the heading's ⋯ (HeadingMenuButton), which takes the chevron's place on hover and on touch. */ menuButton?: boolean }) {
+function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, children, onMenu, startFolded, visit, muted }: { foldKey: string; sessions: Session[]; activeKey: string; holdsExtra?: boolean; state?: AgentState; title: React.ReactNode; right: (folded: boolean) => React.ReactNode; children: React.ReactNode; onMenu?: (at: MenuAt, el: HTMLElement, fold: { folded: boolean; toggle: () => void }) => void; startFolded?: boolean; /** Folded each visit, opened for this one only (useVisitFold). */ visit?: boolean; muted?: boolean }) {
   const mutes = useStore((st) => st.mutes);
   const holds = holdsRow(sessions, activeKey) || Boolean(holdsExtra);
   const kept = useFolded(foldKey, startFolded ?? (sessions.length > 3 && sessions.every((s) => isQuiet(s, mutes))), { holds });
@@ -681,12 +682,12 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
   return (
     <div className={muted ? "mt-2" : "mt-3"}>
       {/* the title starts where the rows' marks do, inside the fill */}
-      <div className={cx("group/sec relative flex items-center gap-1 pr-2 [@media(hover:none)]:pr-11", muted ? "pl-2" : "pl-3")} {...(onMenu ? contextMenuProps((at, el) => onMenu(at, el, { folded, toggle })) : {})}>
+      <div className={cx("group/sec relative flex items-center gap-1 pr-2", muted ? "pl-2" : "pl-3")} {...(onMenu ? contextMenuProps((at, el) => onMenu(at, el, { folded, toggle })) : {})}>
         <button type="button" aria-expanded={!folded} onClick={toggle} className={cx("relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left text-meta [@media(pointer:coarse)]:min-h-11", muted ? "font-medium text-ink-3 hover:text-ink-2" : "font-semibold text-ink")}>
           {title}
         </button>
         {right(folded)}
-        <FoldChevron folded={folded} toggle={toggle} givesWay={menuButton} />
+        <FoldChevron folded={folded} toggle={toggle} />
       </div>
       <Collapse open={!folded} sidebarFold>
         {/* Idle spaces holds workspaces, each on its own fill: no fill around them */}
@@ -698,11 +699,12 @@ function TreeBlock({ foldKey, sessions, activeKey, holdsExtra, title, right, chi
   );
 }
 
-/** A group heading's fold chevron at its end (the title itself folds too): down open, right folded. `givesWay`: the
- *  heading's ⋯ sits in this place, so the chevron hides while the ⋯ shows (hover, its focus, always on touch). */
-function FoldChevron({ folded, toggle, givesWay }: { folded: boolean; toggle: () => void; givesWay?: boolean }) {
+/** A group heading's fold chevron at its end (the title itself folds too): down open, right folded. It never gives way:
+ *  a heading's + and ⋯ show left of it (HeadingMenuButton `beside`; the owner, 2026-12-02: a fold that vanished under
+ *  the pointer read as gone). */
+function FoldChevron({ folded, toggle }: { folded: boolean; toggle: () => void }) {
   return (
-    <button type="button" tabIndex={-1} aria-hidden onClick={toggle} className={cx("relative z-10 flex size-5 shrink-0 items-center justify-center text-ink-3 hover:text-ink-2", givesWay && MENU_HIDES, givesWay && "[@media(hover:none)]:hidden")}>
+    <button type="button" tabIndex={-1} aria-hidden onClick={toggle} className="relative z-10 flex size-5 shrink-0 items-center justify-center text-ink-3 hover:text-ink-2">
       <Icon name="chevron" size={11} stroke={2.2} className="transition-transform" style={{ ...sidebarFoldMotion(!folded), transform: folded ? "rotate(-90deg)" : "none" }} />
     </button>
   );
@@ -791,22 +793,21 @@ function WorkspaceBlock({ sp, online, shellsBySpace, foldIdle, ...p }: { sp: Her
       holdsExtra={holdsSpaceShells(sp, shellsBySpace, p.activeKey)}
       state={sp.state}
       onMenu={(at, el, fold) => p.onSpaceMenu(sp, el, at, fold)}
-      menuButton
       title={<><span className="min-w-0 truncate">{sp.name}</span><SpaceMarks pinned={sp.pinned} muted={isSpaceMuted(sp, p.mutes)} /></>}
       right={(folded) => (
         <>
-          <span className={cx("flex shrink-0 items-center gap-1", add && MENU_STEP_ASIDE)}>
+          <span className={cx("flex shrink-0 items-center gap-1", MENU_HIDES, MENU_TOUCH_ROOM)}>
             <SpaceTodoTag sp={sp} onNavigate={p.onNavigate} />
             {sp.children.length > 0 && <ChildSummary counts={sp.childStates} />}
             <span>
-              {/* its states, as the machine's heading has them, staying while the ⋯ shows (it takes the chevron's place);
+              {/* its states, as the machine's heading has them, under the + and ⋯ while they show (left of the chevron);
                   a workspace where nothing wants a look says its count of agents (a tab with several agents is one row, #2320) */}
               {hasFoldedCounts(foldedCounts(sp.tree)) ? <SessionTally sessions={sp.tree} folded={folded} /> : tabs > 0 && !sp.children.length && (
                 <span title={t("sidebar.space_tally", { count: sp.sessions.length, tabs })} className="inline-block min-w-4 text-right text-[10.5px] text-ink-3 tabular-nums">{sp.sessions.length}<span className="sr-only"> {t("sidebar.agent_suffix", { count: sp.sessions.length })}</span></span>
               )}
             </span>
           </span>
-          <SpaceMenuButton sp={sp} onMenu={p.onSpaceMenu} add={add} />
+          <SpaceMenuButton sp={sp} onMenu={p.onSpaceMenu} add={add} beside />
         </>
       )}
     >
