@@ -1,0 +1,65 @@
+# `task_plan` fields and edge cases
+
+The `task_plan` tool description keeps the call contract; this page holds the detailed field rules that used to be
+loaded with every request. Read it before using placement, leads, overlap, continuation or workspace fields.
+
+## Before planning
+
+- Check `machines_list`, the knowledge base, `agents_list` and the owner's preferences. Reuse a live Agent with `agent_send`. Reminders and calendar events are not tasks.
+- Main or lead plans, read-only, `user_requested` and preapproved tasks start now. Others, and any task with `owner_step`, wait for the owner's 开始 (Start). A queued receipt means dispatched, not started.
+- Repository tools are for when they are needed. An explicit repository URL or path takes precedence. Set `machine` and `cwd` separately from repository bindings. A task without a repository needs no repository lookup; it is not a mandatory dispatch preflight.
+
+## Placement
+
+- Omit `machine` for automatic placement; `placement_constraints` then narrows it: `os` (linux, darwin, windows), `capabilities` (up to 16), `require_hub` (default false: the hub is excluded), `workload` (light, standard, heavy), `candidate_machines` (up to 32).
+- `pool` is a pool id or alias; it picks the computer. `machine_policy` is `fixed` (default) or `flexible` (health-based moves for portable work).
+- `cwd` is an absolute or `~/` directory; omit it for scratch, backend or container workspaces.
+- `launcher` is a listed launcher; omit it for the Coding default. `host` is `agy` (companion) or an enabled engine.
+- `tier` is an Agent preset from 模型档位; an explicit `launcher`, `model`, `effort` or `speed` overrides it. `model` is a model id or alias (empty: launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort`: omit for the tier or purpose default. `speed` applies to a new start: `standard`/omitted is the default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
+- `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
+
+## Leads and supervision
+
+- Leads own their tasks and escalate `needs_user` to main. Main picks leads; `agent_transfer` persists the choice. `supervisor` is an optional leader id (`assistant.leaders`) chosen by main; omitted, the planning lead or main supervises. Use `supervision_policy` for incompatible leads.
+- `role`: `worker`, or `leader` when its Agent starts and reviews direct workers. A leader can plan and review its direct workers.
+- `ultracode`: large tasks only (Claude Code 2.1.284+ multi-agent); false for small ones; never mention it in the prompt or title.
+- `multi_issue_report`: only for a report investigating several issues; the task needs a findings list before it can be parked or closed.
+
+## Read-only and edits
+
+- Edits need `readonly=false` and write permission. `readonly: true` adds 「本任务只读：不改项目文件、不提交、不对外写入」 to the brief.
+- With `readonly`, Claude and agy run with `bypassPermissions`, Codex uses `plan` unless `assistant.readonly_mode=prompt`, and pi and cursor refuse.
+- `work_mode` (new task only): `execute`, `research` or `coordinate`; defaults to `research` for read-only and `execute` otherwise.
+- Respect an organization's read-only refusals.
+
+## Brief and completion
+
+- `prompt` holds the goal, bounds and new facts; the manager adds project context, criteria and rules. `context` holds extra facts, no project background. `skip_project_memory: true` leaves project and direction memory out of the prompt.
+- Writable tasks need `done_when` (up to 6 checkable results, shared with the Agent; ignored with `continues`). Read-only tasks need `goal`; a writable task's goal defaults to its title.
+- `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
+- `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
+- `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request. `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (an irreversible step not yet agreed).
+- `why`: one line on the machine, directory and model choice.
+- `due`: a date, RFC 3339, or `2h`/`3d`; omit to keep or auto-set. `expect_minutes` overrides the expected minutes (0 or omitted: automatic or 60 minutes).
+- `attachments`: up to 8 absolute paths of chat files (Claude or app); they are copied and mentions updated.
+- `project`: an existing `kb_list` projects slug or name; never a near-duplicate. `audience`: `human` or `autonomous`. `direction_id`: the direction.
+
+## Overlap, continuations and pieces
+
+- For overlap with live work use `task_scope`, then `agent_send` (this restarts `user_check`).
+- `distinct_from` (new tasks only) explains each conflicting open to-do (`todo_id` plus a nonblank `reason`, kept in the brief). It needs separate scope or independent validation; "not deployed yet" or new requirements do not count.
+- `continues` takes the original to-do id and needs `continues_why` (one-line replacement reason). It reuses the to-do and brief, stops prior Agents and reopens a closed to-do. After a scope change pass the exact `task_scope` `scope_revision`. Use `task_retry` for failed starts.
+- `todo_id` is the caller's open or failed-start to-do with no live Agent (use it for unassigned tasks); it must equal `continues` when both are set. Pass `todo_id` with a saved backend or container `operation_id`.
+- `part_of` names the request to-do this is a piece of; `after` lists prerequisite pieces.
+- `inbox_item`: an Inbox id, or `none` to skip. Omitted, a strong match is inferred outside continuations. It never files or replies.
+
+## Workspaces
+
+- `new` isolates the work and can name a branch (`{"new": {"branch": ...}}`, default `task/<todo id>`).
+- `existing` (`{"existing": "<path or id>", "queue": bool}`) needs a clean, unused checkout. `queue` waits FIFO when requested or when the owner waits.
+- `scratch` uses a managed isolated directory (omit `cwd`). `none` creates nothing.
+- `backend` (`operation_id`, optional `host`) and `container` (`selected_repo_ids`, `operation_id`, `host`): repositories for a new container must be ready.
+- Omitted: none for read-only work; for writable work the default (new if the checkout is busy).
+- An engine setup failure stops dispatch. Acceptance keeps workspaces. Only the owner can close terminals on acceptance.
+
+`wait_seconds` is described in the tool itself.

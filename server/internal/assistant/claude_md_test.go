@@ -181,26 +181,31 @@ func TestAssistantMachinesFromWhereItRuns(t *testing.T) {
 	}
 }
 
+// Investigations are tiered (F1): a light read-only check reachable on this computer happens in the current loop,
+// and only an investigation that needs another computer, other permissions or more than one turn goes to a
+// read-only task. The old "start with a read-only task" wording contradicted the evidence rule above it.
 func TestAssistantClaudeMDDelegationBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		locale   string
-		quick    string
-		dispatch string
-		source   string
+		want     []string
+		obsolete string
 	}{
-		{"", "须充分只读取证、次数不限", "改代码或多步工作用 `task_plan`", "到源码所在的电脑和目录查"},
-		{"zh-Hans", "须充分只读取证、次数不限", "改代码或多步工作用 `task_plan`", "到源码所在的电脑和目录查"},
-		{"en", "no limit on call count", "Use `task_plan` for code changes", "Use the computer and directory with the source checkout"},
-		{"ja", "呼び出し回数に制限なく", "`task_plan` で Agent に任せる", "ソースのチェックアウト先のコンピュータとディレクトリを指定する"},
+		{"", []string{"须充分只读取证、次数不限", "调查分级", "当前轮自己查", "跨机器、跨权限或超出一轮", "改代码或多步写入用 `task_plan`", "到源码所在的电脑和目录查"}, "一开始就派只读任务"},
+		{"zh-Hans", []string{"须充分只读取证、次数不限", "调查分级", "当前轮自己查", "跨机器、跨权限或超出一轮", "改代码或多步写入用 `task_plan`", "到源码所在的电脑和目录查"}, "一开始就派只读任务"},
+		{"en", []string{"no limit on call count", "Tier investigations", "yourself in this turn", "another computer or other permissions, or outgrows one turn", "Use `task_plan` for code changes", "the computer and directory with the source checkout"}, "Start there with `readonly: true`"},
+		{"ja", []string{"呼び出し回数に制限なく", "調査は段階に分ける", "今のターンで自分で調べる", "1 ターンに収まらない", "`task_plan` で Agent に任せる", "ソースのチェックアウト先のコンピュータとディレクトリを指定する"}, "最初から `readonly: true`"},
 	} {
 		for _, guide := range []bool{false, true} {
 			got := prompts.RenderAssistantClaudeMD(prompts.AssistantClaudeMD{
 				Language: answerLanguage(tc.locale), WorkGuide: guide,
 			})
-			for _, want := range []string{tc.quick, tc.dispatch, "`readonly: true`", tc.source} {
+			for _, want := range append(tc.want, "`readonly: true`") {
 				if !strings.Contains(got, want) {
 					t.Errorf("locale %q, work guide %t: missing %q", tc.locale, guide, want)
 				}
+			}
+			if strings.Contains(got, tc.obsolete) {
+				t.Errorf("locale %q, work guide %t: the readonly-first rule that contradicts own evidence gathering is back: %q", tc.locale, guide, tc.obsolete)
 			}
 		}
 	}

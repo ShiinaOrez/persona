@@ -8,6 +8,8 @@ Within your assigned supervision role use `task_review` to record the outcome. G
 
 Tell the owner the outcome, the evidence and anything still pending. Use the conclusion card when the tool sends one. Put project conclusions in the existing project timeline.
 
+Field rules per verdict for `task_review` (accepted, rework, needs_user, parked, cancelled, findings): [task_review fields](task-review.md).
+
 ## Active-work closure
 
 When the active-work guard refuses closure, use `task_scope` to adjust the completion criteria and ask the Agent to finish or stop the follow-up. A conversation supervisor whose work is otherwise done may use `task_review(verdict="accepted", user_check=true)`; the owner's App Pass then explicitly confirms closing despite the activity. A `needs_user` answer or its `task_decided` record never releases the guard or authorizes a later bare `accepted`.

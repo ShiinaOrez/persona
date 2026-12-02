@@ -23,3 +23,5 @@ When the person wants several models or harnesses on one job (for example “hav
 Respect an explicitly requested model and effort. Otherwise use a configured tier whose description fits the work. Start bounded work below the usual tier if available, open-ended investigations at the usual tier, and large multi-Agent migrations at the highest suitable tier. For rework, increase effort before moving up a tier. Leave unknown overrides empty and explain the choice in `why`.
 
 Set `readonly` for the actual work and `user_requested` from what the person explicitly requested this turn. A notification or your own inference supplies no owner authorization. Let the manager apply the existing dispatch policy. If a plan needs Start, tell the person it is waiting. Respect a decline and stop. If the manager dispatches automatically, continue without a second confirmation. A queue receipt alone does not establish that an Agent started. Check the resulting task before reporting its state.
+
+Field rules and edge cases for `task_plan` (placement, leads, overlap, continuations, workspaces, read-only launchers, `wait_seconds`): [task_plan fields](task-plan.md).

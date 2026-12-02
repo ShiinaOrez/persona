@@ -26,10 +26,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/mcptoolgolden"
 )
 
 const promptSizeBaseline = "testdata/prompt_sizes.json"
+
+// fixedPrefixKey starts the keys of the per-role fixed prefixes: what every request of a role's conversation carries
+// before the owner's first word, summed from the pieces (the shared instructions golden the role runs on, its
+// supervision policy as supervisionPolicyFor renders it, and every eager tool of the assistant list: coreTools, plus
+// leaderCoreTools for a leader). A prefix is a sum of other entries, so it stays out of the pieces' total, and it may
+// never grow, not even by a move: text moved between pieces of one role must not make that role's requests heavier.
+const fixedPrefixKey = "fixed_prefix."
 
 // promptSizePieces returns the UTF-8 size in bytes of every piece the ratchet watches, keyed by a stable name:
 // each "## " section of the assistant_claude_md goldens ("assistant_claude_md.full#<heading>", with the part before
@@ -89,6 +97,7 @@ func promptSizePieces(t *testing.T) map[string]int {
 	// The assistant's MCP tools, one entry per tool object, from the hub's goldens (one file a tool since #11252).
 	toolsDir := filepath.Join("..", "hub", mcptoolgolden.Dir)
 	toolsPath := filepath.Join(toolsDir, "assistant") // for messages: the list's index and tool files
+	toolSizes := map[string]int{}
 	raw, err := mcptoolgolden.Load(toolsDir, "assistant")
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +122,7 @@ func promptSizePieces(t *testing.T) map[string]int {
 			t.Fatalf("%s: %v", toolsPath, err)
 		}
 		set("mcp_tools.assistant#"+name, len(compact))
+		toolSizes[name] = len(compact)
 	}
 
 	// The supervision events, one entry per golden.
@@ -132,6 +142,41 @@ func promptSizePieces(t *testing.T) map[string]int {
 		t.Fatal(err)
 	}
 	set("supervision_instructions", len(policy))
+
+	// The fixed prefix of each role (fixedPrefixKey). Tools missing from the list (a connector's Lark tools) weigh nothing.
+	eager := func(names ...[]string) int {
+		total := 0
+		for _, list := range names {
+			for _, name := range list {
+				total += toolSizes[name]
+			}
+		}
+		return total
+	}
+	md := func(variant string) int {
+		total := 0
+		for key, size := range sizes {
+			if strings.HasPrefix(key, "assistant_claude_md."+variant+"#") {
+				total += size
+			}
+		}
+		if total == 0 {
+			t.Fatalf("no assistant_claude_md.%s golden for the fixed prefixes", variant)
+		}
+		return total
+	}
+	for _, r := range []struct {
+		name, variant string
+		role          supervisionrole.Role
+		tools         [][]string
+	}{
+		{"main", "full", supervisionrole.RoleMain(), [][]string{coreTools}},
+		{"leader", "full", supervisionrole.RoleLeader(), [][]string{coreTools, leaderCoreTools}},
+		{"side", "full", supervisionrole.RoleSide(), [][]string{coreTools}},
+		{"background", "background", supervisionrole.RoleBackground(), [][]string{coreTools}},
+	} {
+		set(fixedPrefixKey+r.name, md(r.variant)+len(supervisionPolicyFor(r.role, false))+eager(r.tools...))
+	}
 	return sizes
 }
 
@@ -152,22 +197,30 @@ type promptSizeVerdict struct {
 // decidePromptSizeUpdate reports whether the baseline may be rewritten for the measured sizes: yes when the total
 // does not grow, so text can move between entries (one rises while others fall by more, as when a rule leaves the
 // supervision events for the shared instructions), no when the total grows. The totals are the sums over the whole
-// maps, so a new entry counts against the baseline and a removed one stops counting.
+// maps less the fixed prefixes (sums of the other entries), so a new entry counts against the baseline and a removed
+// one stops counting. A fixed prefix that grows is refused whatever the total: it only goes down.
 func decidePromptSizeUpdate(baseline, current map[string]int) promptSizeVerdict {
-	verdict := promptSizeVerdict{}
-	for _, size := range baseline {
-		verdict.baselineTotal += size
+	verdict := promptSizeVerdict{accept: true}
+	for key, size := range baseline {
+		if !strings.HasPrefix(key, fixedPrefixKey) {
+			verdict.baselineTotal += size
+		}
 	}
-	for _, size := range current {
-		verdict.currentTotal += size
+	for key, size := range current {
+		if !strings.HasPrefix(key, fixedPrefixKey) {
+			verdict.currentTotal += size
+		}
 	}
 	for key, from := range baseline {
 		if to, ok := current[key]; ok && to > from {
 			verdict.raised = append(verdict.raised, promptSizeChange{key: key, from: from, to: to})
+			if strings.HasPrefix(key, fixedPrefixKey) {
+				verdict.accept = false
+			}
 		}
 	}
 	sort.Slice(verdict.raised, func(i, j int) bool { return verdict.raised[i].key < verdict.raised[j].key })
-	verdict.accept = verdict.currentTotal <= verdict.baselineTotal
+	verdict.accept = verdict.accept && verdict.currentTotal <= verdict.baselineTotal
 	return verdict
 }
 
@@ -188,8 +241,8 @@ func TestPromptSizeRatchet(t *testing.T) {
 			for _, r := range verdict.raised {
 				t.Errorf("%s grew from %d to %d bytes", r.key, r.from, r.to)
 			}
-			t.Fatalf("not rewriting %s: the total grew from %d to %d bytes; the total only goes down",
-				promptSizeBaseline, verdict.baselineTotal, verdict.currentTotal)
+			t.Fatalf("not rewriting %s: the total went from %d to %d bytes, or a %s* entry grew; both only go down",
+				promptSizeBaseline, verdict.baselineTotal, verdict.currentTotal, fixedPrefixKey)
 		}
 		for _, r := range verdict.raised {
 			t.Logf("raised %s from %d to %d bytes (moved text; total went from %d to %d)",
@@ -243,6 +296,8 @@ func TestPromptSizeRatchet(t *testing.T) {
 			t.Logf("%s is no longer measured; lowering the baseline is tidying anyone can do: python3 scripts/ci/lower_baselines.py, or PROMPT_SIZE_UPDATE=1 go test ./internal/assistant -run PromptSizeRatchet", key)
 		case !inBaseline:
 			t.Errorf("%s is new at %d bytes; PROMPT_SIZE_UPDATE=1 go test ./internal/assistant -run PromptSizeRatchet adds it", key, cur)
+		case cur > old && strings.HasPrefix(key, fixedPrefixKey):
+			t.Errorf("%s grew from %d to %d bytes; a role's fixed prefix (instructions + supervision policy + eager tools) only goes down: shorten the text or defer a tool instead", key, old, cur)
 		case cur > old:
 			t.Errorf("%s grew from %d to %d bytes; growth is decided when the baseline is updated, never slipped in: when moving text between prompts, PROMPT_SIZE_UPDATE=1 go test ./internal/assistant -run PromptSizeRatchet accepts it as long as the total goes down", key, old, cur)
 		case cur < old:
@@ -268,6 +323,12 @@ func TestDecidePromptSizeUpdate(t *testing.T) {
 		{"a removed key shrinks the total", map[string]int{"a": 100, "b": 50}, map[string]int{"a": 100}, true, nil, 150, 100},
 		{"a move that keeps the total", map[string]int{"a": 100, "b": 100}, map[string]int{"a": 120, "b": 80},
 			true, []string{"a"}, 200, 200},
+		{"fixed prefixes stay out of the total", map[string]int{"a": 100, "fixed_prefix.main": 100}, map[string]int{"a": 90, "fixed_prefix.main": 90},
+			true, nil, 100, 90},
+		{"a new fixed prefix is added", map[string]int{"a": 100}, map[string]int{"a": 100, "fixed_prefix.main": 500},
+			true, nil, 100, 100},
+		{"a fixed prefix never grows, even by a move", map[string]int{"a": 100, "b": 100, "fixed_prefix.main": 150},
+			map[string]int{"a": 60, "b": 110, "fixed_prefix.main": 160}, false, []string{"b", "fixed_prefix.main"}, 200, 170},
 	}
 	for _, c := range cases {
 		verdict := decidePromptSizeUpdate(c.baseline, c.current)

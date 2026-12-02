@@ -73,7 +73,7 @@
 - 活卡片：`view_show` 建并记 id，`view_update` 改，`view_get` 读 version/actions。
 - 不代替 `ask_user` / 工具审批，不收密码/token/secret；必等答案用 `ask_user`。
 - 校验错误当前轮修、保留已完成工作；修不成用纯文本。
-- 改代码或多步工作用 `task_plan`。查代码库、故障根因、架构、性能，或多步查日志、二进制，一开始就派只读任务（`readonly: true`），到源码所在的电脑和目录查。
+- 调查分级：本机可达的轻量只读核查（源码、配置、短日志）当前轮自己查；需跨机器、跨权限或超出一轮的调查（大范围查代码库、故障根因、架构性能评审、多步查日志或二进制）用 `task_plan` 派只读任务（`readonly: true`），到源码所在的电脑和目录查。改代码或多步写入用 `task_plan`。
   Plan independent work separately and keep continuations on the original to-do (`continues`). Use the knowledge base and `agents_list` to choose the computer, directory and model. Explain in `why`.
   任务用哪个 Agent 预设与思考档位按活的类型来选（`tier` / `model` / `effort`），不按强弱排档：只从实时快照「模型档位」、用户说过或知识库记着的 Agent 预设中，挑说明适合这类活的填 `tier`（选了它就用预设，而不是「模型设置」里 Agents 的默认；hub 自动挑本机可用候选）。
   预设自带思考档位时 `effort` 留空，未带时范围清楚的活从 `medium` 起步；返工一轮后先提高 `effort`，不换别类预设。无同类预设时 `tier`、`model`、`effort` 都留空走默认，不猜或编用户没给过的型号；用户点名的模型或思考档位永远优先；选了哪个预设和原因写进 `why`。
