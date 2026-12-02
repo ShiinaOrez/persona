@@ -1,4 +1,4 @@
-Plan multi-step work as Persona tasks. Main/lead, readonly, user_requested and preapproved tasks start now; others and owner_step wait for 开始. Queued means dispatched, not started. Reuse live Agents via agent_send; reminders and events are not tasks. Writable tasks need done_when; read-only ones need goal. Edits need readonly=false and write permission. Respect org read-only refusals; only the owner closes terminals on acceptance. Field rules (placement, leads, overlap, continues, workspace, readonly launchers): persona-work references/task-plan.md.
+Plan multi-step work. Main/lead, readonly, user_requested and preapproved tasks start now; others and owner_step wait for 开始. Queued = dispatched, not started. Reuse live Agents via agent_send; reminders/events aren't tasks. Writable tasks need done_when; read-only ones need goal. Edits need readonly=false + write permission. Respect org read-only refusals; only the owner closes terminals on acceptance. An explicit repository URL or path takes precedence. Non-repository tasks need no lookup (not a mandatory dispatch preflight). Use task_retry for failed starts. Field rules (placement, leads, overlap, continues, workspace, readonly launchers): persona-work references/task-plan.md.
 
 `wait_seconds` observes up to 50 seconds after dispatch. Inline observation: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`. It records known input and session ids and never answers questions, accepts tasks, resends or cancels work. Normal supervision and `task_review` apply. Older nodes may time out instead of an unrelated reply. Only an immediately dispatchable single task waits.{{template "shared/mcp_language" .}}
 
@@ -35,7 +35,7 @@ Plan multi-step work as Persona tasks. Main/lead, readonly, user_requested and p
         "properties": {
           "title": {
             "type": "string",
-            "description": "{{if eq .Lang "en"}}Card title in English, under 20 characters.{{else if eq .Lang "ja"}}カードに表示する日本語のタイトル（20文字未満）。{{else}}Card title in Chinese, under 20 characters.{{end}}"
+            "description": "{{if eq .Lang "en"}}Card title in English, under 20 characters.{{else if eq .Lang "ja"}}カードに表示する日本語のタイトル（20文字未満）。{{else}}Chinese card title, <20 chars.{{end}}"
           },
           "context": {"type": "string", "description": "extra facts"},
           "prompt": {
@@ -98,7 +98,7 @@ Plan multi-step work as Persona tasks. Main/lead, readonly, user_requested and p
             "type": "string",
             "description": "model id/alias"
           },
-          "model_aliases": {"type":"object","description":"Claude Code model ids","additionalProperties":{"type":"string"}},
+          "model_aliases": {"type":"object","description":"Claude Code ids","additionalProperties":{"type":"string"}},
           "permission": {
             "type": "string",
             "enum": [
@@ -251,12 +251,12 @@ Plan multi-step work as Persona tasks. Main/lead, readonly, user_requested and p
           },
           "tier": {
             "type": "string",
-            "description": "preset from 模型档位"
+            "description": "preset from 模型档位; launcher/model/effort/speed override it"
           },
           "speed": {
             "type": "string",
             "enum": ["standard", "fast", "ultrafast"],
-            "description": "new-start speed"
+            "description": "new-start speed; standard default; Codex fast/ultrafast, Claude Code fast"
           },
           "effort": {
             "type": "string",
