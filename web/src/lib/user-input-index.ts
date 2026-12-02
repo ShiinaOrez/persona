@@ -14,6 +14,7 @@ export interface UserInputIndex {
   total: number;
   inputs: UserInputPosition[];
   history: string;
+  clear_floor_seq?: number;
   highlights_pending?: boolean;
 }
 

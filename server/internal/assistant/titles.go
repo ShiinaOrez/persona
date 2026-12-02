@@ -507,6 +507,7 @@ func prepareTitleInput(exchanges []titleExchange, hint string) prompts.SessionTi
 }
 
 // The Inbox clients append parenthesized connector instructions after the sender and message preview.
+// i18n-ignore: the full-width brackets and colon are matched as the clients write them.
 var titleContextSourceNote = lazyre.New(`(?m)^[ \t]*[（(][^\n]*(?:\bfeedId\b|\baccount_id\b[^\n]*\bmailbox\b|[:：][ \t]*https?://)[^\n]*[）)][ \t]*$`)
 
 func titleMessageExcerpts(raw string, budget int) (string, []prompts.SessionTitleContext) {
@@ -536,13 +537,14 @@ func titleMessageExcerpts(raw string, budget int) (string, []prompts.SessionTitl
 				continue
 			}
 		}
+		// i18n-ignore: the title prompts/assistant/relay.md writes, matched as it is written.
 		if strings.HasPrefix(title, "来自对话「") && prompts.ParseRelaySource(raw[block.Start():block.End()]) != nil {
 			continue // conversation_new's source header describes its transport
 		}
 		body := raw[block.OpenEnd():block.CloseAt()]
 		// The server's Inbox handoff wrapper carries its subject in the title. Its body is tool guidance.
 		if strings.Contains(firstTitleLine(body), "inbox_suggest") &&
-			(strings.HasPrefix(title, "Inbox matter · ") || strings.HasPrefix(title, "收件箱事件 · ") || strings.HasPrefix(title, "受信箱の案件 · ")) {
+			(strings.HasPrefix(title, "Inbox matter · ") || strings.HasPrefix(title, "收件箱事件 · ") || strings.HasPrefix(title, "受信箱の案件 · ")) { // i18n-ignore: prompts/inbox/handoff.md's titles
 			body = ""
 		}
 		body = compat.StripContextBlocks(html.UnescapeString(body), " ", false)
@@ -588,9 +590,9 @@ var genericTitleText = lazyre.New(`(?i)^(?:[\s\p{Zs}\p{P}]+|\b(?:` +
 	`still|ahead|go|take|look|looking|check|checking|see|review|reviewing|investigate|research|analyze|analysis|` +
 	`summarize|handle|fix|debug|continue|follow|up|new|chat|task|issue|problem|update|status|finding|findings|` +
 	`details|log|logs|mr|pr|cr|read-only|pre-release|release|thanks|ok|done)\b|` +
-	`请|帮我|麻烦|一下|看一看|看一下|看看|看下|查看|看|检查|查一下|核对|排查|分析|代码评审|评审|审查|修复|调研|研究|` +
-	`处理|探索|总结|跟进|继续|这个|那个|问题|日志|上线前|发布前|只读|新对话|好的|收到|` +
-	`お願い|お願いします|確認|調査|調べて|見て|見てください|して|ください|レビュー|修正|続けて|この|それ|問題|対応|了解)*$`)
+	`请|帮我|麻烦|一下|看一看|看一下|看看|看下|查看|看|检查|查一下|核对|排查|分析|代码评审|评审|审查|修复|调研|研究|` + // i18n-ignore: words people write, matched in their messages
+	`处理|探索|总结|跟进|继续|这个|那个|问题|日志|上线前|发布前|只读|新对话|好的|收到|` + // i18n-ignore: as above
+	`お願い|お願いします|確認|調査|調べて|見て|見てください|して|ください|レビュー|修正|続けて|この|それ|問題|対応|了解)*$`) // i18n-ignore: as above
 
 func titleExchangeHasDetail(exchange prompts.SessionTitleExchange) bool {
 	return !genericTitleText.MatchString(exchange.User) || !genericTitleText.MatchString(exchange.Reply) || len(exchange.Contexts) > 0
@@ -737,23 +739,24 @@ func parseTitleMax(out string, max int) (kind, topic string, ok bool) {
 }
 
 var titleKindEchoPrefix = map[string]*lazyre.Regexp{
-	"修复": lazyre.New(`(?i)^(?:修复|修正|(?:fix|fixing|bugfix)\b)[\s:：-]*`),
-	"研究": lazyre.New(`(?i)^(?:研究|调研|調査|(?:research|investigate)\b)[\s:：-]*`),
-	"评审": lazyre.New(`(?i)^(?:代码评审|评审|レビュー|(?:code review|review|CR)\b)[\s:：-]*`),
+	"修复": lazyre.New(`(?i)^(?:修复|修正|(?:fix|fixing|bugfix)\b)[\s:：-]*`),            // i18n-ignore: a title kind and the words the model echoes
+	"研究": lazyre.New(`(?i)^(?:研究|调研|調査|(?:research|investigate)\b)[\s:：-]*`),      // i18n-ignore: as above
+	"评审": lazyre.New(`(?i)^(?:代码评审|评审|レビュー|(?:code review|review|CR)\b)[\s:：-]*`), // i18n-ignore: as above
 }
 
+// i18n-ignore: the words the model echoes after a review title's topic.
 var titleReviewEchoSuffix = lazyre.New(`(?i)(?:\b(?:code review|review|CR)|代码评审|评审|レビュー)$`)
 
 // Strip recognizable action words at the edges only. Keep words that name real subjects, such as CRLF.
 func stripTitleKindEcho(kind, topic string) string {
 	if prefix := titleKindEchoPrefix[kind]; prefix != nil {
 		// These prefixes are part of the subject's name.
-		if !strings.HasPrefix(topic, "研究院") && !strings.HasPrefix(topic, "研究所") &&
-			!strings.HasPrefix(topic, "研究生") && !strings.HasPrefix(topic, "修复器") && !strings.HasPrefix(topic, "评审员") {
+		if !strings.HasPrefix(topic, "研究院") && !strings.HasPrefix(topic, "研究所") && // i18n-ignore: subjects' names
+			!strings.HasPrefix(topic, "研究生") && !strings.HasPrefix(topic, "修复器") && !strings.HasPrefix(topic, "评审员") { // i18n-ignore: as above
 			topic = prefix.ReplaceAllString(topic, "")
 		}
 	}
-	if kind == "评审" {
+	if kind == titleReview {
 		topic = titleReviewEchoSuffix.ReplaceAllString(topic, "")
 	}
 	return strings.TrimSpace(topic)

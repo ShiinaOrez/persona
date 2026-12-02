@@ -24,6 +24,9 @@ var (
 	// ownerPresentFor is how long after the owner's last message in a conversation nothing from the system is
 	// delivered to it.
 	ownerPresentFor = 2 * time.Minute
+	// relayRankMaxWait bounds priority overtaking among eligible messages. New automatic input must not
+	// consume every idle boundary ahead of an older ordinary relay.
+	relayRankMaxWait = 5 * time.Minute
 	// relayDecisionMax is the longest a message that waits on a decision is held for a present owner, counted from
 	// when it queued: the time a card stays on one rung (askHoldFor).
 	relayDecisionMax = 5 * time.Minute
@@ -264,7 +267,8 @@ func (b *relayBook) msgBackoffLocked(to string, msg relayMsg, now time.Time) tim
 // another may go, so it holds up nothing but itself. Messages still inside their relayRetryGap backoff are held so
 // multi-message queues do not alternate past the gap (#17592); a withdrawn one is not, since it is never sent again.
 // None may go (-1): wait is how long until the first may.
-// b.mu is held.
+// Eligible messages waiting relayRankMaxWait go oldest first, including a previously stuck message whose backoff
+// expired; new higher-ranked input cannot starve them. b.mu is held.
 func (b *relayBook) pickLocked(to string, lead bool, now time.Time) (i int, wait time.Duration) {
 	i = -1
 	stuck := -1
@@ -282,11 +286,27 @@ func (b *relayBook) pickLocked(to string, lead bool, now time.Time) (i int, wait
 			}
 			continue
 		}
-		if last, ok := b.stuck[to]; ok && stuck < 0 && m == last {
+		if last, ok := b.stuck[to]; ok && stuck < 0 && m == last &&
+			(m.queuedSince().IsZero() || now.Sub(m.queuedSince()) < relayRankMaxWait) {
 			stuck = j
 			continue
 		}
-		if i < 0 || m.rankIn(lead) < q[i].rankIn(lead) {
+		if i < 0 {
+			i = j
+			continue
+		}
+		// An answer submitted by the owner is owner input, not automatic traffic to age ahead of it.
+		if m.Owner != q[i].Owner {
+			if m.Owner {
+				i = j
+			}
+			continue
+		}
+		since, pickedSince := m.queuedSince(), q[i].queuedSince()
+		aged := !since.IsZero() && now.Sub(since) >= relayRankMaxWait
+		pickedAged := !pickedSince.IsZero() && now.Sub(pickedSince) >= relayRankMaxWait
+		if aged && (!pickedAged || since.Before(pickedSince)) ||
+			!aged && !pickedAged && m.rankIn(lead) < q[i].rankIn(lead) {
 			i = j
 		}
 	}
@@ -532,9 +552,12 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 			}
 			b.st.Queue[id] = kept
 		}
-		if b.replacing[id] || b.holds[id] != nil {
+		if b.replacing[id] {
 			continue
 		}
+		// A live timer may still reflect a working owner's safety deadline after its turn ended and the
+		// completion event was missed. Refresh the session list even with a timer; drainRelays rechecks
+		// owner presence, not-before times, reconciliation and failure backoff before sending.
 		if i, _ := b.pickLocked(id, leads[id], now); i >= 0 || b.ownerTurns[id].working {
 			due = append(due, id)
 		}

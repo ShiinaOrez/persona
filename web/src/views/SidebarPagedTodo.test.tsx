@@ -152,7 +152,7 @@ describe("the sidebar's paged Agents by to-do", () => {
     localStorage.setItem("persona.agentFilter", "working");
     const fetch = await render(["sessions_list", "sessions_lookup", "sessions_agents_only", "sessions_todo", "sessions_quick_filters"]);
     const chips = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="快速筛选"] button')];
-    expect(chips().map((b) => b.getAttribute("aria-label"))).toEqual(["全部", "需要你 1", "工作中 1", "后台等待中 1", "飞书群 1", "在标签页中 5"]);
+    expect(chips().map((b) => b.getAttribute("aria-label"))).toEqual(["全部", "需要你 1", "工作中 1", "后台等待中 1", "飞书群 1"]); // In a tab is no longer offered
     // the choice the complete list keeps: Working, without the one waiting in the background
     expect(chips().find((b) => b.getAttribute("aria-checked") === "true")!.textContent).toMatch(/^工作中/);
     const reads = () => paths(fetch).map((u) => u.searchParams);
@@ -229,25 +229,32 @@ describe("the sidebar's paged Agents by to-do", () => {
     expect(chips.some((c) => c!.startsWith("已看"))).toBe(true);
   });
 
-  it("has the complete list's title row: fold all acts on the paged sections and the ⋯ holds the archived Agents", async () => {
+  it("has the complete list's title row: the ⋯'s fold all acts on the paged sections and the ⋯ holds the archived Agents", async () => {
     await render(["sessions_list", "sessions_lookup", "sessions_agents_only", "sessions_todo", "agent_session_archives"]);
-    const foldAll = () => host.querySelector<HTMLButtonElement>("[data-testid=agents-fold-all]")!;
+    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Agent 列表选项"]')!;
+    expect(menu.dataset.testid).toBe("agents-list-menu");
+    // Collapse all / Expand all is a row of the ⋯ (2026-12-02): opens it and chooses the row, which must say `label`
+    const foldAll = async (label: string) => {
+      await act(async () => menu.click());
+      await flush();
+      const row = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent === "全部折叠" || el.textContent === "全部展开")!;
+      expect(row.textContent).toBe(label);
+      await act(async () => row.click());
+      await flush();
+    };
     const open = () => sections().map((s) => heading(s).getAttribute("aria-expanded"));
     expect(open()).toEqual(["true", "true", "false"]);
-    expect(foldAll().getAttribute("aria-label")).toBe("全部折叠");
-    await act(async () => foldAll().click());
-    await flush();
+    await foldAll("全部折叠");
     expect(open()).toEqual(["false", "false", "false"]);
-    expect(foldAll().getAttribute("aria-label")).toBe("全部展开");
-    await act(async () => foldAll().click());
-    await flush();
+    await foldAll("全部展开");
     expect(open()).toEqual(["true", "true", "true"]);
     // no archive icon of its own: the archived Agents are in the ⋯, as in the complete list
     expect(host.querySelector('[aria-label="已归档会话"]')).toBeNull();
-    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Agent 列表选项"]')!;
     await act(async () => menu.click());
     await flush();
-    // the ⋯ holds the order and the row style too (#18851), priority first and chosen until changed; archived Agents last
+    // the Filter and fold all first; the order and the row style too (#18851), priority first and chosen until changed;
+    // archived Agents last
+    expect(menuItems().slice(0, 2)).toEqual(["筛选", "全部折叠"]);
     expect(menuItems().at(-1)).toBe("已归档会话");
     expect(menuItems().filter((label) => label === "已归档会话")).toHaveLength(1);
     const radios = [...document.querySelectorAll('[role="menuitemradio"]')].map((el) => [el.textContent, el.getAttribute("aria-checked")]);

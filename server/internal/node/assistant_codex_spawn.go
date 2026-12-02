@@ -200,7 +200,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		return nil, fmt.Errorf("start %s: %w", launcher, err)
 	}
 	started = true
-	p := &assistantProc{id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}),
+	p := &assistantProc{id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),
 		born:       time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution), procKey: n.processKey(launcher, execution),
 		instructions: instructions, personaMCPOnly: personaMCPOnly, categories: categories, origin: execution.Origin,
@@ -232,6 +232,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	liveAssistants.Store(p, struct{}{})
 	go c.read(stdout)
 	go func() {
+		defer close(p.exitDone)
 		waitErr := cmd.Wait()
 		// Out of the tables before anything slower: the pid is free for the system to reuse from here on.
 		// A replaced process's late exit is not confused with the current one (detachReaped checks the table).

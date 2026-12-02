@@ -112,10 +112,15 @@ it("lists just the counted Agents when In a tab is selected and shells are enabl
   await renderSidebar();
   expect(link("Shell pane")).toBeDefined();
   expect(link("Build docs")).toBeDefined();
+  // In a tab is no longer offered (2026-12-02); a browser that chose it before still has it
+  expect(host.querySelector(`[role="radio"][aria-label="${t("lib-agent-filter.terminal")} 2"]`)).toBeNull();
+  act(() => root.unmount());
+  root = createRoot(host);
+  localStorage.setItem("persona.agentFilter", "terminal");
+  await renderSidebar();
 
   const chip = host.querySelector<HTMLButtonElement>(`[role="radio"][aria-label="${t("lib-agent-filter.terminal")} 2"]`);
   expect(chip).not.toBeNull();
-  await press(chip!);
   expect(chip!.getAttribute("aria-checked")).toBe("true");
   // the herdr tab's workspace has nothing going on: its two panes are counted under Idle spaces, a press away
   await openIdleSpaces();

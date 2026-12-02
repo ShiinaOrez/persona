@@ -27,18 +27,18 @@ export interface IndexedJump {
 }
 
 /** The full index and preview cache load with the rail. The transcript keeps its own live read. */
-export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, retained, history, replaceEpoch, stretchStart, reload,
+export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, retained, history, replaceEpoch, includeBeforeClear, stretchStart, reload,
   scroller, onJump, questionsOn, loading, busy, retainedBusy, highlightsOn = false, drawerOpen = false, onCloseDrawer }: {
   mid: string; sid: string; lines: ChatLine[]; items: Item[]; retained?: Item[];
-  history?: string; replaceEpoch?: number; stretchStart?: number; reload: () => void;
+  history?: string; replaceEpoch?: number; includeBeforeClear?: boolean; stretchStart?: number; reload: () => void;
   scroller: HTMLDivElement | null; onJump: (id: string, indexed?: IndexedJump) => Promise<boolean | void>;
   questionsOn: boolean; loading: boolean; busy?: string; retainedBusy?: boolean;
   highlightsOn?: boolean; drawerOpen?: boolean; onCloseDrawer?: () => void;
 }) {
   const hasItems = (retained ?? items).length > 0;
   const revision = useMemo(() => userInputRevision(retained ?? items), [retained, items]);
-  const { scope, index, invalidated, historyChanged, refresh } = useUserInputs(mid, sid, history, revision, !loading && hasItems, reload, replaceEpoch, highlightsOn);
-  const railStableKey = `${mid}/${sid}/${replaceEpoch ?? 0}/${highlightsOn ? 1 : 0}`;
+  const { scope, index, invalidated, historyChanged, refresh } = useUserInputs(mid, sid, history, revision, !loading && (hasItems || includeBeforeClear === true), reload, replaceEpoch, highlightsOn, includeBeforeClear);
+  const railStableKey = `${mid}/${sid}/${replaceEpoch ?? 0}/${highlightsOn ? 1 : 0}/${includeBeforeClear ? 1 : 0}`;
   const lastStableIndex = useRef<{ key: string; index: NonNullable<typeof index> } | null>(null);
   const activeIndex = loading || !hasItems || invalidated ? null : index;
   if (loading || !hasItems || invalidated) {
