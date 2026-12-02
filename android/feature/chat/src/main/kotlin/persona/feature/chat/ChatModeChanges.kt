@@ -152,7 +152,12 @@ internal object ModeChangeWords {
 /** A noninteractive timeline separator; long wording wraps alone instead of leaving dotted or crooked hairlines. */
 @Composable
 internal fun ModeChangeDivider(change: ModeChange, session: Session? = null) {
-    val label = ModeChangeWords.label(change, LocalResources.current, session)
+    WrappingTimelineMark(ModeChangeWords.label(change, LocalResources.current, session))
+}
+
+/** A noninteractive separator that keeps long timeline labels visible and readable. */
+@Composable
+internal fun WrappingTimelineMark(label: String) {
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type.micro
     val measurer = rememberTextMeasurer()

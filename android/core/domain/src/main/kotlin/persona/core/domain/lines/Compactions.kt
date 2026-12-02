@@ -23,12 +23,8 @@ const val ContinuedNotice = "已从压缩的上下文继续" // i18n-ignore: the
 /** A /compact sent without instructions (the app's "Compact context", the node's idle compaction): a notice, not a message. */
 const val CompactCommandNotice = "压缩上下文" // i18n-ignore: the node's notice it matches
 
-/**
- * 181000 → 18.1 ten-thousands in Chinese and Japanese, "181K" in English, 1200000 → "1.2M" in English; under the language's unit the number itself. The unit
- * (ten thousand in Chinese and Japanese, a thousand in English) is the language's: [CoreText.Key.CompactCount] carries the count
- * ([persona.core.contracts.compactCount]).
- */
-fun tokenCount(tokens: Long): CoreText = CoreText.of(Key.CompactCount, tokens)
+/** The same token count in every language, including the compaction divider. */
+fun tokenCount(tokens: Long): CoreText = CoreText.of(Key.Verbatim, persona.core.contracts.TokenFormat.count(tokens))
 
 private fun LineItem.isNotice(text: String) =
     kind == "notice" && task == null && item.task == null && item.wake != true && this.text == text

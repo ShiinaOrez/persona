@@ -25,12 +25,12 @@ class CompactionsTest {
     }
 
     @Test fun theLabelLeavesOutWhatIsNotKnown() {
-        assertEquals("以上内容已压缩 · 手动 · 压缩前 18.1 万 token", (Compaction("manual", 180_902).label).zhAny())
-        assertEquals("以上内容已压缩 · 自动 · 压缩前 15 万 token", (Compaction("auto", 150_000).label).zhAny())
+        assertEquals("以上内容已压缩 · 手动 · 压缩前 181K token", (Compaction("manual", 180_902).label).zhAny())
+        assertEquals("以上内容已压缩 · 自动 · 压缩前 150K token", (Compaction("auto", 150_000).label).zhAny())
         assertEquals("以上内容已压缩 · 空闲时", (Compaction("idle").label).zhAny())
-        assertEquals("以上内容已压缩 · 压缩前 9500 token", (Compaction(preTokens = 9_500).label).zhAny())
+        assertEquals("以上内容已压缩 · 压缩前 9.5K token", (Compaction(preTokens = 9_500).label).zhAny())
         assertEquals("以上内容已压缩", (Compaction("something-new", 0).label).zhAny())
-        assertEquals("87.5 万", (tokenCount(874_639)).zhAny())
+        assertEquals("875K", (tokenCount(874_639)).zhAny())
     }
 
     /** The phone's "Compact context" after an answer: one divider, the command and the summary folded into it. */
@@ -41,7 +41,7 @@ class CompactionsTest {
         val lines = chatLines(items).lines
         assertEquals(listOf("user", "reply", "divider"), (kinds(lines)).zhAny())
         val mark = dividers(lines).single()
-        assertEquals("以上内容已压缩 · 手动 · 压缩前 18.1 万 token", (mark.label).zhAny())
+        assertEquals("以上内容已压缩 · 手动 · 压缩前 181K token", (mark.label).zhAny())
         assertEquals(listOf(CompactCommandNotice, CompactedNotice, ContinuedNotice), mark.notes)
         assertEquals("4#0", ((lines.last() as ChatLine.Row).row.id).zhAny())
     }

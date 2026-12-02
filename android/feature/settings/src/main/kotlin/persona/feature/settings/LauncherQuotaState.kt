@@ -19,6 +19,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlin.math.roundToInt
 
 /** "Quota" on a launcher's page: the hub's last answer, a read in flight, or why it could not be read. */
@@ -100,7 +101,7 @@ internal object QuotaText {
         val limit = w.limit
         if (used != null && limit != null) when (w.unit) {
             "usd" -> return "$${money(used)} / $${money(limit)}"
-            "tokens" -> return res.getString(R.string.settings_src_quota_tokens, count(res, used), count(res, limit))
+            "tokens" -> return res.getString(R.string.settings_src_quota_tokens, persona.core.contracts.TokenFormat.count(used.roundToLong()), persona.core.contracts.TokenFormat.count(limit.roundToLong()))
             "requests" -> return res.getString(R.string.settings_src_quota_requests, count(res, used), count(res, limit))
             "credits" -> return "${count(res, used)} / ${count(res, limit)}"
         }
@@ -112,7 +113,7 @@ internal object QuotaText {
 
     fun usage(res: Resources, u: QuotaUsage): String =
         res.getQuantityString(R.plurals.settings_src_quota_usage, u.requests.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-            count(res, u.requests.toDouble()), count(res, u.tokens.toDouble())) + (u.costUsd?.let { " · $${money(it)}" } ?: "")
+            count(res, u.requests.toDouble()), persona.core.contracts.TokenFormat.count(u.tokens)) + (u.costUsd?.let { " · $${money(it)}" } ?: "")
 
     /** "Resets Nov 6, 15:00", or "Reset" once it is past; empty when the time does not read. */
     fun reset(res: Resources, iso: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {

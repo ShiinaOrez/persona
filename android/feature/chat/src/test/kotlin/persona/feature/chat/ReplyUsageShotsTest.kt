@@ -146,7 +146,7 @@ class ReplyUsageShotsTest {
         }
         rule.waitForIdle()
         assertEquals("价值 $0.12", worth)
-        assertEquals("23.4k tokens", tokens)
+        assertEquals("23.4K tokens", tokens)
         assertEquals("约 $0.09", approx)
         assertEquals("本轮明细", details.first())
         assertEquals("本轮 token 价值：$0.12", details[1])

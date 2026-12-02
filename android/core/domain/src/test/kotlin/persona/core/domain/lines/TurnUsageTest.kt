@@ -260,8 +260,8 @@ class TurnUsageTest {
         assertEquals(listOf(
             "Request details",
             "Token value this turn: $0.12",
-            "Tokens: 1.2M total · input 2 · output 3.4k",
-            "Cache breakdown: read 1.2M · write 9.0k · hit rate 99.3%",
+            "Tokens: 1.21M total · input 2 · output 3.4K",
+            "Cache breakdown: read 1.2M · write 9K · hit rate 99.3%",
             "Time 1m 5s",
             "Model: Opus 5.5",
         ), usageLinesEn(one, TurnCost(0.1234, listOf(ModelShare(OPUS, 0.1234))), 65_000))
@@ -272,12 +272,12 @@ class TurnUsageTest {
             "By model:",
             "· Opus 5.5 $0.10",
             "· Sonnet 5.5 $0.02",
-            "Tokens: 7.0k total · input 0 · output 7.0k",
+            "Tokens: 7K total · input 0 · output 7K",
             "Cache breakdown: read 0 · write 0",
         ), usageLinesEn(two, TurnCost(0.12, listOf(ModelShare(OPUS, 0.1), ModelShare(SONNET, 0.02)))))
         val unpriced = UsageSummary(listOf(tokens(input = 100, output = 23_300), tokens(model = "claude-haiku-5-5", output = 10)))
         assertEquals(listOf(
-            "Tokens: 23.4k total · input 100 · output 23.3k",
+            "Tokens: 23.4K total · input 100 · output 23.3K",
             "Cache breakdown: read 0 · write 0 · hit rate 0%",
             "Model: 2 models",
             "Cost unavailable for this turn; showing usage only",

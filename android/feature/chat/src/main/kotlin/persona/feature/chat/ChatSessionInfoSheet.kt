@@ -31,14 +31,10 @@ import persona.core.domain.sort.displayTitleDetail
 import persona.core.domain.sort.resumeCommand
 import java.time.Instant
 import java.time.ZoneId
-import java.util.Locale
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 
-/**
- * A token count in the language of [resources], as the compaction divider counts them ([tokenCount]): 950, 48.2K and
- * 1.2M in English, 4.8 万 in Chinese, 4.8万 in Japanese.
- */
+/** Token counts use the same format in every language. */
 internal fun formatTokens(count: Long, resources: Resources): String = tokenCount(count).resolve(resources)
 
 /**
@@ -73,18 +69,7 @@ internal data class ContextUsage(val used: Int, val tokens: Long, val window: Lo
 
         fun of(session: Session): ContextUsage? = of(session.contextTokens, session.contextWindow)
 
-        /**
-         * 172000 → "172K", 1000000 → "1M", 1260000 → "1.3M". A unit ends where its number would round to 1000 (999 600 is
-         * "1M"), and the M figure is rounded to one decimal before asking whether it is whole (1 960 000 is "2M").
-         */
-        fun short(n: Long): String {
-            if (n >= 999_500) {
-                val m = (n / 100_000.0).roundToLong() / 10.0
-                return (if (m == Math.rint(m)) m.toLong().toString() else String.format(Locale.ROOT, "%.1f", m)) + "M"
-            }
-            if (n >= 1000) return (n / 1000.0).roundToLong().toString() + "K"
-            return n.toString()
-        }
+        fun short(n: Long): String = persona.core.contracts.TokenFormat.count(n)
     }
 }
 

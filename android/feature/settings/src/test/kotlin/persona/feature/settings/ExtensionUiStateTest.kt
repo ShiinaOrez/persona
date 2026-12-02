@@ -520,10 +520,10 @@ class ExtensionUiStateTest {
         assertFalse(ExtensionViewText.drawable(chart.copy(kind = "future-chart")))
         assertFalse(ExtensionViewText.drawable(chart.copy(series = listOf(ExtensionChartSeries("空")))))
         assertEquals(JChartKind.Line, ExtensionViewText.chart(chart.copy(kind = "line"))!!.kind)
-        // In Chinese the values and the scale count in ten-thousands; the extension's own words stay as they are (#4149).
+        // Token counts use the same units in every language; the extension's own words stay as they are.
         val chinese = ExtensionViewText.chart(chart, java.util.Locale.SIMPLIFIED_CHINESE)!!
-        assertEquals(listOf("1.2M", "80万 tokens"), chinese.series[0].displays)
-        assertEquals("12亿", chinese.axis(1_200_000_000.0))
+        assertEquals(listOf("1.2M", "800K tokens"), chinese.series[0].displays)
+        assertEquals("1.2B", chinese.axis(1_200_000_000.0))
         assertEquals("1.2B", data.axis(1_200_000_000.0))
         assertEquals("12億", ExtensionViewText.price(1_200_000_000.0, java.util.Locale.JAPANESE))
         assertEquals("182.35", ExtensionViewText.price(182.35, java.util.Locale.JAPANESE))
@@ -543,6 +543,32 @@ class ExtensionUiStateTest {
         // A card draws no fields (it opens a page for that).
         assertFalse(ExtensionViewText.drawableOnCard(ExtensionViewItem("field", name = "x", kind = "text")))
         assertTrue(ExtensionViewText.drawableOnCard(grid))
+    }
+
+    @Test fun tokenChartsUseSharedCountsWithoutChangingOtherUnitsOrExtensionText() {
+        val points = listOf(ExtensionChartPoint("a", 999_500.0), ExtensionChartPoint("b", -1_250.0),
+            ExtensionChartPoint("c", 12_345.0, "extension text"))
+        val chart = ExtensionViewItem("chart", kind = "bar", unit = "tokens", series = listOf(ExtensionChartSeries(points = points)))
+        for (locale in listOf(java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.JAPANESE)) {
+            val data = ExtensionViewText.chart(chart, locale)!!
+            assertEquals(listOf("1M tokens", "-1.25K tokens", "extension text"), data.series.single().displays)
+            assertEquals("1M", data.axis(999_500.0))
+            assertEquals("-1.25K", data.axis(-1_250.0))
+            assertEquals("0.25", data.axis(0.25))
+            assertEquals("-0.25", data.axis(-0.25))
+            assertEquals("123.4", data.axis(123.4))
+            assertEquals("999.9", data.axis(999.9))
+            assertEquals("-999.9", data.axis(-999.9))
+            assertEquals("1K", data.axis(999.999))
+            assertEquals("-1K", data.axis(-999.999))
+            assertEquals("—", data.axis(Double.NaN))
+            assertEquals("— tokens", ExtensionViewText.display(Double.POSITIVE_INFINITY, null, "tokens", locale))
+            assertEquals("4.5 tokens", ExtensionViewText.display(4.5, null, "tokens", locale))
+        }
+        val chinese = java.util.Locale.SIMPLIFIED_CHINESE
+        val nonToken = ExtensionViewText.chart(chart.copy(unit = "requests"), chinese)!!
+        assertEquals("12亿", nonToken.axis(1_200_000_000.0))
+        assertEquals("80万 requests", ExtensionViewText.display(800_000.0, null, "requests", chinese))
     }
 
     private val range = ExtensionViewItem("segmented", name = "range", value = "7d", action = ExtensionViewAction("range"),

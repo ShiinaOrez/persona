@@ -21,6 +21,11 @@ import persona.core.contracts.api.*
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class ProviderEditStateTest {
+    @Test fun modelWindowUsesSharedTokenFormat() {
+        assertEquals("12.3K", tokensText(12_345))
+        assertEquals("1M", tokensText(999_500))
+    }
+
     private val res: Resources get() = ApplicationProvider.getApplicationContext<Context>().resources
 
     private class Hub(private val scoped: Boolean = true) : ProviderSetup {

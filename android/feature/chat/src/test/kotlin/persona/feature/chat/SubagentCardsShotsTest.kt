@@ -164,7 +164,7 @@ class SubagentCardsShotsTest {
         rule.onNodeWithText("Run the unit tests").assertIsDisplayed()
         rule.onNodeWithText("Running").assertIsDisplayed()
         rule.onNodeWithText("Haiku 4.5").assertIsDisplayed()
-        rule.onNodeWithText("23.4k tokens").assertIsDisplayed()
+        rule.onNodeWithText("23.4K tokens").assertIsDisplayed()
         rule.onNodeWithText("12 tool uses").assertIsDisplayed()
         rule.onNodeWithText("Running for", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Half way", substring = true).assertDoesNotExist()

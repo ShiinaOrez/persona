@@ -44,6 +44,10 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.html.entities.EntityConverter
 import org.intellij.markdown.parser.LinkMap
 import org.intellij.markdown.parser.MarkdownParser
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 // An extension's declarative UI (docs/extensions/extensions.md "Declarative UI"): drawing a view, its fields' values, its buttons. The
 // renderer is in ExtensionViewContent.kt; the pages that hold one are in ExtensionUiScreen.kt.
@@ -862,9 +866,22 @@ internal object ExtensionViewText {
     /** How long the search box waits after typing stops before asking the extension. */
     const val SearchPauseMillis = 300L
 
-    /** How a chart's value is written: the extension's own words, else short in [locale] with the unit (`1.2M tokens`). */
+    /** How a chart's value is written: the extension's own words, else short with the unit (`1.2M tokens`). */
     fun display(value: Double, display: String?, unit: String?, locale: java.util.Locale = java.util.Locale.ENGLISH): String =
-        display?.takeIf { it.isNotBlank() } ?: (ChartMath.compact(value, locale) + (unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))
+        display?.takeIf { it.isNotBlank() } ?: (chartNumber(value, unit, locale) + (unit?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""))
+
+    private fun tokenUnit(unit: String?): Boolean = unit?.trim()?.equals("tokens", ignoreCase = true) == true
+
+    private fun chartNumber(value: Double, unit: String?, locale: java.util.Locale): String =
+        if (!tokenUnit(unit)) ChartMath.compact(value, locale)
+        else if (!value.isFinite()) "—"
+        // Ticks can be fractional. Keep up to two decimal places, promoting a rounded 1,000 to K.
+        else if (abs(value) < 1_000 && value % 1.0 != 0.0) {
+            val rounded = BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros()
+            if (rounded.abs() >= BigDecimal.valueOf(1_000)) persona.core.contracts.TokenFormat.count(rounded.toLong())
+            else rounded.toPlainString()
+        }
+        else persona.core.contracts.TokenFormat.count(value.roundToLong())
 
     /**
      * A chart item as the design system's chart: the first series' labels along the bottom, every series cut to as
@@ -893,7 +910,7 @@ internal object ExtensionViewText {
             JChartSeries(s.name?.takeIf { it.isNotBlank() }, points.map { it.value }, points.map { display(it.value, it.display, item.unit, locale) },
                 s.tone?.takeIf { it.isNotBlank() }?.let(::tone), hue(s.color))
         }, stacked = item.stacked == true && (kind == JChartKind.Bar || kind == JChartKind.Area),
-            axis = { v -> if (kind == JChartKind.Candlestick) price(v, locale) else ChartMath.compact(v, locale) },
+            axis = { v -> if (tokenUnit(item.unit)) chartNumber(v, item.unit, locale) else if (kind == JChartKind.Candlestick) price(v, locale) else ChartMath.compact(v, locale) },
             candles = if (volumes) candles else candles.map { it.copy(volume = null) },
             risingRed = item.rising == "red", center = item.center?.takeIf { it.isNotBlank() && kind == JChartKind.Donut })
     }

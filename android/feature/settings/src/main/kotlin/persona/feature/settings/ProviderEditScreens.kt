@@ -75,12 +75,8 @@ private fun modelDetail(m: PresetModel): String? = listOfNotNull(
     m.efforts?.takeIf { it.isNotEmpty() }?.joinToString("/"),
 ).joinToString(" · ").ifEmpty { null }
 
-/** 200000 -> "200K", 1000000 -> "1M". */
-internal fun tokensText(n: Int): String = when {
-    n >= 1_000_000 && n % 1_000_000 == 0 -> "${n / 1_000_000}M"
-    n >= 1_000 && n % 1_000 == 0 -> "${n / 1_000}K"
-    else -> n.toString()
-}
+/** A model's context window is a token count. */
+internal fun tokensText(n: Int): String = persona.core.contracts.TokenFormat.count(n.toLong())
 
 /** A thinking level's words. */
 @Composable
