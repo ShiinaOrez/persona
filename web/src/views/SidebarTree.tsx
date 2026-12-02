@@ -36,6 +36,7 @@ import { WindowedRows } from "./WindowedRows";
 import { workspacePin, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";
 import { DirectionCountsText, DirectionStateText } from "./DirectionMarks";
+import { storedValue, storeValue } from "../lib/compatibility";
 
 type TreeRowProps = { showHost?: boolean; /** Before each agent row's glide key and its children's fold key: a second copy of a row (the sidebar's 常驻 tree) keeps its own, apart from the Agents list's. */ keyPrefix?: string; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onRowMenu?: RowMenuFn; onNavigate?: () => void };
 
@@ -707,14 +708,30 @@ function FoldChevron({ folded, toggle, givesWay }: { folded: boolean; toggle: ()
   );
 }
 
-// Opened for this visit only, as the phone's list keeps its opened idle rows and Idle spaces (iOS ChatsView expandedIdle,
-// expandedQuiet): the next load folds them again, so each look starts with what needs one. Holding the open row opens it.
+// Idle rows and Idle spaces start folded, as the phone's list (iOS ChatsView expandedIdle, expandedQuiet); one opened or
+// folded by hand stays so in this browser, across reloads (the owner, 2026-12-02: kept here, not synced, as every
+// fold is). Holding the open row opens it. A blocked store keeps the choice for this visit.
 const visitFolds = new Map<string, boolean>();
+const IDLE_FOLD = "fold:idle:";
+function readVisitFold(key: string): boolean | undefined {
+  if (visitFolds.has(key)) return visitFolds.get(key);
+  try {
+    const v = storedValue(IDLE_FOLD + key);
+    return v === null ? undefined : v === "1";
+  } catch {
+    return undefined;
+  }
+}
 function useVisitFold(key: string, holds: boolean): [boolean, () => void] {
-  const [open, setOpen] = useState(() => visitFolds.get(key));
+  const [open, setOpen] = useState(() => readVisitFold(key));
   const folded = open === undefined ? !holds : !open;
   const toggle = () => {
     visitFolds.set(key, folded);
+    try {
+      storeValue(IDLE_FOLD + key, folded ? "1" : "0");
+    } catch {
+      // storage full or blocked: this visit keeps it
+    }
     setOpen(folded);
   };
   return [folded, toggle];
