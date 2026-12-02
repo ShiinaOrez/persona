@@ -57,12 +57,13 @@ type TodoAgent struct {
 }
 
 type Todo struct {
-	ID        string     `json:"id"`
-	Title     string     `json:"title"`
-	Notes     string     `json:"notes"`
-	DoneAt    *time.Time `json:"done_at"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	assistantwire.TodoCategoryAssignment            // legacy To-dos read metadata, filled in only for the owner
+	ID                                   string     `json:"id"`
+	Title                                string     `json:"title"`
+	Notes                                string     `json:"notes"`
+	DoneAt                               *time.Time `json:"done_at"`
+	CreatedAt                            time.Time  `json:"created_at"`
+	UpdatedAt                            time.Time  `json:"updated_at"`
 	// Origin: the assistant conversation that opened it as a task; PlanID: the plan it came from (#930,
 	// docs/assistant/unified-entry.md). Empty for a todo made by hand.
 	Origin string `json:"origin,omitempty"`
@@ -131,8 +132,15 @@ type Todo struct {
 	// origin; omitted when unset (#14660).
 	DirectionID     string `json:"direction_id,omitempty"`
 	directionStored bool
-	SplitFrom       string `json:"split_from,omitempty"`
-	MergedInto      string `json:"merged_into,omitempty"`
+	// ConversationID: optional originating conversation linked to this to-do (1:N, supporting cross-direction rooms),
+	// decoupled from origin, direction_id, supervision, and todo_agents; omitted when unset (#21058).
+	ConversationID string `json:"conversation_id,omitempty"`
+	// WaitingKind and WaitingOn: optional structured waiting-on state on the to-do, distinct from interaction-card
+	// execution_wait_actor and automated dependency blockers; omitted when unset (#21058).
+	WaitingKind string `json:"waiting_kind,omitempty"`
+	WaitingOn   string `json:"waiting_on,omitempty"`
+	SplitFrom   string `json:"split_from,omitempty"`
+	MergedInto  string `json:"merged_into,omitempty"`
 	// ItemType: stored explicit 2-type classification ("personal" or "task"), or "" when unset (#15758).
 	// Emitted only on listedTodo when todos_v2=true so legacy/mobile wire payloads remain byte-identical when off.
 	ItemType string `json:"-"`
@@ -662,6 +670,7 @@ func (s *Service) removeTodoChecked(ctx context.Context, id string, check func(T
 
 	if goneSnap != nil {
 		s.todoGonePersist(goneSnap)
+		s.forgetLocalTodoCategory(id)
 	}
 	s.dismissAgentSendReplyWaitsForTodo("", id, time.Now())
 	s.linksChanged(ctx)
@@ -729,6 +738,7 @@ func (s *Service) insertTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 	if err != nil {
 		return Todo{}, err
 	}
+	s.categoryAfterTodoWrite(ctx, out.ID)
 	s.todosChanged(ctx)
 	return out, nil
 }
@@ -1147,6 +1157,7 @@ func hubClosedTask(t *Todo) bool {
 var errTodosUnavailable = errors.New("todos service unavailable")
 
 func (s *Service) todoRoutes() {
+	s.todoCategoryRoutes()
 	s.todoImageRoutes()
 	s.todoRepositoryRoutes()
 	s.workspaceNamingRoutes()
@@ -1196,7 +1207,14 @@ func (s *Service) todoRoutes() {
 				return
 			}
 		}
-		writes := s.trevision.writes.Load()
+		filterConvID := strings.TrimSpace(r.URL.Query().Get("conversation_id"))
+		filterWaitingKind, err := todoWaitingKind(r.URL.Query().Get("waiting_kind"))
+		if err != nil {
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_todo_waiting_kind", err)
+			return
+		}
+		filtered := filterConvID != "" || filterWaitingKind != ""
+		revision := s.trevision.listRevision()
 		ctx := r.Context()
 		isExtension := r.Header.Get(RoleHeader) == roleExtension
 		snapshot, err := s.readTodoList(ctx, true)
@@ -1220,11 +1238,12 @@ func (s *Service) todoRoutes() {
 		var board *assistantwire.TodoBoardProjection
 		var metadata assistantwire.TodoReadMetadata
 		var countRevision string
+		var prefs todoRevisionPrefs
+		var directions map[string]string
 		if !isExtension {
 			metadata = todoReadMetadataOf(cfg)
 			sharedBlockers = p.sharedBlockers()
-			prefs := todoRevisionPrefsOf(cfg)
-			var directions map[string]string
+			prefs = todoRevisionPrefsOf(cfg)
 			if prefs.V2 || !paged {
 				directions = s.todoDirectionLabels(ctx, cfg)
 			}
@@ -1235,23 +1254,37 @@ func (s *Service) todoRoutes() {
 					// The board is the same complete projection as Counts. The closed_limit option bounds the rows a list
 					// client has to parse; it does not silently create a second, smaller set of board totals.
 					board = s.todoBoardOf(ctx, list, p, directions, prefs.FoldChildren, counts)
-					if writes == s.trevision.writes.Load() {
-						countRevision = s.todoCountRevision(writes, cfg, board.Counts)
+					if revision.rows == s.trevision.writes.Load() {
+						countRevision = s.todoCountRevision(revision.rows, cfg, board.Counts)
 					}
 				}
 			}
-			if !paged {
-				s.tagTodoRevision(w, writes, p, prefs, directions)
+		}
+		if filtered {
+			matched := make([]listedTodo, 0, len(list))
+			for _, row := range list {
+				if filterConvID != "" && row.ConversationID != filterConvID {
+					continue
+				}
+				if filterWaitingKind != "" && row.WaitingKind != filterWaitingKind {
+					continue
+				}
+				matched = append(matched, row)
 			}
+			list = matched
 		}
 		var closedNext string
 		var closedHasMore bool
 		if boundedClosed {
 			list, closedNext, closedHasMore = boundedTodoList(list, closedLimit)
 		}
+		categoriesRead := !fullRole(r) || s.decorateTodoCategories(ctx, list)
 		if paged {
 			writeTodoPage(w, list, p, sharedBlockers, limit, after)
 			return
+		}
+		if !isExtension && !filtered && categoriesRead {
+			s.tagTodoRevision(w, revision, p, prefs, directions)
 		}
 		apierr.WriteJSON(w, todosList{
 			TodoReadMetadata: metadata,
@@ -1331,6 +1364,10 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
+		if err := validateTodoWaitingEdit("", "", plan); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
 		if core {
 			itemType := db.ItemTypeTask
 			plan.ItemType = &itemType
@@ -1376,6 +1413,9 @@ func (s *Service) todoRoutes() {
 		if core {
 			s.writeTaskReply(w, resTodo)
 			return
+		}
+		if fullRole(r) {
+			s.decorateTodoCategory(r.Context(), &resTodo)
 		}
 		apierr.WriteJSON(w, map[string]any{"todo": resTodo})
 	})
@@ -1435,6 +1475,10 @@ func (s *Service) todoRoutes() {
 			e.SetResponsible, e.Responsible = true, respVal
 		}
 		if err := in.todoPlanIn.edit(&e); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := validateTodoWaitingEdit(cur.WaitingKind, cur.WaitingOn, e); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -1508,6 +1552,8 @@ func (s *Service) todoRoutes() {
 				apierr.Write(w, http.StatusConflict, err) // report its outcome instead: POST …/decisions {source: "reported"}
 			} else if hold := (*taskCloseHoldError)(nil); errors.As(err, &hold) {
 				apierr.WriteCode(w, http.StatusConflict, "todo_close_active", i18n.Err("assistant-todos.close_not_confirmed"))
+			} else if errors.Is(err, db.ErrInvalidTodoWaitingKind) || errors.Is(err, db.ErrTodoWaitingOnTooLong) || errors.Is(err, db.ErrTodoWaitingOnRequiresKind) {
+				apierr.Write(w, http.StatusBadRequest, err)
 			} else if pe := (*pieceError)(nil); errors.As(err, &pe) {
 				if ext {
 					_, sanitized, handled := s.checkPiecesForExtension(ctx, w, id, pieces)
@@ -1536,6 +1582,9 @@ func (s *Service) todoRoutes() {
 		if taskItemRequest(r) {
 			s.writeTaskReply(w, resTodo)
 			return
+		}
+		if fullRole(r) {
+			s.decorateTodoCategory(ctx, &resTodo)
 		}
 		apierr.WriteJSON(w, s.todoWriteReply(ctx, id, observation, &resTodo))
 	})

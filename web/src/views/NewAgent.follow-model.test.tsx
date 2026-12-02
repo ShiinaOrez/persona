@@ -302,7 +302,7 @@ describe("New Agent Follow model settings single source of truth (#12379)", () =
     // Once the server reports an actual model, session.model takes over.
     act(() => root.render(<AgentModelPill session={{ ...session, model: "claude-sonnet-5-5" }} />));
     await flush();
-    expect(host.querySelector<HTMLButtonElement>("[data-model-pill]")!.title).toContain("sonnet 5.5");
+    expect(host.querySelector<HTMLButtonElement>("[data-model-pill]")!.title).toContain("Sonnet 5.5");
   });
 
   it("opens New Agent scrolled to the top so the Recent setups card is not clipped under the dialog header", async () => {

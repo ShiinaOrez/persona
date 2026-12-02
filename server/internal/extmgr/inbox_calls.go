@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -436,7 +437,13 @@ func (h *Manager) inboxMailBody(ctx context.Context, ref assistantwire.InboxMail
 	if h.mail == nil {
 		return assistantwire.InboxMailMessage{}, i18n.ErrEnglish("inbox-errors.mail_unconfigured")
 	}
+	round := h.startMailSync(inboxMailPoll)
 	m, err := h.mail.GetMessage(ctx, ref.AccountID, ref.UID, ref.Mailbox)
+	if ref.UID != 0 && ref.AccountID != "" && !errors.Is(err, mailwire.ErrNoAccount) && h.connectors != nil &&
+		h.connectors.Enabled("mail") && h.connectors.Feeds("mail", connector.FeedInbox) && !h.inboxVisibilityBlocksSource("mail") {
+		round.noteBody(connectorwire.SyncInboxBody, connectorwire.SyncInboxAccount, mailwire.MailAccountID(ref.AccountID), m, err)
+		h.saveMailSync(ctx, round)
+	}
 	if err != nil {
 		return assistantwire.InboxMailMessage{}, err
 	}

@@ -264,6 +264,13 @@ func delegateResult(ix proto.Interaction, out delegateOut, now time.Time) Delega
 	if out.Decision != "answer" {
 		return DelegateResult{Ask: ask}
 	}
+	// Unattended delegation still chooses offered options only. Free text is
+	// available to the authorized supervisor through interaction_answer.
+	for _, q := range ix.Questions {
+		if len(q.Options) == 0 {
+			return DelegateResult{Ask: ask}
+		}
+	}
 	raw, _ := json.Marshal(out.Answers)
 	answers, err := interactionAnswers(ix, raw)
 	if err != nil {

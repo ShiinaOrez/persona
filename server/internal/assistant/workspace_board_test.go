@@ -206,6 +206,22 @@ func boardCall(s *Service, method, path, body string, role string) *httptest.Res
 	s.ServeHTTP(w, r)
 	return w
 }
+
+// Discovery assertions explicitly refresh; the HTTP route serves cached data while
+// refreshing asynchronously (covered by workspace_catalog_timeout_test.go).
+func discoverBoardCatalog(s *Service) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", "/api/v1/workspaces", nil)
+	r.Header.Set(RoleHeader, roleFull)
+	w := httptest.NewRecorder()
+	response, err := s.workspaceCatalog(r, s.store().(workspaceBoardStore), false)
+	if err != nil {
+		apierr.Write(w, 503, err)
+	} else {
+		apierr.WriteJSON(w, response)
+	}
+	return w
+}
+
 func boardState(t *testing.T, w *httptest.ResponseRecorder) workspaceboard.State {
 	t.Helper()
 	if w.Code != 200 {
@@ -324,7 +340,7 @@ func TestWorkspacesIncludeEmptyAndPersistOffline(t *testing.T) {
 	s, _ := newBoardService(t, store, d)
 	d.add("laptop", directoryNode)
 	d.add("server", directoryNode)
-	w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w := discoverBoardCatalog(s)
 	if w.Code != 200 {
 		t.Fatal(w.Body)
 	}
@@ -345,7 +361,7 @@ func TestWorkspacesIncludeEmptyAndPersistOffline(t *testing.T) {
 		t.Fatal(st)
 	}
 	d.setOnline("laptop", false)
-	w = boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w = discoverBoardCatalog(s)
 	_ = json.Unmarshal(w.Body.Bytes(), &result)
 	for _, ws := range result.Workspaces {
 		if ws.MachineID == "laptop" && (ws.Online || ws.Available || ws.LastSeen == "") {
@@ -355,7 +371,7 @@ func TestWorkspacesIncludeEmptyAndPersistOffline(t *testing.T) {
 	rd := newBoardDevs()
 	rd.add("laptop", nil)
 	restarted, _ := newBoardService(t, store, rd)
-	w = boardCall(restarted, "GET", "/api/v1/workspaces", "", roleFull)
+	w = discoverBoardCatalog(restarted)
 	if !strings.Contains(w.Body.String(), chosen.ID) {
 		t.Fatalf("restart lost last workspace: %s", w.Body)
 	}
@@ -394,7 +410,7 @@ func TestWorkspaceBoardSessionOnlySurvivesUnavailableHost(t *testing.T) {
 		return directoryNode(ctx, method, p)
 	})
 	d.setSessions("laptop", []proto.Session{{SessionID: "external", Cwd: "/work/weather", SpaceName: "Weather"}})
-	w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w := discoverBoardCatalog(s)
 	var list proto.WorkspacesResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	if len(list.Workspaces) != 1 || !list.Workspaces[0].Available {
@@ -406,7 +422,7 @@ func TestWorkspaceBoardSessionOnlySurvivesUnavailableHost(t *testing.T) {
 	rd := newBoardDevs()
 	rd.add("laptop", nil)
 	restarted, _ := newBoardService(t, store, rd)
-	w = boardCall(restarted, "GET", "/api/v1/workspaces", "", roleFull)
+	w = discoverBoardCatalog(restarted)
 	var restored proto.WorkspacesResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &restored)
 	if len(restored.Workspaces) != 1 || restored.Workspaces[0].LastSeen == "" || restored.Workspaces[0].Online {
@@ -433,7 +449,7 @@ func TestWorkspaceBoardCanonicalMachineAndMissingDirectory(t *testing.T) {
 		t.Fatalf("duplicate alias binding accepted: %s", w.Body)
 	}
 	missing = true
-	w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w := discoverBoardCatalog(s)
 	var list proto.WorkspacesResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	if len(list.Workspaces) != 1 || list.Workspaces[0].Available {
@@ -478,7 +494,7 @@ func TestWorkspaceBoardLateMachineAlias(t *testing.T) {
 	}
 	d.setOnline("canonical", false)
 	var list proto.WorkspacesResponse
-	w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w := discoverBoardCatalog(s)
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	if len(list.Workspaces) != 2 {
 		t.Fatalf("absorbed alias snapshot lost: %s", w.Body)
@@ -490,7 +506,7 @@ func TestWorkspaceBoardLateMachineAlias(t *testing.T) {
 	}
 	// A newer complete catalog wins, rather than reviving deleted alias spaces.
 	_ = store.SaveWorkspaceSnapshot(context.Background(), "canonical", json.RawMessage(`[]`))
-	w = boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w = discoverBoardCatalog(s)
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	if len(list.Workspaces) != 1 || list.Workspaces[0].Cwd != "/work/weather" {
 		t.Fatalf("stale alias catalog revived: %s", w.Body)
@@ -529,7 +545,7 @@ func TestWorkspacesFailedSourcesKeepQualifiedAliasSnapshot(t *testing.T) {
 	s, _ := newBoardService(t, store, d)
 	read := func(t *testing.T, service *Service, expectedErrors int) map[string]proto.Workspace {
 		t.Helper()
-		w := boardCall(service, "GET", "/api/v1/workspaces", "", roleFull)
+		w := discoverBoardCatalog(service)
 		var response struct {
 			Workspaces []proto.Workspace         `json:"workspaces"`
 			Errors     []workspaceDiscoveryError `json:"errors"`
@@ -620,7 +636,7 @@ func TestWorkspacesUseVerifiedSessionDirectory(t *testing.T) {
 	d.add("laptop", directoryNode)
 	sessions := []proto.Session{{SessionID: "external", Cwd: "/work/alias", WorkspaceCwd: "/work/weather"}}
 	d.setSessions("laptop", sessions)
-	w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+	w := discoverBoardCatalog(s)
 	var list proto.WorkspacesResponse
 	_ = json.Unmarshal(w.Body.Bytes(), &list)
 	if len(list.Workspaces) != 1 || list.Workspaces[0].Cwd != "/work/weather" {
@@ -659,7 +675,7 @@ func TestPaseoWorkspacePinsSurviveSnapshotsAndClearOnRefresh(t *testing.T) {
 	s, _ := newBoardService(t, store, d)
 	read := func(service *Service) []proto.Workspace {
 		t.Helper()
-		w := boardCall(service, "GET", "/api/v1/workspaces", "", roleFull)
+		w := discoverBoardCatalog(service)
 		var result proto.WorkspacesResponse
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Workspaces) != 2 {
 			t.Fatalf("workspace catalog: %d %s", w.Code, w.Body)
@@ -728,7 +744,7 @@ func TestWorkspacesHiddenByDirectoryFlagPreservesBoardCardsAndAvoidsStaleSnapsho
 	}
 	readFlags := func() map[string]proto.Workspace {
 		t.Helper()
-		w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+		w := discoverBoardCatalog(s)
 		if w.Code != 200 {
 			t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 		}
@@ -809,7 +825,7 @@ func TestWorkspaceSuggestionsExcludeMissingAndTestDirectories(t *testing.T) {
 	})
 	read := func() map[string]proto.Workspace {
 		t.Helper()
-		w := boardCall(s, "GET", "/api/v1/workspaces", "", roleFull)
+		w := discoverBoardCatalog(s)
 		var resp proto.WorkspacesResponse
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
 			t.Fatalf("workspaces HTTP %d: %s", w.Code, w.Body)

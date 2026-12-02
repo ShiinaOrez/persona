@@ -43,9 +43,10 @@ func TestSupervisedCommandScreenStaysWithItsSupervisor(t *testing.T) {
 	waitFor(t, "the unsupervised dialog routed to the main conversation", func() bool {
 		return hasRelayFrom(e.s, "conv1", cardAgentQuestion, "interaction_id="+plain.ID)
 	})
-	if !e.lastShown(plain.ID).Delegating {
-		t.Fatal("an unsupervised non-owner dialog was not marked delegating")
-	}
+	waitFor(t, "the unsupervised dialog shown as delegating", func() bool {
+		ix, ok := e.shown(plain.ID)
+		return ok && ix.Delegating
+	})
 
 	trust := commandScreen("trust-folder", "unrelated-session-2")
 	trust.Dialog.Command, trust.Dialog.Warning = "", ""

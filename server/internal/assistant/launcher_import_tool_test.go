@@ -213,15 +213,15 @@ func TestLauncherImportToolCommitFailuresAreSpecificRedactedAndUnlocked(t *testi
 			s := launcherImportToolService(t, importAliases, nil, st)
 			var armed atomic.Bool
 			var reads atomic.Int32
-			st.onRead = func(st *settingsFaultStore, key string, _ int) {
+			st.setOnRead(func(st *settingsFaultStore, key string, _ int) {
 				if !armed.Load() || key != launchersManagedKey || reads.Add(1) != tc.failRead {
 					return
 				}
 				if tc.panicRead {
 					panic(errors.New("readback panic with " + importKeyA + " and " + importEnvSecret))
 				}
-				st.failRead = key
-			}
+				st.setFailRead(key)
+			})
 			result := runManagedProfileTool(t, s, "launcher_import", map[string]any{
 				"action": "commit", "machine": "m1", "names": []string{"gcc2"},
 			}, true, nil, func() { armed.Store(true) })
@@ -230,8 +230,8 @@ func TestLauncherImportToolCommitFailuresAreSpecificRedactedAndUnlocked(t *testi
 				t.Fatalf("commit failure result: %+v, want %q", result, tc.want)
 			}
 			requireLauncherImportRedacted(t, text)
-			st.onRead = nil
-			st.failRead = ""
+			st.setOnRead(nil)
+			st.setFailRead("")
 			list := s.storedLaunchers(context.Background())
 			committed := len(list) == 1 && list[0].Name == "gcc2" && list[0].KeySealed != ""
 			if committed != tc.committed {

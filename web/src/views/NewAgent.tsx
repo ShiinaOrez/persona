@@ -16,6 +16,10 @@ import type { ContextRef } from "../lib/links";
 import { ForwardBar } from "./chat/ForwardBar";
 import { lazyPage } from "../lib/lazy-page";
 import { browserStartKeys, launchAgent, presetPrompt, type NewAgentPreset } from "../lib/new-agent";
+import {
+  firstStartBlocker, isResolvingTildeFolder, recentDirFolder, recentSessionFolder, validAbsoluteFolder,
+  type AdvancedBlockerField,
+} from "../lib/new-agent-start";
 import { whenStarted } from "../lib/new-agent-started";
 import { startCompare } from "../lib/compare-runner";
 import { MAX_RUNS } from "../lib/compare-runs";
@@ -125,12 +129,25 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const picked = online.find((m) => m.id === mid);
   const windowsMachine = picked?.os?.toLowerCase() === "windows";
   const [cwd, setCwd] = useState("");
+  const [cwdFor, setCwdFor] = useState("");
+  const [dirsSettledFor, setDirsSettledFor] = useState("");
+  const [resolvedFolder, setResolvedFolder] = useState<{ key: string; path: string } | null>(null);
   // The folder was picked in this opening (typed, a row, a card, a page's own), not filled in from the last start: a start
   // in a desktop app with none is a temporary session (lib/desktop-start.ts, #5480), as on iOS.
   const [cwdPicked, setCwdPicked] = useState(false);
+  // Tracks whether `cwd` for the current machine is still an automatic fallback (eligible to upgrade to a node-verified
+  // recent project dir or home dir once `/dirs` resolves) versus an explicit choice/remembered value/manual clear (#21299).
+  type CwdAutoStage = "manual" | "empty" | "home" | "session" | "recent";
+  const [cwdAutoStage, setCwdAutoStage] = useState<CwdAutoStage>("manual");
+  const cwdAutoRef = useRef<{ mid: string; stage: CwdAutoStage }>({ mid: "", stage: "manual" });
+  const setCwdAuto = (machineId: string, stage: CwdAutoStage) => {
+    cwdAutoRef.current = { mid: machineId, stage };
+    setCwdAutoStage(stage);
+  };
   const pickCwd = (dir: string) => {
     setCwd(dir);
     setCwdPicked(true);
+    setCwdAuto(mid, "manual");
   };
   // a new folder is being named for a desktop-app start, in the folder browsed (NewAgentDesktop.tsx)
   const [naming, setNaming] = useState(false);
@@ -266,6 +283,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const clearCwd = () => {
     setCwd("");
     setCwdPicked(false);
+    setCwdAuto(mid, "manual");
     followFilled("");
   };
   const [loadingDirs, setLoadingDirs] = useState(false);
@@ -337,6 +355,10 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const formTop = useRef<HTMLDivElement>(null);
   const firstMessage = useRef<HTMLTextAreaElement>(null);
   const advancedOptions = useRef<HTMLDetailsElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const workspaceCardRef = useRef<HTMLDivElement>(null);
+  const worktreeBranchRef = useRef<HTMLInputElement>(null);
+  const autoExpandedKey = useRef("");
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
 
@@ -602,17 +624,50 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     const p = presetCwd.current;
     if (p?.mid === mid) presetCwd.current = null;
     const card = pendingSetup.current?.machine === mid ? pendingSetup.current : null;
-    const filled = card ? card.cwd : p?.mid === mid ? p.cwd : (localStorage.getItem(`new.cwd.${mid}`) ?? "");
-    setCwd(filled);
-    // the last start's folder is not picked; a card's is (a card of a temporary session has none)
-    setCwdPicked(card ? Boolean(card.cwd) : p?.mid === mid);
+    const saved = localStorage.getItem(`new.cwd.${mid}`) ?? "";
+    if (card) {
+      setCwd(card.cwd);
+      // the last start's folder is not picked; a card's is (a card of a temporary session has none)
+      setCwdPicked(Boolean(card.cwd));
+      setCwdAuto(mid, "manual");
+      followFilled(card.cwd);
+    } else if (p?.mid === mid) {
+      setCwd(p.cwd);
+      setCwdPicked(true);
+      setCwdAuto(mid, "manual");
+      followFilled(p.cwd);
+    } else if (saved.trim()) {
+      setCwd(saved);
+      setCwdPicked(false);
+      setCwdAuto(mid, "manual");
+      followFilled(saved);
+    } else {
+      // No remembered folder for this computer (#21299): default to its most recent project directory from session
+      // history or the node-reported home directory so Start is ready without opening Advanced options; `/dirs` refines
+      // this once loaded when the user has not edited the folder.
+      const storeState = getState();
+      const machineSessions = [
+        ...(storeState.sessions?.[mid] ?? []),
+        ...(storeState.sessionSummaries ?? []).filter((s) => s.machine_id === mid),
+      ];
+      const fromSession = recentSessionFolder(machineSessions, mid);
+      const machineHome = validAbsoluteFolder(storeState.machines.find((m) => m.id === mid)?.home);
+      const initial = fromSession || machineHome;
+      setCwd(initial);
+      setCwdPicked(false);
+      setCwdAuto(mid, fromSession ? "session" : machineHome ? "home" : "empty");
+      followFilled("");
+    }
     setMode(card?.agent_type === "claude" ? card.mode : (localStorage.getItem(`new.mode.${mid}`) ?? ""));
-    followFilled(filled);
+    setCwdFor(mid);
+    setDirsSettledFor("");
     setNaming(false);
     return () => {
       controller.abort();
       readLaunchersAgain.current = () => {};
       setLaunchersOf("");
+      setCwdFor("");
+      setDirsSettledFor("");
       setUnread(null);
     };
   }, [open, mid, purposeManager]);
@@ -855,6 +910,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const browseStart = desktopStart ? desktopProjects : "";
   const following = browse || desktopScratch ? null : typedFolder(follow.text);
   const listing = browse || following?.path || browseStart;
+  const folderRequestKey = JSON.stringify([mid, listing, manager, credential]);
   // where to look when that is no folder: for a typed path, beside its last part; for one filled in (a folder since
   // removed), where browsing starts
   const near = following && (follow.typed ? following.near : { path: browseStart, prefix: "" });
@@ -894,6 +950,16 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       });
     return () => controller.abort();
   }, [open, mid, windowsMachine, workspace, manager, credential, driveRootsRetry]);
+  // If `Machine.home` arrives after opening while still awaiting a default folder, fill it immediately.
+  useEffect(() => {
+    if (!open || !mid || workspace) return;
+    if (cwdAutoRef.current.mid !== mid || cwdAutoRef.current.stage !== "empty") return;
+    const home = validAbsoluteFolder(pickedMachine?.home);
+    if (!home) return;
+    setCwd(home);
+    setCwdPicked(false);
+    setCwdAuto(mid, "home");
+  }, [open, mid, workspace, pickedMachine?.home]);
   useEffect(() => {
     if (!open || !mid || workspace || drivesView) return;
     const controller = new AbortController();
@@ -910,13 +976,33 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         if (controller.signal.aborted) return;
         setDirs(dirs);
         setDirsPrefix(prefix);
+        setResolvedFolder(prefix ? null : { key: folderRequestKey, path: dirs.path });
+        if (cwdAutoRef.current.mid === mid && cwdAutoRef.current.stage !== "manual") {
+          const fromRecent = recentDirFolder(dirs.recent);
+          if (fromRecent) {
+            setCwd(fromRecent);
+            setCwdPicked(false);
+            setCwdAuto(mid, "recent");
+          } else if (cwdAutoRef.current.stage === "empty") {
+            const fallbackHome = validAbsoluteFolder(pickedMachine?.home) || (!listing ? validAbsoluteFolder(dirs.path) : "");
+            if (fallbackHome) {
+              setCwd(fallbackHome);
+              setCwdPicked(false);
+              setCwdAuto(mid, "home");
+            }
+          }
+        }
       })
       .catch((error) => {
         if (controller.signal.aborted || isAbort(error)) return;
         setDirs(null);
         setDirsPrefix("");
       })
-      .finally(() => { if (!controller.signal.aborted) setLoadingDirs(false); });
+      .finally(() => {
+        if (controller.signal.aborted) return;
+        setLoadingDirs(false);
+        setDirsSettledFor(mid);
+      });
     return () => controller.abort();
   }, [open, mid, listing, nearPath, nearPrefix, workspace, manager, credential, drivesView]);
   useEffect(() => { if (!desktopStart) setNaming(false); }, [desktopStart]);
@@ -1042,6 +1128,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     } else {
       setCwd(setup.cwd);
       setCwdPicked(Boolean(setup.cwd));
+      setCwdAuto(mid, "manual");
       followFilled(setup.cwd);
       if (setup.agent_type === "claude") setMode(setup.mode);
       if (launchersOf === mid) restoreLauncher(mid, setup, launchers, unified ? configured : null);
@@ -1052,8 +1139,70 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     firstMessage.current?.focus({ preventScroll: true });
   };
 
+  // A label or remembered relative string is never a launch directory. Tilde
+  // input is usable only after the matching directory request resolves it.
+  const launchDirectory = directoryKey(cwd.trim()) !== null ? cwd.trim()
+    : !loadingDirs && !dirsPrefix && following?.path === cwd.trim() && listing === cwd.trim()
+      && resolvedFolder?.key === folderRequestKey
+      && directoryKey(resolvedFolder.path) !== null ? resolvedFolder.path : "";
+  const directoryBlocked = !desktopScratch && !launchDirectory;
+  const resolvingFolder = directoryBlocked && isResolvingTildeFolder(cwd.trim(), following?.path, loadingDirs);
+  const startBlocker = firstStartBlocker({
+    hasPickedMachine: Boolean(pickedMachine),
+    targetOnline,
+    loadingModels: loadingModels || (Boolean(mid) && targetOnline && cwdFor !== mid),
+    presetUnavailable,
+    presetNeedsModels,
+    presetCatalogFailed,
+    execBlocked,
+    startOrchProblem,
+    workspaceCurrent,
+    desktopScratch,
+    cwd,
+    directoryBlocked,
+    waitingForDefaultFolder: cwdAutoStage !== "manual" && (loadingDirs || dirsSettledFor !== mid),
+    resolvingFolder,
+    documentBlocked: Boolean(documentBlocked),
+    documentContextCurrent,
+    needsFirst,
+    hasPrompt: Boolean(prompt.trim()),
+    hasProjectDocument: Boolean(projectDocument),
+  });
+  const startBlockerText = startBlocker ? t(startBlocker.key) : "";
+  const advancedBlockerField: AdvancedBlockerField | null = (!startBlocker?.transient ? startBlocker?.advancedField : undefined) ?? (wtError ? "worktree" : null);
+  const advancedBlockerTone = wtError ? "error" : startBlocker?.tone;
+  const folderHighlighted = advancedBlockerField === "folder";
+  const workspaceHighlighted = advancedBlockerField === "workspace";
+  const worktreeHighlighted = advancedBlockerField === "worktree";
+  // When Start is blocked by a field inside collapsed Advanced options, expand it automatically and bring focus to that field (#21299).
+  useEffect(() => {
+    if (!open || !advancedBlockerField) {
+      autoExpandedKey.current = "";
+      return;
+    }
+    const key = `${mid}:${startBlocker?.code ?? ""}:${wtError ? "wt" : ""}`;
+    if (autoExpandedKey.current === key) return;
+    autoExpandedKey.current = key;
+    if (advancedOptions.current && !advancedOptions.current.open) {
+      advancedOptions.current.open = true;
+    }
+    if (advancedBlockerField === "folder") {
+      if (document.activeElement !== folderInputRef.current) {
+        folderInputRef.current?.focus({ preventScroll: true });
+      }
+      folderInputRef.current?.scrollIntoView?.({ block: "nearest" });
+    } else if (advancedBlockerField === "workspace") {
+      workspaceCardRef.current?.scrollIntoView?.({ block: "nearest" });
+    } else if (advancedBlockerField === "worktree") {
+      worktreeBranchRef.current?.focus({ preventScroll: true });
+      worktreeBranchRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [open, mid, advancedBlockerField, startBlocker?.code, wtError]);
+  const catalogFailed = catalog.owner === credential && catalog.manager === manager
+    && (catalog.failedMachines === null || catalog.failedMachines?.includes(mid));
+
   const start = () => {
-    if (!open || submitted.current || loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || !workspaceCurrent || !online.some((m) => m.id === mid) || !(cwd.trim() || desktopScratch) || (needsFirst && !prompt.trim() && !projectDocument)) return;
+    if (!open || submitted.current || startBlocker || !online.some((m) => m.id === mid)) return;
     if (documentBlocked || (projectDocument && (projectDocument.owner !== credentialOwner()
       || projectDocument.manager !== (getState().machines.find((m) => m.id === mid)?.manager || defaultManager())))) return;
     // Read ownership at admission too: credential/store changes can precede React's next render.
@@ -1074,7 +1223,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       && getState().machines.some((m) => m.id === mid && m.online)
       && manager === (getState().machines.find((m) => m.id === mid)?.manager || defaultManager());
     // a temporary session keeps the last folder for the next start; its folder is the computer's to pick (#5480)
-    const dir = desktopScratch ? "" : cwd.trim();
+    const dir = desktopScratch ? "" : launchDirectory;
     if (dir) localStorage.setItem(`new.cwd.${mid}`, dir);
     if (launcher && !unified) localStorage.setItem(`new.launcher.${mid}`, launcher);
     // a Codex keeps its own modes; the choice stays for this computer's next Claude Code. A launcher that lists its own
@@ -1147,7 +1296,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       // (lib/compare-runner.ts); the task stays in this tab for a run's retry, so the draft goes now
       if (runCount > 1) {
         const hint = agentNameHint(prompt, cwd);
-        const id = startCompare({ mid, cwd: cwd.trim(), nameHint: hint, branch: wtBranch.trim() || agentBranch(hint), count: runCount, spec: target,
+        const id = startCompare({ mid, cwd: dir, nameHint: hint, branch: wtBranch.trim() || agentBranch(hint), count: runCount, spec: target,
           intoWorkspace: enginePicked, text: snapshot.text, attachments: snapshot.attachments });
         rememberSetup({ ...setup, at: setupTime() });
         releaseAttachments(attachmentsRef.current);
@@ -1161,7 +1310,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       }
       setWtBusy(true);
       setWtError("");
-      void addAgentWorktree(mid, cwd.trim(), agentNameHint(prompt, cwd), wtBranch, { signal: controller.signal, token, tokenOwner: owner }, opensIn)
+      void addAgentWorktree(mid, dir, agentNameHint(prompt, cwd), wtBranch, { signal: controller.signal, token, tokenOwner: owner }, opensIn)
         .then(
           (wt) => launch(wt.path, enginePicked ? wt.workspace_id || undefined : undefined),
           (e) => {
@@ -1178,7 +1327,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         });
       return;
     }
-    launch(workspace ? workspace.cwd : dir, workspace?.workspaceId);
+    launch(dir, workspace?.workspaceId);
   };
 
   if (none)
@@ -1251,11 +1400,39 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         width={520}
         footer={
           <>
-            {desktopScratch && <span className="mr-auto min-w-0 truncate text-[11.5px] text-ink-3">{t("newagent.temporary_session")}</span>}
+            {startBlocker ? (
+              <span
+                id="new-agent-start-reason"
+                data-testid="new-agent-start-reason"
+                data-blocker-code={startBlocker.code}
+                role={startBlocker.tone === "error" ? "alert" : "status"}
+                aria-live="polite"
+                title={startBlockerText}
+                className={cx(
+                  "mr-auto flex min-w-0 flex-1 items-start gap-1.5 text-left text-submeta leading-snug",
+                  startBlocker.tone === "error" ? "text-red" : startBlocker.tone === "muted" ? "text-ink-3" : "text-ink-2",
+                )}
+              >
+                <Icon
+                  name={startBlocker.tone === "error" ? "warning" : "info"}
+                  size={12}
+                  className={cx("mt-0.5 shrink-0", startBlocker.tone === "error" ? "text-red" : "text-ink-3")}
+                />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{startBlockerText}</span>
+              </span>
+            ) : desktopScratch ? (
+              <span className="mr-auto min-w-0 truncate text-submeta text-ink-3">{t("newagent.temporary_session")}</span>
+            ) : null}
             <Button tone="quiet" onClick={dismiss}>
               {t("common.cancel")}
             </Button>
-            <Button tone="primary" busy={wtBusy} disabled={loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || execBlocked || !workspaceCurrent || !targetOnline || !(cwd.trim() || desktopScratch) || Boolean(documentBlocked) || (needsFirst && !prompt.trim() && !projectDocument)} onClick={start}>
+            <Button
+              tone="primary"
+              busy={wtBusy}
+              disabled={Boolean(startBlocker)}
+              aria-describedby={startBlocker ? "new-agent-start-reason" : undefined}
+              onClick={start}
+            >
               {runCount > 1 ? t("newagent.start_runs", { count: runCount }) : t("newagent.start")}
             </Button>
           </>
@@ -1277,7 +1454,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
               <ProjectDocumentSource />
               <textarea
                 ref={firstMessage}
-                autoFocus
+                autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
                 value={prompt}
                 onChange={(e) => { promptRevision.current++; setPrompt(e.target.value); }}
                 onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
@@ -1466,6 +1643,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             </div>
           </Field>
 
+          {catalogFailed && <p role="alert" className="text-submeta text-red">{t("newagent.workspace_load_failed")}</p>}
           <details ref={advancedOptions} data-testid="new-agent-advanced" className="group rounded-card bg-inset shadow-hairline">
             <summary aria-controls="new-agent-advanced-content" className="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 pointer-coarse:min-h-11">
               <span className="min-w-0 flex-1">
@@ -1478,7 +1656,15 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             <div id="new-agent-advanced-content" className="border-t border-line bg-inset">
           <div className="flex flex-col gap-4 p-3">
           {workspace ? <Field label={t("newagent-workspace.destination")}>
-            <div data-testid="new-agent-workspace" className="flex min-w-0 flex-col gap-1.5 rounded-control bg-inset px-3 py-2.5 text-[12.5px] text-ink shadow-hairline">
+            <div
+              ref={workspaceCardRef}
+              data-testid="new-agent-workspace"
+              data-start-blocker-field={workspaceHighlighted ? "workspace" : undefined}
+              className={cx(
+                "flex min-w-0 flex-col gap-1.5 rounded-control bg-inset px-3 py-2.5 text-[12.5px] text-ink",
+                workspaceHighlighted ? "shadow-[0_0_0_1px_var(--red)]" : "shadow-hairline",
+              )}
+            >
               <span className="font-medium [overflow-wrap:anywhere]">{workspace.label || baseName(workspace.cwd) || t("newagent-workspace.destination")}</span>
               <span className="font-mono text-ink-2 [overflow-wrap:anywhere]">{workspace.cwd}</span>
               <span className="text-ink-2 [overflow-wrap:anywhere]">{engineName(workspace.host, picked)}</span>
@@ -1494,12 +1680,18 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             {desktopScratch && <Suspense fallback={null}><DesktopTemporaryRow codex={codexApp} /></Suspense>}
             <div className="relative">
               <input
+                ref={folderInputRef}
                 value={desktopScratch ? "" : cwd}
                 onChange={(e) => typeCwd(e.target.value)}
                 placeholder={t(windowsMachine ? "newagent.folder_placeholder_windows" : "newagent.folder_placeholder")}
                 spellCheck={false}
+                aria-invalid={folderHighlighted || undefined}
+                data-start-blocker-field={folderHighlighted ? "folder" : undefined}
                 className={cx(
-                  "h-9 w-full rounded-control bg-inset px-3 font-mono text-[12.5px] text-ink shadow-hairline outline-none placeholder:font-sans placeholder:text-ink-3 focus:shadow-[0_0_0_1px_var(--line-strong)]",
+                  "h-9 w-full rounded-control bg-inset px-3 font-mono text-[12.5px] text-ink outline-none placeholder:font-sans placeholder:text-ink-3",
+                  folderHighlighted
+                    ? (advancedBlockerTone === "error" ? "shadow-[0_0_0_1px_var(--red)]" : "shadow-[0_0_0_1.5px_var(--accent)]")
+                    : "shadow-hairline focus:shadow-[0_0_0_1px_var(--line-strong)]",
                   !desktopScratch && cwd && "pr-8",
                 )}
               />
@@ -1514,6 +1706,9 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                 </button>
               )}
             </div>
+            {directoryBlocked && cwd.trim() && !resolvingFolder && (
+              <p role="alert" className="mt-1 text-submeta text-red">{t("newagent.folder_absolute_required")}</p>
+            )}
             <div className="mt-1.5 flex max-h-52 flex-col overflow-hidden rounded-control bg-surface shadow-hairline">
               <div className="flex shrink-0 items-center gap-1.5 border-b border-line px-2 py-1">
                 {showRecent ? (
@@ -1659,7 +1854,11 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             {desktopStart && <Suspense fallback={null}><DesktopFolderNote codex={codexApp} scratch={desktopScratch} onUseTemporary={() => setCwdPicked(false)} /></Suspense>}
           </Field></>}
           {worktreeOffered && !desktopScratch && (
-            <div data-testid="new-agent-worktree" className="-mt-2 rounded-control bg-surface px-3 py-2 shadow-hairline">
+            <div
+              data-testid="new-agent-worktree"
+              data-start-blocker-field={worktreeHighlighted ? "worktree" : undefined}
+              className={cx("-mt-2 rounded-control bg-surface px-3 py-2", worktreeHighlighted ? "shadow-[0_0_0_1px_var(--red)]" : "shadow-hairline")}
+            >
               <div className="flex items-center gap-2">
                 <Icon name="branch" size={13} stroke={2.2} className="shrink-0 text-ink-2" />
                 <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink">{t("newagent.worktree")}</span>
@@ -1670,6 +1869,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                 <label className="mt-1.5 flex items-center gap-2 pl-[21px]">
                   <span className="shrink-0 text-[11.5px] text-ink-3">{t("newagent.worktree_branch")}</span>
                   <input
+                    ref={worktreeBranchRef}
                     value={wtBranch}
                     onChange={(e) => {
                       setWtBranch(e.target.value);

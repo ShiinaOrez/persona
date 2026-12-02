@@ -9,7 +9,10 @@ import (
 )
 
 func TestInboxAssociationRegisteredLinkPrecedesWaitingLink(t *testing.T) {
-	const source = "https://forge.example.org/team/app/merge_requests/17"
+	const source = "https://forge.example.org/team/app/reviews/17"
+	if canonical, _, ok := normalizeTaskLinkURL(source); ok {
+		t.Fatalf("built-in provider normalized %q to %q. Use a URL layout no built-in provider recognizes", source, canonical)
+	}
 	idx := newInboxForwardTodoIndex()
 	idx.add(Todo{ID: "registered"}, []repository.TaskRepository{
 		{Links: []repository.TaskLink{{CanonicalURL: source, Kind: "merge_request"}}},
@@ -24,7 +27,7 @@ func TestInboxAssociationRegisteredLinkPrecedesWaitingLink(t *testing.T) {
 	}
 	it.Connector, it.Preview = nil, source
 	if m, ok := idx.match(&it); ok {
-		t.Fatalf("quoted non-forge link gained routing authority: %+v", m)
+		t.Fatalf("a link registered only by an extension gained routing authority from quoted text: %+v", m)
 	}
 }
 

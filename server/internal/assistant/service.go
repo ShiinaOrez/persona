@@ -116,6 +116,7 @@ type Service struct {
 	machineHandoffWake chan struct{}
 	a2aWake            chan struct{}
 	a2aLogicalWrites   chan struct{}
+	a2aWakes           a2aWakeBook
 	history            conversationHistoryBook
 	notifs             notificationBook
 	branches           branchBook
@@ -168,6 +169,8 @@ type Service struct {
 	leaderStarts atomic.Int64
 	// mcpChanges wakes tool discovery when task membership or leader rights change.
 	mcpChanges mcpToolChanges
+	// toolNodeWait overrides default per-method tool node timeouts in tests (tool_node_wait.go).
+	toolNodeWait map[string]time.Duration
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).
 	ext ExtensionTools
 	// trackKindsExt supplies declarative domain-space kinds from enabled extensions.
@@ -203,6 +206,7 @@ type Service struct {
 	ownerWaits     ownerActionWaits
 	routineChecks  routineCheckApprovalBook
 
+	hubMu       sync.Mutex
 	hub         Hub
 	storeFn     atomic.Pointer[func() Store]
 	entriesDial func(context.Context, any) ([]byte, error)
@@ -259,9 +263,11 @@ type Service struct {
 	backlogHintNow func() time.Time
 	backlogHints   backlogHintBook
 	// driftCheckNow is the clock stage drift checks read (supervise_drift.go; nil: time.Now, tests set it).
-	driftCheckNow   func() time.Time
-	driftCheckModel driftChatModel // nil: resolves direct-API inbox.triage via purpose circuit; tests can override.
-	driftChecks     driftCheckBook
+	driftCheckNow    func() time.Time
+	driftCheckModel  driftChatModel // nil: resolves direct-API inbox.triage via purpose circuit; tests can override.
+	driftChecks      driftCheckBook
+	toneAdaptModel   outboundToneChatModel // nil: resolves direct-API inbox.triage via purpose circuit; tests can override.
+	toneAdaptLimiter outboundToneLimiter   // non-blocking concurrency cap (maxOutboundToneInFlight) protecting shared inbox.triage
 
 	mux            *http.ServeMux
 	routes         []string
@@ -442,6 +448,7 @@ type Service struct {
 	dtree                     directionTreeBook // direction_tree.go: the direction tree the apps were last told of
 	tview                     todoViewBook      // todo_view_push.go: what the apps were told each to-do is filed under
 	trevision                 todoRevisionBook  // todo_revision.go: the pushed read's cheap validator
+	categories                todoCategoryBook  // optional to-do organization metadata
 	offers                    routeBook         // route.go: the directions offered for New chats
 	fleetUp                   atomic.Bool       // the fleet has been brought up since this process started (FleetUp): the pending cards are the real ones (lark_board.go)
 	kb                        kbState           // kb.go
@@ -457,6 +464,7 @@ type Service struct {
 	pages                     pagesRuntime                // pages_actions.go, pages_events.go: the pages' events, taps and turns (Dashboards)
 	viewMemo                  viewMemo                    // views.go: encoded cards for the feed snapshot, checked against the database
 	inlineFull                inlineFullBook              // views_inline.go: truncated replies whose full text was already scanned
+	inlineReconcile           inlineReconcileState        // views_inline.go: coalesced working-session inline-view reconciles and bounded retries
 
 	devs                 Devices // the computers (devices.go); nil: no fleet
 	mcpWaitMu            sync.Mutex
@@ -592,6 +600,7 @@ func New(o Options) *Service {
 	s.undeliveredRoutes()
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
+	s.outboundToneRoutes()
 	s.ruleSuggestionRoutes()
 	s.northStarRoutes()
 	s.selfCheckRoutes()
@@ -1018,7 +1027,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
-	cctx, cancel, bounded := toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
+	cctx, cancel, bounded := s.toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
 	res, err := s.callDevice(cctx, p)
 	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), errNodeSilent) {
 		err = s.nodeSilent(device, method, err)
@@ -1207,12 +1216,19 @@ func (s *Service) conversationEvent(ctx context.Context, conversation string, ev
 	s.broadcastEvent(ctx, ev)
 }
 
+func (s *Service) currentHub() Hub {
+	s.hubMu.Lock()
+	hub := s.hub
+	s.hubMu.Unlock()
+	return hub
+}
+
 func (s *Service) broadcastEvent(ctx context.Context, ev any) {
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
-	s.hub.Broadcast(ctx, Broadcast{Message: raw})
+	s.currentHub().Broadcast(ctx, Broadcast{Message: raw})
 }
 
 // ---- the snapshot ----
@@ -1228,7 +1244,7 @@ func (s *Service) publish(ctx context.Context) {
 		s.fleetTakeSnapshot(snap) // the lists' decoration, its own cards on the phone (fleet_snapshot.go)
 		snap.Interactions = nil
 	}
-	if _, err := s.hub.Snapshot(ctx, snap); err != nil && !errors.Is(err, ErrStaleSnapshot) {
+	if _, err := s.currentHub().Snapshot(ctx, snap); err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
 	s.directionsSoon()    // a leader, its title or its tasks may have changed (directions.go)
@@ -1284,9 +1300,8 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	}
 	directions, ok := s.directionViews(ctx)
 	snap.Partial = snap.Partial || !ok
-	leadersAt := cfg.MachineID // a leader conversation is on the assistant's machine
 	for id, d := range directions {
-		view(id, leadersAt).Direction = d
+		view(id, s.directionMachine(ctx, cfg, id)).Direction = d
 	}
 	if len(cfg.Leaders) > 0 {
 		// The same canonical name as the direction tree is the active conversation's
@@ -1297,7 +1312,7 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 				continue // this is a direction, not a conversation to decorate
 			}
 			if name != "" {
-				view(id, leadersAt).Title = name
+				view(id, s.directionMachine(ctx, cfg, id)).Title = name
 			}
 		}
 	}
@@ -1309,11 +1324,10 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	snap.Partial = snap.Partial || snap.Profile == nil
 	snap.Channels = s.channelsReport()
 	snap.Partial = snap.Partial || snap.Channels == nil
-	here := cfg.MachineID
 	queued, ok := s.queuedRelays()
 	snap.Partial = snap.Partial || !ok
 	for id, q := range queued {
-		view(id, here).Queued = q // a conversation sent to is on the assistant's machine
+		view(id, s.directionMachine(ctx, cfg, id)).Queued = q
 	}
 	kept, ok := s.undeliveredViews(ctx)
 	snap.Partial = snap.Partial || !ok
@@ -1330,10 +1344,10 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 		v.Undelivered = append(v.Undelivered, q...) // a logical conversation's input that has not gone in (logical_undelivered.go)
 	}
 	for _, id := range s.heldConversations() {
-		view(id, here).Supervising = true // a supervision message started its turn: not pushed (supervise_digest.go)
+		view(id, s.directionMachine(ctx, cfg, id)).Supervising = true // a supervision message started its turn: not pushed (supervise_digest.go)
 	}
 	if cfg.Main != "" { // not snap.Profile: that is left out while a settings read fails
-		view(cfg.Main, cfg.MachineID).Title = mainTitle // never its first message, a model's name or a rename (#1313)
+		view(cfg.Main, cfg.mainRouteMachine()).Title = mainTitle // never its first message, a model's name or a rename (#1313)
 	}
 	s.kernel.Snapshot(ctx, &snap) // the modules' parts (the Inbox's), before snap.Work: fleetTakeSnapshot reads both
 	snap.Work = s.workReport(ctx) // before the cards: they are read back with it
@@ -1389,6 +1403,7 @@ func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	// A meeting's turn under way is the user's from here on (meeting_turns.go).
 	s.meetingTurnUserSpoke(r.MachineID, r.SessionID)
 	s.releasePushes(ctx, r.SessionID) // the user speaks: its turns are pushed as ever (supervise_digest.go)
+	s.clearConversationReply(ctx, r.MachineID, r.SessionID)
 	s.withdrawAskUser(r.SessionID)    // a question it waits on is taken back: the user's words are not left behind its turn
 	s.askLaterSpoke(ctx, r.SessionID) // one asked without waiting stays up; that they wrote is kept (ask_later.go)
 	s.unarchiveOnSend(r.MachineID, r.SessionID)
@@ -1460,6 +1475,7 @@ func (s *Service) turnEnded(ctx context.Context, r SessionRef, meeting bool) {
 	if !meeting {
 		// An assistant turn that failed is logged; a conversation conversation_new opened tells its parent (spawned.go).
 		s.afterSettle(context.WithoutCancel(ctx), s.assistantTurnSettled, r.MachineID, r.SessionID)
+		s.afterSettle(context.WithoutCancel(ctx), s.conversationReplySettled, r.MachineID, r.SessionID)
 		s.afterSettle(context.WithoutCancel(ctx), s.conversationTopicsTurnSettled, r.MachineID, r.SessionID)
 		s.turnSettledHooks(context.WithoutCancel(ctx), r) // the modules' (the Inbox's Agents; seam_slots.go)
 		// What the turn said is tagged with its information categories (info_tag.go).

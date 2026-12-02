@@ -28,7 +28,7 @@ func TestUpdatePlanTaskKeepsNotesAddedAfterPlacement(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	task.Placement = &placement{Choice: task.Machine, Reason: task.Why}
+	task.Placement = &placement{Status: placementStatusChosen, Target: task.Machine, Choice: task.Machine, SessionID: "s1", Reason: task.Why}
 	task.noteWhy("The engine used its default launcher")
 	task.noteWhy("Ultracode was skipped")
 	s.updatePlanTask(ctx, plan.ID, 0, task)
@@ -41,7 +41,7 @@ func TestUpdatePlanTaskKeepsNotesAddedAfterPlacement(t *testing.T) {
 	if got.Why != task.Why {
 		t.Fatalf("stored why = %q, want %q", got.Why, task.Why)
 	}
-	if p := got.Placement; p == nil || p.Choice != task.Machine || p.Reason != task.Placement.Reason {
+	if p := got.Placement; p == nil || p.Status != placementStatusChosen || p.Choice != task.Machine || p.SessionID != "s1" || p.Reason != task.Placement.Reason {
 		t.Fatalf("stored placement = %+v, want %+v", p, task.Placement)
 	}
 }
@@ -162,23 +162,24 @@ func TestFixedTaskAsyncAuthenticationFailureIsNotMoved(t *testing.T) {
 	if todo.DoneAt == nil || len(todo.Agents) != 0 || !strings.Contains(todo.StartError, "Not logged in") {
 		t.Fatalf("failure hidden: %+v", todo)
 	}
-	items, _, err := s.feed(context.Background(), "conv9", time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, item := range items {
-		if item.Kind == feedReceipt {
-			var receipt receiptBody
-			if err := json.Unmarshal(item.Body, &receipt); err != nil {
-				t.Fatal(err)
-			}
-			found = found || receipt.State == "failed"
+	waitFor(t, "asynchronous failure receipt", func() bool {
+		items, _, err := s.feed(context.Background(), "conv9", time.Time{})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !found {
-		t.Fatal("missing asynchronous failure receipt")
-	}
+		for _, item := range items {
+			if item.Kind == feedReceipt {
+				var receipt receiptBody
+				if err := json.Unmarshal(item.Body, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				if receipt.State == "failed" {
+					return true
+				}
+			}
+		}
+		return false
+	})
 }
 
 func TestFixedTaskRejectsUnknownPoliciesAndPreservesEdits(t *testing.T) {

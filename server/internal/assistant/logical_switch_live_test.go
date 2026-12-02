@@ -1,11 +1,13 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,10 +81,17 @@ func TestLogicalAdoptedConversationRowIsReadFromTheFleet(t *testing.T) {
 // A supervisor's switch prepares the target with the role's policy, as the first input will carry it: a Codex thread
 // with no turn yet cannot be resumed, so a policy arriving only with that input restarted it under a new thread id.
 func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
+	t.Run("queued input", func(t *testing.T) { logicalPreparationPolicy(t, false) })
+	t.Run("direct node input", func(t *testing.T) { logicalPreparationPolicy(t, true) })
+}
+
+func logicalPreparationPolicy(t *testing.T, directFirst bool) {
+	t.Helper()
 	s, f, d, _ := logicalPair(t, "codex")
 	ctx := t.Context()
 	f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "claude", Title: "Project notes", Rev: 100})
 	setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
+	s.directionRolesChanged(ctx, nil, []string{"side-chat"})
 	if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +115,9 @@ func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
 		t.Fatalf("leader policy: %q %v", want, err)
 	}
 	c, _ := d.LogicalConversation(ctx, "server", "side-chat")
-	_ = s.advanceLogicalConversation(ctx, d, c)
+	if err := s.advanceLogicalConversation(ctx, d, c); err != nil {
+		t.Fatal(err)
+	}
 	if prepared == nil {
 		t.Fatal("no preparation")
 	}
@@ -120,6 +131,67 @@ func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
 		if _, ok := prepared[key]; ok {
 			t.Fatalf("preparation carried input %q", key)
 		}
+	}
+	// A save between preparation and input must leave the prepared thread's first policy alone.
+	f.setSessions("server", proto.Session{SessionID: "lead-target", Assistant: true, Agent: "codex", Rev: 100})
+	if directFirst {
+		accepted, err := d.AcceptIdleConversationSwitch(ctx, "server", "side-chat", "lead", 1)
+		if err != nil || !accepted {
+			t.Fatalf("accept idle switch: accepted=%v, %v", accepted, err)
+		}
+		s.logicalChanged()
+	}
+	change := make(chan directionSettingCall, 1)
+	go func() {
+		change <- callDirectionSetting(s, "main-chat", `{"action":"set","key":"assistant.leader_acceptance_prompt","value":"Verify the current artifacts against each criterion."}`)
+	}()
+	card, ok := awaitCard(s)
+	if !ok {
+		t.Fatal("the lead guidance change did not request approval")
+	}
+	answerDirectionSettingCard(t, s, card.ID, true)
+	if result := waitDirectionSetting(t, change); result.isErr {
+		t.Fatalf("saving the lead guidance failed: %s", result.text)
+	}
+	var policies []string
+	f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct {
+			Policy    string `json:"supervision_instructions"`
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || p.SessionID != "lead-target" {
+			t.Fatalf("input did not reach the prepared target: %s (%v)", raw, err)
+		}
+		policies = append(policies, p.Policy)
+		return map[string]string{"session_id": p.SessionID}, nil
+	})
+	for _, msg := range []string{"first", "second"} {
+		p := map[string]string{"session_id": "side-chat", "text": msg, "client_msg_id": msg}
+		inputCtx := ctx
+		if directFirst && msg == "first" {
+			delete(p, "client_msg_id")
+			inputCtx = context.WithValue(ctx, logicalTransportKey{}, devicewire.NodeCall{MachineID: "server", Method: DeviceAssistantSend})
+		}
+		raw, _ := json.Marshal(p)
+		if _, handled, err := s.logicalCall(inputCtx, "server", DeviceAssistantSend, raw); err != nil || !handled {
+			t.Fatalf("%s input: handled=%v, %v", msg, handled, err)
+		}
+		c, err = d.LogicalConversation(ctx, "server", "side-chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.drainLogicalInput(ctx, d, c); err != nil {
+			t.Fatalf("drain %s input: %v", msg, err)
+		}
+	}
+	if len(policies) != 2 {
+		t.Fatalf("got %d sends, want 2", len(policies))
+	}
+	if policies[0] != want {
+		t.Error("the first input did not use the prepared supervisor policy")
+	}
+	if !strings.Contains(policies[1], "Verify the current artifacts against each criterion.") {
+		t.Error("the next input did not use the approved lead guidance")
 	}
 }
 

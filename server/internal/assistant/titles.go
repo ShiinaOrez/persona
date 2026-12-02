@@ -291,6 +291,23 @@ func (s *Service) renameConversation(ctx context.Context, c proto.Session, title
 
 type shownTitle struct{ title, machine string }
 
+// titleMachine returns the computer recorded with conversation id's title record, or "" if unknown.
+func (s *Service) titleMachine(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	b := &s.titles
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.titlesLocked(ctx) {
+		return ""
+	}
+	if t := b.m[id]; t != nil {
+		return t.MachineID
+	}
+	return ""
+}
+
 // conversationTitles are the titles to show, by session id; false while they could not be read.
 func (s *Service) conversationTitles() (map[string]shownTitle, bool) {
 	b := &s.titles

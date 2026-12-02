@@ -475,6 +475,9 @@ func archiveConnector(ctx context.Context, e *kb.Engine, id string, a connector.
 		if err != nil {
 			return total, err
 		}
+		if result.ReadError != "" {
+			return total, fmt.Errorf("archive source read: %s", knownReadError(string(result.ReadError)))
+		}
 		if !result.More {
 			break
 		}

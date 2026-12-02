@@ -1616,13 +1616,11 @@ describe("Settings navigation collapse and bidirectional redirects under integra
     stubFullHubFetch();
 
     let hostWidth = 920;
-    // every observer of the content host hears its resize (the long page's own, while it was shown, too)
-    const notifies: (() => void)[] = [];
-    const resized = () => { for (const notify of notifies) notify(); };
+    let resized!: () => void;
     vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => hostWidth);
     vi.stubGlobal("ResizeObserver", class {
       constructor(private notify: () => void) {}
-      observe(el: Element) { if (el.matches('[role="region"]')) notifies.push(this.notify); }
+      observe(el: Element) { if (el.matches('[role="region"]')) resized = this.notify; }
       disconnect() {}
     });
 

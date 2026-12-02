@@ -269,7 +269,14 @@ func newSupervisedService(t *testing.T) (*Service, *fakeHub, Todo) {
 // newSupervisedServiceOn is newSupervisedService with st as its database (nil: none).
 func newSupervisedServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f := newQuietServiceOn(t, st)
+	return newSupervisedServiceWithOpts(t, st, Options{})
+}
+
+// newSupervisedServiceWithOpts is newSupervisedServiceOn with caller-supplied Options (such as Logf) installed before
+// New starts any background work.
+func newSupervisedServiceWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeHub, Todo) {
+	t.Helper()
+	s, f := newQuietServiceWithOpts(t, st, shortSuperviseTimings, opts)
 	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
 	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,

@@ -7,7 +7,9 @@ Each phase builds the server programs with the requested edition's tags, starts 
 a loopback-only persona-hub in its own temporary HOME and PERSONA_HOME, then runs CoreOnlyHubLiveTest in the default
 Android app build. The test pairs through HubPairingClient, receives a device credential, opens the production WebSocket
 connection, reads core APIs and applies the real hello to ModuleRegistry. The core-only phase expects every carried
-module and Recording/Lark/Mail off; the full control expects them on. No emulator, private hub or private configuration
+module and Recording/Lark/Mail off; the full control is a fresh default hub, so every built-in module is loaded except
+the manifest-declared opt-in ids (`smoke.opt_in_ids()`, `default: "off"`; the two Tasks Kernel modules also stay off
+until that setting is enabled), matching `core-only-smoke.py --full`. No emulator, private hub or private configuration
 is used. Prints one PASS / FAIL / TIMEOUT verdict. Needs Go, Docker (DOCKER names another client), JDK 21 and the
 Android SDK used by Gradle.
 """
@@ -106,9 +108,19 @@ def run_phase(parent, android, edition, run_id, keep, gradle_timeout):
         hub = start_hub(bindir, home, work, log)
         loaded = smoke.wait_ready(hub, base, log, 0)
         check((len(loaded) > 0) == (edition == "full"), f"{edition}: manager modules loaded: {loaded}")
-        module_ids = smoke.module_ids()
-        check((set(loaded) == set(module_ids)) if edition == "full" else not loaded,
-              f"{edition}: manager modules differ from the build manifest: {loaded}")
+        manifest_ids = smoke.module_ids()
+        opt_in_ids = set(smoke.opt_in_ids())
+        if edition == "full":
+            # A fresh sandbox hub has no modules settings row: every built-in module loads except the
+            # manifest-declared opt-in ids (module.json "default": "off"; the Tasks Kernel pair stays off
+            # until that setting is enabled). This is the same oracle core-only-smoke.py --full applies.
+            expected_modules = sorted(set(manifest_ids) - opt_in_ids)
+            check(set(loaded) == set(expected_modules),
+                  f"{edition}: manager modules differ from the default manifest; "
+                  f"opt-in (off on a fresh hub)={sorted(opt_in_ids)}; loaded={loaded}")
+        else:
+            expected_modules = []
+            check(not loaded, f"{edition}: core-only hub loaded modules: {loaded}")
 
         # A read-only health check proves the generated fixture names this sandbox before Android makes its auth write.
         status, body = smoke.http(base + "/api/v1/health")
@@ -122,8 +134,9 @@ def run_phase(parent, android, edition, run_id, keep, gradle_timeout):
               f"{edition}: the sandbox configuration points somewhere else")
         features = set(health.get("features") or [])
         check("modules" in features, f"{edition}: health lacks the modules marker")
-        for module in module_ids:
-            check((f"module.{module}" in features) == (edition == "full"),
+        for module in manifest_ids:
+            expected_flag = edition == "full" and module in expected_modules
+            check((f"module.{module}" in features) == expected_flag,
                   f"{edition}: health has the wrong flag for module.{module}")
         print(f"{edition}: confirmed disposable loopback hub {base}, hub_id={hub_id}, "
               f"modules loaded: {', '.join(loaded) or 'none'}; Android pairing may proceed", flush=True)

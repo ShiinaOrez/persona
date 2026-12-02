@@ -77,7 +77,7 @@ func TestReadMailReadsAccountsInParallel(t *testing.T) {
 	h := newSlowMailHub(t, m)
 
 	start := time.Now()
-	r := h.readMail(context.Background())
+	r, _ := h.readMail(context.Background())
 	took := time.Since(start)
 	t.Logf("readMail: %d accounts, %v each: %v", len(m.accounts), delay, took.Round(time.Millisecond))
 
@@ -112,7 +112,7 @@ func TestReadMailBoundsParallelReads(t *testing.T) {
 	h := newSlowMailHub(t, m)
 
 	done := make(chan *assistantwire.InboxMailRead, 1)
-	go func() { done <- h.readMail(context.Background()) }()
+	go func() { r, _ := h.readMail(context.Background()); done <- r }()
 
 	// Held reads pile up to the bound however late their goroutines start; then no more may begin.
 	deadline := time.Now().Add(10 * time.Second)

@@ -32,6 +32,7 @@ func (r GenerationRange) includes(gen int64) bool { return r.Min <= gen && gen <
 
 // CompatibilityPolicy declares the read and write support of a build for one track. RequiredMigrations names
 // specific additive milestones by filename. A later migration number alone cannot satisfy a milestone.
+// On an empty database the build's migration files must establish the layout for Write.Min.
 type CompatibilityPolicy struct {
 	Track              MigrationTrack
 	Read, Write        GenerationRange
@@ -50,7 +51,8 @@ type CompatibilityStatus struct{ code string }
 func (s CompatibilityStatus) String() string { return s.code }
 
 // Compatibility describes one track in a read snapshot. Writable requires Readable. LatestMigration is the
-// greatest known applied ordinary migration number (zero if absent). Generation advances only for controlled units.
+// greatest applied ordinary migration number (zero if absent). For a fresh database, Generation is what the
+// build would initialize. An initialized database reports its committed generation.
 type Compatibility struct {
 	Status             CompatibilityStatus
 	Readable, Writable bool
@@ -59,7 +61,7 @@ type Compatibility struct {
 	MissingMigrations  []string
 }
 
-// MigrationReceipt identifies a committed transition on one track.
+// MigrationReceipt records a generation established by a controlled transition or a fresh installation.
 type MigrationReceipt struct {
 	Track      MigrationTrack
 	UnitID     string
@@ -69,6 +71,7 @@ type MigrationReceipt struct {
 // Controlled receipts share the ledger's index, in a separate part namespace with negative versions. Every SQL
 // migration number is nonnegative. Its filename and historical renumbering use the ordinary namespace.
 const upgradePrefix = "upgrade:"
+const freshInstallReceiptID = "fresh-install"
 
 // MigrationLedger is a read snapshot of the database's ordinary migration records and controlled receipts.
 type MigrationLedger struct {
@@ -94,9 +97,6 @@ func ReadMigrationLedger(ctx context.Context, d *DB) (MigrationLedger, error) {
 	return ledger, nil
 }
 
-// Resolve the first existing schema named in search_path. PostgreSQL's current_schema() and to_regclass()
-// silently skip inaccessible schemas, which could make a read-only probe miss the installation's real ledger.
-// The search path is a list of identifiers, including quoted names containing commas and doubled quotes.
 func readMigrationLedger(ctx context.Context, tx pgx.Tx) (MigrationLedger, error) {
 	layout, err := readMigrationLayout(ctx, tx)
 	if err != nil {
@@ -114,27 +114,41 @@ type migrationLayout struct {
 	exists, hasPart, hasRelations, split bool
 }
 
+func (l migrationLayout) relation() string {
+	return pgx.Identifier{l.schema, "schema_migrations"}.Sanitize()
+}
+
 // The catalog read also checks whether the ledger needs any DDL. A current Hub uses the same catalog and
 // ledger reads for compatibility and migration, under the lock that serializes both kinds of migration.
 func readMigrationLayout(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }) (migrationLayout, error) {
 	var layout migrationLayout
-	var usable, rowSecurity bool
+	var deniedSchema *string
+	var multiple, rowSecurity bool
+	// Use PostgreSQL's resolver for the ledger and check the configured path as well. PostgreSQL
+	// skips schemas without USAGE, which could otherwise conceal a ledger from the compatibility check.
 	err := q.QueryRow(ctx, `WITH path AS (
 			SELECT CASE WHEN left(entry[1], 1) = '"'
 				THEN replace(substr(entry[1], 2, length(entry[1]) - 2), '""', '"')
 				ELSE lower(entry[1]) END AS name, position
 			FROM pg_catalog.regexp_matches(pg_catalog.current_setting('search_path'),
 				'(?:^|,)[[:space:]]*("(?:[^"]|"")*"|[^,[:space:]]+)', 'g') WITH ORDINALITY AS p(entry, position)
-		), target AS (
-			SELECT n.oid, n.nspname FROM path JOIN pg_catalog.pg_namespace n ON CASE path.name
+		), configured AS (
+			SELECT n.oid, path.position FROM path JOIN pg_catalog.pg_namespace n ON CASE path.name
 				WHEN '$user' THEN n.nspname = current_user
 				WHEN 'pg_temp' THEN n.oid = pg_catalog.pg_my_temp_schema()
 				ELSE n.nspname = path.name::pg_catalog.name END
-			ORDER BY path.position LIMIT 1
+		), ledgers AS (
+			SELECT c.oid, c.relnamespace, n.nspname FROM pg_catalog.pg_class c
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relname = 'schema_migrations' AND (
+				c.relnamespace IN (SELECT oid FROM configured) OR n.nspname = ANY(pg_catalog.current_schemas(true)))
 		)
-		SELECT target.nspname, pg_catalog.has_schema_privilege(target.oid, 'USAGE'), ledger.oid IS NOT NULL,
+		SELECT n.nspname, coalesce(
+				CASE WHEN NOT pg_catalog.has_schema_privilege(n.oid, 'USAGE') THEN n.nspname END,
+				(SELECT nspname FROM ledgers WHERE NOT pg_catalog.has_schema_privilege(relnamespace, 'USAGE') LIMIT 1)),
+			(SELECT count(*) > 1 FROM ledgers), ledger.oid IS NOT NULL,
 			EXISTS (SELECT FROM pg_catalog.pg_attribute WHERE attrelid = ledger.oid AND attname = 'part' AND attnum > 0 AND NOT attisdropped),
 			coalesce(ledger.relrowsecurity, false),
 			EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -144,18 +158,23 @@ func readMigrationLayout(ctx context.Context, q interface {
 				AND EXISTS (SELECT FROM pg_catalog.pg_attribute WHERE attrelid = ledger.oid AND attname = 'part' AND attnum > 0 AND NOT attisdropped)
 				AND EXISTS (SELECT FROM pg_catalog.pg_attribute WHERE attrelid = ledger.oid AND attname = 'version' AND atttypid = 'bigint'::pg_catalog.regtype)
 				AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint WHERE conrelid = ledger.oid AND conname = 'schema_migrations_pkey')
-				AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE relnamespace = target.oid AND relname = 'schema_migrations_version_part'), false)
-		FROM target LEFT JOIN pg_catalog.pg_class ledger
-			ON ledger.relnamespace = target.oid AND ledger.relname = 'schema_migrations'`).
-		Scan(&layout.schema, &usable, &layout.exists, &layout.hasPart, &rowSecurity, &layout.hasRelations, &layout.split)
+				AND EXISTS (SELECT FROM pg_catalog.pg_class WHERE relnamespace = n.oid AND relname = 'schema_migrations_version_part'), false)
+		FROM (SELECT pg_catalog.to_regclass('schema_migrations') AS oid) resolved
+		LEFT JOIN pg_catalog.pg_class ledger ON ledger.oid = resolved.oid
+		JOIN pg_catalog.pg_namespace n ON n.oid = coalesce(ledger.relnamespace,
+			(SELECT oid FROM configured ORDER BY position LIMIT 1))`).
+		Scan(&layout.schema, &deniedSchema, &multiple, &layout.exists, &layout.hasPart, &rowSecurity, &layout.hasRelations, &layout.split)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return migrationLayout{}, errors.New("migration ledger: no target schema in search_path")
 	}
 	if err != nil {
 		return migrationLayout{}, fmt.Errorf("inspect migration ledger: %w", err)
 	}
-	if !usable {
-		return migrationLayout{}, fmt.Errorf("migration ledger: missing USAGE on target schema %q", layout.schema)
+	if deniedSchema != nil {
+		return migrationLayout{}, fmt.Errorf("migration ledger: missing USAGE on schema %q in search_path", *deniedSchema)
+	}
+	if multiple {
+		return migrationLayout{}, errors.New("migration ledger: multiple schema_migrations relations in search_path")
 	}
 	if rowSecurity {
 		return migrationLayout{}, errors.New("migration ledger uses row security")
@@ -167,7 +186,7 @@ func (l migrationLayout) read(ctx context.Context, q schemaQuerier) (MigrationLe
 	ledger := MigrationLedger{records: schemaRecords{}}
 	if l.exists {
 		var err error
-		ledger, err = readSchemaRecordsFrom(ctx, q, l.hasPart, pgx.Identifier{l.schema, "schema_migrations"}.Sanitize())
+		ledger, err = readSchemaRecords(ctx, q, l.hasPart, l.relation())
 		if err != nil {
 			return MigrationLedger{}, err
 		}
@@ -180,11 +199,7 @@ type schemaQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func readSchemaRecords(ctx context.Context, q schemaQuerier, hasPart bool) (MigrationLedger, error) {
-	return readSchemaRecordsFrom(ctx, q, hasPart, "schema_migrations")
-}
-
-func readSchemaRecordsFrom(ctx context.Context, q schemaQuerier, hasPart bool, relation string) (MigrationLedger, error) {
+func readSchemaRecords(ctx context.Context, q schemaQuerier, hasPart bool, relation string) (MigrationLedger, error) {
 	owner := "part"
 	if !hasPart {
 		owner = "NULL::text"
@@ -381,6 +396,10 @@ func (l MigrationLedger) requireWritable(p CompatibilityPolicy) error {
 	return nil
 }
 
+func (l MigrationLedger) fresh() bool {
+	return !l.hasRelations && len(l.records) == 0 && len(l.receipts) == 0
+}
+
 func (l MigrationLedger) classify(p CompatibilityPolicy) (Compatibility, error) {
 	if l.records == nil {
 		return Compatibility{}, errors.New("classify compatibility: migration ledger has not been read")
@@ -388,14 +407,16 @@ func (l MigrationLedger) classify(p CompatibilityPolicy) (Compatibility, error) 
 	if p.Track.part == "" || !p.Read.valid() || !p.Write.valid() || p.Write.Min < p.Read.Min || p.Write.Max > p.Read.Max {
 		return Compatibility{}, errors.New("classify compatibility: invalid track or generation ranges")
 	}
+	if l.fresh() {
+		return Compatibility{Status: CompatibilityStatus{"fresh"}, Generation: p.Write.Min, Readable: true, Writable: true}, nil
+	}
 	gen, latest := l.Generation(p.Track), l.latestMigration(p.Track)
 	result := Compatibility{Generation: gen, LatestMigration: latest}
-	fresh := !l.hasRelations && len(l.records) == 0 && len(l.receipts) == 0
-	if latest == 0 && gen == BaselineGeneration && !fresh {
+	if latest == 0 && gen == BaselineGeneration {
 		result.Status = CompatibilityStatus{"untracked"}
 		return result, nil
 	}
-	if p.Read.includes(gen) && !fresh {
+	if p.Read.includes(gen) {
 		for _, name := range p.RequiredMigrations {
 			if !l.HasMigration(p.Track, name) {
 				result.MissingMigrations = append(result.MissingMigrations, name)
@@ -409,8 +430,6 @@ func (l MigrationLedger) classify(p CompatibilityPolicy) (Compatibility, error) 
 		result.Status = CompatibilityStatus{"too_new"}
 	case !result.Writable:
 		result.Status = CompatibilityStatus{"too_old"}
-	case fresh:
-		result.Status = CompatibilityStatus{"fresh"}
 	default:
 		result.Status = CompatibilityStatus{"compatible"}
 	}

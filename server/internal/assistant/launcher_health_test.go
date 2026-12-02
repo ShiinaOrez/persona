@@ -595,7 +595,8 @@ func TestLauncherHealthMovesPlannedTasks(t *testing.T) {
 	}
 }
 
-// A refusal on the detour happens before bind can fill in the chosen machine.
+// A refusal on the detour happens before any session starts, so the placement
+// records the attempted detour target as failed with no confirmed choice.
 func TestAgentStartRecordsRefusedHealthDetour(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	ctx := context.Background()
@@ -611,7 +612,10 @@ func TestAgentStartRecordsRefusedHealthDetour(t *testing.T) {
 		t.Fatalf("expected admission refusal on the detour, got %v, starts %v", err, f.starts)
 	}
 	p := onlyStoredPlacement(t, s.store().(settingsPrefixStore))
-	checkPlacementGolden(t, &p, "v1 enforce l4 -> box (assistant-tasks.admission_load) | l4 launcher_unhealthy no_resources | server launcher_unhealthy no_resources | box assistant-tasks.admission_load health=0")
+	checkPlacementGolden(t, &p, "v1 enforce l4 ->  (assistant-tasks.admission_load) | l4 launcher_unhealthy no_resources | server launcher_unhealthy no_resources | box assistant-tasks.admission_load health=0")
+	if p.Status != placementStatusFailed || p.Target != "box" || p.Choice != "" || p.SessionID != "" || p.Error == "" {
+		t.Fatalf("refused health detour placement = %+v, want failed targeting box with empty choice/session", p)
+	}
 }
 
 func TestAgentStartDetourRecomputesLauncherPermission(t *testing.T) {

@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { contextSize, flyoutPlace, priceAmount, priceTier, shownEffort, type EngineChoice, type PanelConfig, type PanelRow } from "../../lib/model-panel";
+import { localizeModelName } from "../../lib/model-copy";
 import { AgentMark } from "../AgentMark";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
@@ -102,7 +103,7 @@ export function Flyout({ rowEl, panelEl, row, setup, mode, starred, disabled, fo
   const speeds = !setupElsewhere && model.speeds;
   // none set and no default known (a Claude Code model for a new Agent): the slider says so rather than sit on the lowest
   const effort = shownEffort(setup, model);
-  const name = model.name;
+  const name = localizeModelName(model.name, model.id);
   const price = priceTier(model.price) ? model.price : undefined;
   const star = mode === "favorite" ? t("ui-modelpanel.remove_favorite") : t("ui-modelpanel.save_favorite");
 

@@ -118,7 +118,7 @@ Relationship to other docs:
    (`docs/extensions/secret-providers.md` "In the apps").
 5. Never write `glassEffect` or `.glass` directly. Go through `.surface` and `.themedButton`.
 6. Docs are English only. User-visible strings go through the string catalogs (section 5.5).
-7. Apple confirmations use `.accessibleConfirmationDialog` (`apple/Persona/DesignSystem/WindowTextSize.swift`), never SwiftUI's `.confirmationDialog` directly in a page. Through the interface's xxxLarge cap it is the existing confirmation dialog; above the cap it presents an alert, whose labels and button capsules use compatible traits. Keep every action label on one line under rule 3. Set `hasCancel: true` exactly when the existing actions already include Cancel; otherwise the alert adds Cancel once. `ConfirmationDialogRuleTests` rejects direct calls.
+7. Apple confirmations use `.accessibleConfirmationDialog` (`apple/Persona/DesignSystem/WindowTextSize.swift`). The shared component uses a confirmation dialog through xxxLarge and an alert above it. Set `requiresVisibleCancel: true` on a confirmation with a payload when Cancel must stay visible even if iOS would use a popover. That confirmation uses an alert at every text size. Keep every action label on one line under rule 3. Set `hasCancel: true` when the actions already include Cancel. The alert adds it otherwise. `ConfirmationDialogRuleTests` rejects direct SwiftUI confirmation dialog calls.
 
 ### 1.3 Enforcement today
 
@@ -576,11 +576,13 @@ on-demand model panel, not the everyday Assistant home (#6887).
   `ShellComposerBar`, queued messages (`ComposerQueuedTop`) and task routing (`ComposerRouteTop`) sit in the
   composer's `top` slot (`ComposerTopSlot`), fused into the top edge of `ComposerSurface` above a `Theme.Size.hairline`
   divider (`Theme.Shell.composerStroke`), while floating answer cards (`QuestionDock`) stay above the status bar. The
-  collapsed queue is one concise row (clock icon, `N queued`, first-message preview, expand chevron, and one-tap
-  **Send Now** when the session steers queued messages; stacking **Send Now** onto a second line via `ViewThatFits` at
-  `Theme.interfaceLargestTypeSize` so button text never wraps). Tapping the header expands the scrollable list (up to
-  three visible rows) inside the same top edge with edit/reorder/copy/delete menus, folded relayed messages, and
-  in-flight sending rows. Agent chats (`.dev`) keep the standalone `QueueStrip`.
+  collapsed queue gives the first-message preview its own line below the clock, `N queued` and expand chevron (#20412).
+  The header has larger insets from the rounded corners, and spacing below the divider separates the queue from the
+  input. The one-tap **Send Now** action uses a secondary themed button when the session steers queued messages.
+  At `Theme.interfaceLargestTypeSize` it stacks below the summary so its label stays on one line. Both controls use
+  the standard minimum touch height. Tapping the summary expands the scrollable list (up to three visible rows)
+  inside the same top edge with edit/reorder/copy/delete menus, folded relayed messages, and in-flight sending rows.
+  Agent chats (`.dev`) keep the standalone `QueueStrip`.
 - Single-slot advisory banner arbitration (iOS Assistant conversations, #16165, `ComposerBannerCoordinator`): secondary
   advisories above the Assistant composer (`ModelFallbackCard`, `UltracodeLostNote`, `CompactionSlot`,
   `PushHealthNotice`, ended voice call line, and `SuggestionPill`) share a single slot in priority order. Critical
@@ -990,6 +992,15 @@ number of workers in the native roster. Expanding it shows read-only worker name
 existing overview list style.
 
 ### 3.4 Lists and rows
+
+**Prose-only Assistant questions (#21083).** Everyday users see a recognized direct decision request in the existing
+Needs you question surface as **Waiting for your reply in the conversation**, with the original question and no
+invented choices. Reply in the conversation or send a replacement structured question to clear it. This inferred
+entry never authorizes work or supplies a default. Reuse the current question layout, navigation and count;
+there is no additional setting or visual style. The existing per-interaction request-home fields also surface a
+direction's fallback in Main; answering still targets the original direction. The assistant's next context asks it to
+repair a still-open question.
+
 
 - **Android Agents seen rows** (#12584): reading a visible Unread or Just finished row keeps it in place as Seen for the
   current visit. Fresh work takes its usual position and only unread work contributes to the Unread count. By state offers
@@ -1839,15 +1850,24 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   Rows have two lines led by the Agent's mark (16 px, the launcher summaries too; the right side holds only effort and
   Fast) with hover-revealed Favorite and Customize; the model that runs has a static selected fill, no
   check. One row per model: a model listed once per thinking level (Antigravity) is one row named without the level,
-  its level at the right side and the levels on the effort control (#12315). A name has a tooltip only when cut
+  its level at the right side and the levels on the effort control (#12315). A provider's Default row (New Agent's, and
+  Claude Code's `default` entry in an Agent's and a Persona chat's panel on the web) reads **Follow launcher default**
+  (**Follow Agents setting** in New Agent, **Follow Model settings** in a Persona chat, where Model configuration names
+  the model it runs) with that model as its second line, which stays in the columns' one-line rows (#18970); Apple and
+  Android still list Claude Code's entry as "Default (recommended)". A name has a tooltip only when cut
   short. Four independent dimensions(four-dimension picker, `web/src/lib/route-axes.ts`): every picker opens on **model + effort**
   with the engine and channel matched for you and said in one line on top ("Auto: engine · channel · model · effort");
   **Engine & channel** unfolds them. At 768 px and wider that view is four columns (#12315,
-  `web/src/ui/model-panel/Columns.tsx` `AxisColumn`, `LevelColumn`): **Engine** (148 px; real runtimes only, with
+  `web/src/ui/model-panel/Columns.tsx` `AxisColumn`, `LevelColumn`): **Engine** (160 px; real runtimes only, with
   their marks: a gateway, a managed launcher or a computer's launcher is never an engine), **Channel** (148 px; the
-  native sign-in first, then each gateway once however many runtimes it serves), the models of the chosen engine ×
-  channel (single-line rows, a check on the one that runs, no effort word), and the thinking efforts (156 px; every
-  level the engine and channel offer, a check on the one in use, "Recommended" after the default). An option the other
+  native sign-in first, then each gateway once however many runtimes it serves: a launcher and the hub's
+  `execution:<channel>:<runtime>` route for the same engine × channel are one option, the launcher chosen; a direct API
+  connection is its own option named "<gateway> (Direct API)"; no two options ever read the same), the models of the
+  chosen engine × channel (single-line rows, a check on the one that runs, no effort word), and the thinking efforts
+  (156 px; every level the engine and channel offer, a check on the one in use, "Recommended" after the default; after
+  a switch to a route whose models don't include the one that runs, the new route's default model's levels, never a
+  blank column). Every entry in these scrolling columns keeps its own height (`shrink-0`): a greyed option's reason
+  wraps onto more lines and the column scrolls, never overlapping the next option. An option the other
   dimensions rule out is never hidden and never pickable: it is greyed with one short reason on a line of its own
   ("Not available for the current engine (serves Codex)", "This model doesn't support this effort"); an engine stays
   pickable and says when choosing it switches the channel. Below 768 px the same view groups the launchers under an
@@ -2386,6 +2406,14 @@ keeps the exact operation for retry, says its result is unconfirmed, and labels
 dismissal Close. Actual session updates, rather than an optimistic engine rename,
 confirm activation. Older hubs keep their existing unavailable-engine explanation.
 
+
+For people following work in a pinned direction (#20862), **Start Fresh (/clear)** lives in the direction chat's
+existing title menu and command list. It starts a fresh context in the same chat. A running turn requires a
+confirmation identifying that turn. The iOS alert shows the localized title, explanation, destructive action and
+Cancel together at every text size. A waiting question or approval blocks the action. Progress and refusal appear
+above the composer, with the chat footer reserving their height. A stale confirmation refreshes the chat and
+requires a new user action. Earlier messages and cards open on request from the chat's
+oldest edge. An older message link opens a focused window without expanding the default transcript.
 
 Severity ladder to adopt:
 
@@ -3094,6 +3122,16 @@ Claude Code's AskUserQuestion, the assistant's ask_user and Codex's questions.
   review as not answered, and its main button opens the card at that question with every answer kept.
 - **The plan pill folds** while a card asks something, so it never sits over the card's buttons.
 
+### Smart Categories on Web To-dos
+
+Smart Categories (#21001) serve people organizing to-dos that span several areas of their life. An empty category list
+keeps the To-dos toolbar and detail as before. **Manage categories** opens a lazily loaded Dialog from the list's existing
+grouping menu. Rules and AI hints expand inside that dialog. This keeps the settings available without adding a toolbar
+button on a fresh install. With saved categories, a tag pill filters the list alongside its ownership choices. **By
+category** reuses folding sections and keeps **Uncategorized** last. The detail pill changes just this to-do and offers
+**Save as rule** after a manual correction. Category management, filtering and the detail pill use the existing menu,
+form, focus and light/dark tokens. [The To-dos contract](../assistant/todos.md#smart-categories) owns matching and locks.
+
 ### 4.12 Keyboard in web lists and forms
 
 For people who work from the keyboard on the web (web audit, 2026-11-14). Every list-and-detail page and every form
@@ -3309,7 +3347,7 @@ catalogs and `Localizable.xcstrings`.
 - **Reading content** keeps growing to AX5: a chat message's body (the user's and the assistant's, replies, quotes, and the same in an Agent session; code blocks follow the reply and scroll sideways), an Inbox item's body and detail, knowledge and file preview bodies, a to-do's description and plan, meeting minutes, transcript and the messages in a meeting's conversation, and what is being typed in a text field (the field's own buttons stay capped, its line limit stays). A tool row, a "Worked for…" fold header, expanded tool output, a diff and the terminal are interface (the terminal has its own text size).
 - A view lifts the cap with `.readingContent()` (`apple/Persona/DesignSystem/ReadingSize.swift`): it sets the size the reader chose, kept by `RootView` in `\.readingTypeSize`. Put it on the text, not on a whole screen. `scripts/test/test_apple_reading_content.py` lists the files that may use it; adding a file needs the reason there. Outside a reading container a view never sees an accessibility size, so it has no AX-only layout: `scripts/test/test_apple_ax_branches.py` lets only the files it lists mention `isAccessibilitySize` or `.accessibility1…5`.
 - Android applies the same semantic split in `PersonaTheme`: interface density stops at `InterfaceFontScaleCap` (1.35, the rounded product conversion of Apple's 23 / 17 xxxLarge body ratio), while the original chosen density is retained through nested themes. `ReadingContent` restores that density on a semantic body or editor; `InterfaceContent` re-caps decorations and other controls embedded in reading content. Placeholders stay interface. Shared neutral Markdown, code, reader and field renderers do not choose a scope themselves. Persona overlays retain both densities across their window boundary above the cap and preserve the legacy window's rendering at and below it; a legacy raw window uses `currentTextDensities()` outside and `RetainedTextDensity` inside. At and below the cap Android retains the original `Density`; only larger scales change. This conversion does not assert identical Apple and Android font metrics.
-- The system draws its own menus, alerts, confirmation dialogs, share sheet and keyboard at the system's size; do not cap them. On iOS, an action sheet is the one system-presentation exception to a simple trait cap: above xxxLarge its button capsules can follow the window's cap while their labels still use the application's larger size. `.accessibleConfirmationDialog` therefore keeps the existing confirmation dialog through xxxLarge and uses an alert above it, with the same title, message and actions and exactly one Cancel. This is a presentation choice inside `WindowTextSize`, not a cap on the system's label and not an accessibility-only page layout. visionOS has no window cap and keeps the confirmation dialog.
+- The system draws its own menus, alerts, confirmation dialogs, share sheet and keyboard at the system's size; do not cap them. On iOS, an action sheet is the one system-presentation exception to a simple trait cap: above xxxLarge its button capsules can follow the window's cap while their labels still use the application's larger size. `.accessibleConfirmationDialog` therefore keeps the existing confirmation dialog through xxxLarge and uses an alert above it, with the same title, message and actions and exactly one Cancel. This is a presentation choice inside `WindowTextSize`, not a cap on the system's label and not an accessibility-only page layout. A confirmation that requires a visible Cancel uses an alert at every size, as in section 1.2. visionOS has no window cap and otherwise keeps the confirmation dialog.
 - Because the interface is capped, it needs no layout of its own for the accessibility sizes. Do not add one: no `isAccessibilitySize` branch and no `.accessibility1…5` in interface code (`PR 2` of #6448 removes the old ones). The shared confirmation-presentation choice above is the only exception, and pages never make it themselves. A control that still does not fit at xxLarge or xxxLarge uses the rules in section 1.2 (shorten, stack by the width that is there with `StackingButtonRow` or `firstFittingText`).
 - Large Content Viewer: a capped control shows its name and icon large on a long press (`accessibilityShowsLargeContentViewer`); VoiceOver reads the whole content as before.
 - Screenshots: an interface screen is shot at the largest size up to xxxLarge (`simctl ui <udid> content_size extra-extra-extra-large`); only a screen with reading content is also shot at AX5 (`accessibility-extra-extra-extra-large`). Android's native JVM evidence uses 1.0, the exact 1.35 cap and the 2.0 system maximum in Glass, Brief and Board, light and dark; default and cap captures must match the pre-change RGBA pixels exactly, while reading bodies still grow at 2.0.
@@ -5478,6 +5516,14 @@ so the supervisor can explicitly bind the delivery in one tool call after checki
 introduced. Successful reports return the stored canonical delivery URL and repository revision to the Agent.
 Supervision also flags code tasks in review or deployment with no delivery PR. Reuse report deduplication, suppress
 the reminder once a delivery link is present, and do not flag general tasks or tasks still in development.
+
+## New Agent directory admission
+
+Who this serves: people starting an Agent from any web entry, including Inbox. Start accepts an absolute folder path;
+a display name alone is not a destination. Resolve tilde input through the chosen computer's directory response.
+If the workspace list fails or a remembered folder is unresolved, show the reason outside collapsed Advanced options,
+preserve the message, and offer the existing folder picker. Both the Start button and keyboard shortcut enforce this
+rule. Temporary desktop conversations keep their existing empty-directory behavior.
 
 ## Unified composer background-wait disclosure (#21108)
 

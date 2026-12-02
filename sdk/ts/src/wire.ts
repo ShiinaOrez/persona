@@ -4608,6 +4608,101 @@ export interface ConnectorStatus {
   missing_scopes?: string[];
   last_sync?: string;
   last_event?: string;
+  /** Latest observations of individual synchronization stages. */
+  sync_health?: SyncHealth[];
+}
+
+/**
+ * Synchronization outcome for one stage.
+ */
+export type SyncState = "healthy" | "partial_failure" | "reconnect" | "disabled" | "degraded";
+export const SYNC_STATES: readonly SyncState[] = ["healthy", "partial_failure", "reconnect", "disabled", "degraded"];
+
+/** A SyncState this app does not know, kept as it came. */
+export interface UnknownSyncState {
+  unknown: string;
+}
+
+/** A raw SyncState: one this app knows, or UnknownSyncState with the raw value. */
+export function parseSyncState(raw: string): SyncState | UnknownSyncState {
+  const known = SYNC_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownSyncState = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Independently observed stage of a source's synchronization.
+ */
+export type SyncStage = "inbox_accounts" | "inbox_account" | "inbox_folders" | "inbox_summaries" | "inbox_body" | "archive_accounts" | "archive_account" | "archive_folders" | "archive_summaries" | "archive_gap" | "archive_body" | "full" | "incremental" | "subscription";
+export const SYNC_STAGES: readonly SyncStage[] = ["inbox_accounts", "inbox_account", "inbox_folders", "inbox_summaries", "inbox_body", "archive_accounts", "archive_account", "archive_folders", "archive_summaries", "archive_gap", "archive_body", "full", "incremental", "subscription"];
+
+/** A SyncStage this app does not know, kept as it came. */
+export interface UnknownSyncStage {
+  unknown: string;
+}
+
+/** A raw SyncStage: one this app knows, or UnknownSyncStage with the raw value. */
+export function parseSyncStage(raw: string): SyncStage | UnknownSyncStage {
+  const known = SYNC_STAGES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownSyncStage = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Redacted reason for a synchronization outcome.
+ */
+export type SyncReadCode = "failed" | "timeout" | "rate_limited" | "login_refused" | "body_unavailable";
+export const SYNC_READ_CODES: readonly SyncReadCode[] = ["failed", "timeout", "rate_limited", "login_refused", "body_unavailable"];
+
+/** A SyncReadCode this app does not know, kept as it came. */
+export interface UnknownSyncReadCode {
+  unknown: string;
+}
+
+/** A raw SyncReadCode: one this app knows, or UnknownSyncReadCode with the raw value. */
+export function parseSyncReadCode(raw: string): SyncReadCode | UnknownSyncReadCode {
+  const known = SYNC_READ_CODES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownSyncReadCode = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Opaque account or binding identifier. It carries neither a display name nor an address.
+ */
+export type SyncSubject = string & { readonly __brand: "SyncSubject" };
+/** A SyncSubject from its raw string. */
+export function syncSubject(raw: string): SyncSubject {
+  return raw as SyncSubject;
+}
+
+/**
+ * Latest synchronization outcome for one stage of a source or one of its accounts or bindings.
+ */
+export interface SyncHealth {
+  subject?: SyncSubject;
+  stage: SyncStage;
+  state: SyncState;
+  code?: SyncReadCode;
+  last_attempt_at?: string;
+  last_success_at?: string;
+  failure_since?: string;
+  /** Consecutive blocking failures. A source can cap the count at its threshold. */
+  failures?: number;
+  /** The stage has an active sustained outage or needs reconnection. */
+  sustained?: boolean;
+  /** Latest P0 notification, if any. */
+  last_p0_at?: string;
+  /** Latest P1 notification, if any. */
+  last_p1_at?: string;
 }
 
 /**

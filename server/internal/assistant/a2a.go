@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -88,6 +89,8 @@ type a2aBody struct {
 	Launch       *a2aLaunch `json:"launch,omitempty"`
 	Disconnected bool       `json:"disconnected,omitempty"`
 	TargetClosed bool       `json:"target_closed,omitempty"`
+	Hop          int        `json:"hop,omitempty"`
+	HopAnswer    bool       `json:"hop_answer,omitempty"`
 }
 
 type a2aLaunch struct {
@@ -353,12 +356,29 @@ func a2aCanSendCapability(session proto.Session) bool {
 
 func (s *Service) a2aSession(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef) (proto.Session, error) {
 	if !s.a2aAllowed(ctx, cfg, ref) {
-		return proto.Session{}, errA2AUnavailable
+		return proto.Session{}, s.a2aEndpointRefusal(ctx, cfg, ref)
 	}
-	for _, sess := range s.a2aSessionsOn(ctx, ref.Machine) {
-		if sess.SessionID == ref.Session && a2aSendable(sess) {
+	list, err := s.sessions(ctx, ref.Machine)
+	for _, sess := range list {
+		sess = s.a2aDecorated(sess)
+		if sess.SessionID != ref.Session {
+			continue
+		}
+		if a2aSendable(sess) {
 			return sess, nil
 		}
+		if !sess.IsSubagent && runSpace(sess) == "" && !sess.HiddenByDirectory() && !s.hiddenByDirectory(ref.Machine, sess) {
+			if sess.IsDeleted() {
+				return proto.Session{}, fmt.Errorf("%w: the receiving session was deleted", errA2AUnavailable)
+			}
+			if sess.Archived {
+				return proto.Session{}, fmt.Errorf("%w: the receiving session is archived", errA2AUnavailable)
+			}
+		}
+		return proto.Session{}, errA2ANotFound
+	}
+	if errors.Is(err, apierr.ErrOffline) {
+		return proto.Session{}, fmt.Errorf("%w: the receiving computer is offline", errA2AUnavailable)
 	}
 	return proto.Session{}, errA2ANotFound
 }
@@ -472,16 +492,25 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 		return nil, errA2AInvalid
 	}
 	if !s.a2aEndpointAllowed(ctx, cfg, to, launch != nil) {
+		if launch == nil {
+			return nil, s.a2aEndpointRefusal(ctx, cfg, to)
+		}
 		return nil, errA2AUnavailable
 	}
 	if old, err := decodeA2A(st.A2ARequest(ctx, c.Owner, id)); old != nil || err != nil {
 		return a2aCheckRetry(old, err, to, contextID, text, wake, launch)
 	}
+	var targetSess proto.Session
 	if launch == nil {
 		if c.Ref.Session != "" && !s.a2aAllowed(ctx, cfg, c.Ref) {
 			return nil, errA2AUnavailable
 		}
-		if _, err := s.a2aSession(ctx, cfg, to); err != nil {
+		var err error
+		targetSess, err = s.a2aSession(ctx, cfg, to)
+		if err != nil {
+			if errors.Is(err, errA2ANotFound) && s.a2aTargetMachineOffline(ctx, to) {
+				return nil, fmt.Errorf("%w: the receiving computer is offline", errA2AUnavailable)
+			}
 			return nil, err
 		}
 	} else if err := s.checkDispatchCapacity(ctx, c.Ref, time.Now()); err != nil {
@@ -498,15 +527,38 @@ func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A
 			return nil, errA2ANotFound
 		}
 	}
+	var initialReason string
+	var disconnected bool
+	var hop int
+	var hopAnswer bool
+	if launch == nil {
+		now := s.a2aWakes.clock()
+		var err error
+		if hop, hopAnswer, err = s.a2aCheckHop(ctx, c.Ref, to); err != nil {
+			return nil, err
+		}
+		probe := a2aTask{
+			A2ARow:  db.A2ARow{Owner: c.Owner, TargetMachine: to.Machine, TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session},
+			a2aBody: a2aBody{Wake: wake},
+		}
+		initialReason, disconnected, err = s.a2aPlanDelivery(ctx, &probe, targetSess, now)
+		if err != nil {
+			return nil, err
+		}
+	}
 	t := a2aTask{A2ARow: db.A2ARow{ID: randomHex(16), Owner: c.Owner, Request: id, Context: contextID,
 		TargetMachine: to.Machine, TargetSession: to.Session, SourceMachine: c.Ref.Machine, SourceSession: c.Ref.Session},
-		a2aBody: a2aBody{Wake: wake, Launch: launch}}
-	t.append(a2aEvent{ID: id, Kind: "message", Text: text, State: a2aSubmitted, Delivery: a2aQueued})
+		a2aBody: a2aBody{Wake: wake, Launch: launch, Disconnected: disconnected, Hop: hop, HopAnswer: hopAnswer}}
+	t.append(a2aEvent{ID: id, Kind: "message", Text: text, State: a2aSubmitted, Delivery: a2aQueued, DeliveryReason: initialReason})
 	t.Body, _ = json.Marshal(t.a2aBody)
 	created, err := decodeA2A(st.A2ACreate(ctx, t.A2ARow))
 	out, err := a2aCheckRetry(created, err, to, contextID, text, wake, launch)
-	if err == nil && out != nil && out.Launch != nil {
-		s.recordA2ASubagent(out)
+	if err == nil && out != nil {
+		if out.Launch != nil {
+			s.recordA2ASubagent(out)
+		} else if out.ID == t.ID && hopAnswer {
+			s.a2aConsumeHopAnswer(ctx, c.Ref.Session)
+		}
 	}
 	return out, err
 }
@@ -650,6 +702,37 @@ func a2aReturn(t *a2aTask, ev a2aEvent) a2aEvent {
 		ev.Delivery = a2aQueued
 	}
 	return ev
+}
+
+func (s *Service) a2aContinueWithPlan(ctx context.Context, t *a2aTask, id, text string) (bool, error) {
+	if !a2aValidID(id) || !a2aValidText(text) || slices.ContainsFunc(t.Events, func(e a2aEvent) bool { return e.ID == id }) || t.State != a2aInput {
+		return a2aContinue(t, id, text)
+	}
+	var reason string
+	var disconnected bool
+	to := t.target()
+	if s.a2aTargetMachineOffline(ctx, to) {
+		reason, disconnected = a2aComputerOfflineWaitingReason, true
+	} else if sess, ok, err := s.sessionNow(ctx, to.Machine, to.Session); err == nil && ok {
+		var planErr error
+		reason, disconnected, planErr = s.a2aPlanDelivery(ctx, t, s.a2aDecorated(sess), s.a2aWakes.clock())
+		if planErr != nil {
+			return false, planErr
+		}
+	} else if errors.Is(err, apierr.ErrOffline) {
+		reason, disconnected = a2aComputerOfflineWaitingReason, true
+	}
+	changed, err := a2aContinue(t, id, text)
+	if err != nil || !changed {
+		return changed, err
+	}
+	if reason != "" {
+		t.Events[len(t.Events)-1].DeliveryReason = reason
+	}
+	if disconnected {
+		t.Disconnected = true
+	}
+	return true, nil
 }
 
 func a2aContinue(t *a2aTask, id, text string) (bool, error) {

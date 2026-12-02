@@ -43,6 +43,9 @@ var ErrNoAccount = errors.New("no such mail account")
 // (#9166).
 var ErrMaybeSent = errors.New("the server got the message but did not answer it, so it may have gone")
 
+// ErrLoginRefused marks a confirmed credential rejection on a mail read.
+var ErrLoginRefused = errors.New("mail login refused")
+
 // ErrTimedOut is an operation on an account that ran past networkTimeout (the inbox counts it as a timeout, not a
 // failure).
 var ErrTimedOut = errors.New("imap: operation timed out")

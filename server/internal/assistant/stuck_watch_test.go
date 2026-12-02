@@ -314,15 +314,17 @@ func TestStuckOfOpenTasks(t *testing.T) {
 func TestStuckWatchWakesForASilentOpenTaskThenEscalates(t *testing.T) {
 	s, _ := newQuietService(t)
 	ctx := context.Background()
-	todo, err := s.createTodo(ctx, "sample silent task", "do the sample work", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.superviseTodo(ctx, todo.ID, "conv1", []string{"the sample is done"}, 0); err != nil {
-		t.Fatal(err)
-	}
-	assignSupervisor(t, s, todo.ID, "conv_lead")
 	start := time.Now()
+	plan := &TaskPlan{ID: "plan_silent", Conversation: "conv1", State: planStarted, CreatedAt: start, UpdatedAt: start}
+	task := pendingRecoveryTask(t, s, plan.ID)
+	plan.Tasks = []PlanTask{task}
+	if err := s.savePlan(ctx, plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.superviseTodo(ctx, task.TodoID, "conv1", []string{"the sample is done"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	assignSupervisor(t, s, task.TodoID, "conv_lead")
 	if got := s.stuckWatch(ctx, start.Add(30*time.Minute), nil); len(got) != 0 {
 		t.Fatalf("woke before an hour without progress: %+v", got)
 	}

@@ -153,7 +153,7 @@ func TestUnconfirmedPropagatesUpdateRecoveryFailure(t *testing.T) {
 				}
 				return badActivate, true, nil
 			},
-			AdmitStart: func(string) error { return admitErr },
+			AdmitStart: func(string) (bool, error) { return false, admitErr },
 		},
 	}
 	if err := os.MkdirAll(e.o.RunDir, 0o700); err != nil {

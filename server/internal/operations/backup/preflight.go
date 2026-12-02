@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/managerconf"
 )
 
 // ControlledRestoreBudget reads database size and checks the role used by the existing restore path. That path
@@ -50,8 +51,24 @@ func restoreBudgetOn(ctx context.Context, conn *pgx.Conn, database string) (int6
 	return size, nil
 }
 
-// ControlledBackupSpace examines the filesystem that would hold the archive. The destination may not exist yet.
+// ControlledBackupSpace clears abandoned staging directories under the backup lock before measuring space.
+// If the destination does not exist yet, measure its filesystem without creating the directory.
 func ControlledBackupSpace(destination string, need int64) bool {
+	if !filepath.IsAbs(destination) {
+		return false
+	}
+	if err := checkControlledBackupRoot(destination); err != nil {
+		return errors.Is(err, os.ErrNotExist) && controlledBackupSpace(destination, need)
+	}
+	unlock, err := managerconf.LockDir(destination)
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	return removeAbandonedControlledBackups(destination) == nil && controlledBackupSpace(destination, need)
+}
+
+func controlledBackupSpace(destination string, need int64) bool {
 	if !filepath.IsAbs(destination) {
 		return false
 	}

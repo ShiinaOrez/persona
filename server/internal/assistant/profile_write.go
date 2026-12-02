@@ -37,13 +37,16 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		Permission                 json.RawMessage `json:"default_permission_mode"`
 		Readonly                   json.RawMessage `json:"readonly_mode"`
 		OrchestrationPolicyRaw     json.RawMessage `json:"orchestration_policy"`
-		MinutesRetention           json.RawMessage `json:"minutes_days"`
-		TranscriptionMode          json.RawMessage `json:"meeting_transcription_default"`
-		Glossary                   json.RawMessage `json:"meeting_glossary"`
-		TranscriptionExtension     json.RawMessage `json:"meeting_transcription_extension"`
-		DictationMode              json.RawMessage `json:"dictation_transcription_mode"`
-		DictationExtension         json.RawMessage `json:"dictation_transcription_extension"`
-		TodosV2QuietHoursPatch     json.RawMessage `json:"todos_v2_quiet_hours"`
+		// Supervision prompts are saved only after the persona_settings approval. Keep ignoring these keys here.
+		LeaderAcceptancePromptIgnored json.RawMessage `json:"leader_acceptance_prompt"`
+		AutoReviewFocusPromptIgnored  json.RawMessage `json:"auto_review_focus_prompt"`
+		MinutesRetention              json.RawMessage `json:"minutes_days"`
+		TranscriptionMode             json.RawMessage `json:"meeting_transcription_default"`
+		Glossary                      json.RawMessage `json:"meeting_glossary"`
+		TranscriptionExtension        json.RawMessage `json:"meeting_transcription_extension"`
+		DictationMode                 json.RawMessage `json:"dictation_transcription_mode"`
+		DictationExtension            json.RawMessage `json:"dictation_transcription_extension"`
+		TodosV2QuietHoursPatch        json.RawMessage `json:"todos_v2_quiet_hours"`
 	}
 	var raw json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {

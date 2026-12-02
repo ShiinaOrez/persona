@@ -23,6 +23,12 @@ dependencyResolutionManagement {
             }
         }
         mavenCentral()
+        maven {
+            url = uri("https://artifact.bytedance.com/repository/Volcengine")
+            content {
+                includeGroupByRegex("com\\.pico\\..*")
+            }
+        }
     }
 }
 rootProject.name = "Persona"
@@ -42,6 +48,7 @@ include(":platform:shortcuts")
 include(":core:moduleapi")
 include(":core:inbox")
 include(":platform:capsule")
+include(":spacepro")
 // Modules (docs/android/android.md "Modules"): features outside Persona Core. The app's Modules.kt lists them; no core
 // module may depend on one (scripts/app/android_module_guard.py).
 include(":module:voice")

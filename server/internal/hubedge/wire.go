@@ -14,6 +14,7 @@ package hubedge
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ const Proto = 1
 
 // ControlledActivateWait includes the stopped PostgreSQL backup and the candidate's startup.
 const ControlledActivateWait = 10 * time.Minute
+
+// ErrUpdateCommitted reports that the requested update crossed its commit fence and cannot be rolled back.
+var ErrUpdateCommitted = errors.New("the controlled update has committed")
 
 // Message types between the edge and a slot (one JSON object per line, over two pipes the edge gives the slot), and
 // between `personad hub switch` and the edge (over the control socket).

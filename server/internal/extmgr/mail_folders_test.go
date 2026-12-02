@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -54,8 +55,8 @@ func TestInboxAndArchiveReadMailFolders(t *testing.T) {
 	ctx := t.Context()
 	h := newTestManager(t)
 	h.mail = m
-	page, err := h.readMailAccount(ctx, mailwire.MailAccount{ID: "acc", Email: "me@example.test"})
-	if err != nil {
+	page, result := h.readMailAccount(ctx, mailwire.MailAccount{ID: "acc", Email: "me@example.test"})
+	if err := result.firstError(); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(page)
@@ -111,7 +112,11 @@ func TestMailFolderArchiveRecovery(t *testing.T) {
 	delete(m.boxes, "INBOX")
 	github.validity = 9
 	github.msgs = []mailwire.MailSummary{receiptMail("acc", 1, now.Add(time.Minute), "next build")}
-	gen, next := receiptChanges(t, c, cursor, 1)
+	gen, next, more, err := c.Changes(t.Context(), cursor, 20)
+	var partial mailArchiveReadError
+	if !errors.As(err, &partial) || len(gen) != 1 || more {
+		t.Fatalf("partial archive: %d batches, more %v, %v", len(gen), more, err)
+	}
 	if gen[0].Messages[0].ID == first[1].Messages[0].ID {
 		t.Fatal("renumbered folder reused a receipt")
 	}
@@ -134,8 +139,8 @@ func TestMailFolderPartialReads(t *testing.T) {
 	account := mailwire.MailAccount{ID: "acc"}
 	read := func() *assistantwire.InboxMailAccount {
 		t.Helper()
-		a, err := h.readMailAccount(t.Context(), account)
-		if a == nil || err == nil {
+		a, result := h.readMailAccount(t.Context(), account)
+		if err := result.firstError(); a == nil || err == nil {
 			t.Fatalf("expected partial read with its error: %+v, %v", a, err)
 		}
 		return a

@@ -37,26 +37,29 @@ type kept struct {
 }
 
 type keptRun struct {
-	Tool            string        `json:"tool"`
-	ToolFingerprint string        `json:"tool_fingerprint"`
-	SourceMin       int           `json:"source_min,omitempty"`
-	MaxCallsPerHour int           `json:"max_calls_per_hour,omitempty"`
-	SinceAt         *time.Time    `json:"since_at,omitempty"`
-	Continuation    *Continuation `json:"continuation,omitempty"`
-	ShapeMisses     int           `json:"shape_misses,omitempty"`
-	SnapshotHash    string        `json:"snapshot_hash,omitempty"`
-	RunState        string        `json:"run_state,omitempty"`
-	Runs            []Run         `json:"runs,omitempty"`
-	InboxFrom       *time.Time    `json:"inbox_from,omitempty"`
-	InboxCatchup    *time.Time    `json:"inbox_catchup,omitempty"`
-	KBFrom          *time.Time    `json:"kb_from,omitempty"`
-	CatchupFrom     *time.Time    `json:"catchup_from,omitempty"`
-	Baseline        *time.Time    `json:"baseline,omitempty"`
-	InboxGroup      string        `json:"inbox_group,omitempty"`
-	InboxGroupFrom  *time.Time    `json:"inbox_group_from,omitempty"`
-	Migrated        *time.Time    `json:"migrated,omitempty"`
-	Answer          []string      `json:"answer,omitempty"`
-	AnswerAt        *time.Time    `json:"answer_at,omitempty"`
+	Tool               string        `json:"tool"`
+	ToolFingerprint    string        `json:"tool_fingerprint"`
+	SourceMin          int           `json:"source_min,omitempty"`
+	MaxCallsPerHour    int           `json:"max_calls_per_hour,omitempty"`
+	SinceAt            *time.Time    `json:"since_at,omitempty"`
+	Continuation       *Continuation `json:"continuation,omitempty"`
+	ShapeMisses        int           `json:"shape_misses,omitempty"`
+	SnapshotHash       string        `json:"snapshot_hash,omitempty"`
+	SyncReconnectSince time.Time     `json:"sync_reconnect_since,omitzero"`
+	LastSyncP0At       time.Time     `json:"last_sync_p0_at,omitzero"`
+	LastSyncP1At       time.Time     `json:"last_sync_p1_at,omitzero"`
+	RunState           string        `json:"run_state,omitempty"`
+	Runs               []Run         `json:"runs,omitempty"`
+	InboxFrom          *time.Time    `json:"inbox_from,omitempty"`
+	InboxCatchup       *time.Time    `json:"inbox_catchup,omitempty"`
+	KBFrom             *time.Time    `json:"kb_from,omitempty"`
+	CatchupFrom        *time.Time    `json:"catchup_from,omitempty"`
+	Baseline           *time.Time    `json:"baseline,omitempty"`
+	InboxGroup         string        `json:"inbox_group,omitempty"`
+	InboxGroupFrom     *time.Time    `json:"inbox_group_from,omitempty"`
+	Migrated           *time.Time    `json:"migrated,omitempty"`
+	Answer             []string      `json:"answer,omitempty"`
+	AnswerAt           *time.Time    `json:"answer_at,omitempty"`
 }
 
 func encode(s Subscription) ([]byte, error) {
@@ -64,7 +67,7 @@ func encode(s Subscription) ([]byte, error) {
 		MaxCallsPerHour: s.MaxCallsPerHour, SinceAt: s.SinceAt, Continuation: s.Continuation, ShapeMisses: s.ShapeMisses, SnapshotHash: s.SnapshotHash,
 		RunState: s.RunState, Runs: s.Runs, InboxFrom: s.InboxFrom, InboxCatchup: s.InboxCatchup, KBFrom: s.KBFrom,
 		CatchupFrom: s.CatchupFrom, Baseline: s.Baseline, InboxGroup: s.InboxGroup, InboxGroupFrom: s.InboxGroupFrom, Migrated: s.Migrated,
-		Answer: s.Answer, AnswerAt: s.AnswerAt}})
+		Answer: s.Answer, AnswerAt: s.AnswerAt, LastSyncP0At: s.lastSyncP0At, LastSyncP1At: s.lastSyncP1At, SyncReconnectSince: s.syncReconnectSince}})
 }
 
 func decode(data []byte) (Subscription, error) {
@@ -79,6 +82,7 @@ func decode(data []byte) (Subscription, error) {
 	s.CatchupFrom, s.Baseline = k.Keep.CatchupFrom, k.Keep.Baseline
 	s.InboxGroup, s.InboxGroupFrom, s.Migrated = k.Keep.InboxGroup, k.Keep.InboxGroupFrom, k.Keep.Migrated
 	s.Answer, s.AnswerAt = k.Keep.Answer, k.Keep.AnswerAt
+	s.lastSyncP0At, s.lastSyncP1At, s.syncReconnectSince = k.Keep.LastSyncP0At, k.Keep.LastSyncP1At, k.Keep.SyncReconnectSince
 	if s.AnswerAt != nil && s.Answer == nil {
 		s.Answer = []string{} // an answer with no rows, kept as none
 	}

@@ -1070,3 +1070,23 @@ func TestEarlyScheduledRunClearsDeferredRunNow(t *testing.T) {
 		t.Fatalf("stale deferred RunNow fired after an earlier run already satisfied it: runs=%+v", runsLater)
 	}
 }
+
+func TestSourceSyncSubscriptionReconnectAndRecovery(t *testing.T) {
+	e := newEnv(t)
+	sub := e.turnOn(e.create(itemsRecipe()))
+	e.conns.setStatus("example", connector.StateNotSignedIn)
+	e.svc.RunDue(e.ctx)
+	e.svc = e.service()
+	got := e.get(sub.ID)
+	health := got.SyncHealth()
+	if got.State != StateNotConnected || got.LastRunAt != nil || health == nil || health.State != "reconnect" || !health.Sustained || health.FailureSince.IsZero() {
+		t.Errorf("confirmed refusal should survive restart without changing run semantics: %+v, %+v", got, health)
+	}
+	e.conns.setStatus("example", connector.StateOK)
+	e.clock.advance(time.Hour)
+	e.svc.RunDue(e.ctx)
+	got = e.get(sub.ID)
+	if health := got.SyncHealth(); got.State != StateOK || health == nil || health.State != "healthy" || health.Sustained || !health.FailureSince.IsZero() {
+		t.Fatalf("complete pull did not recover: %+v, %+v", got, health)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -590,7 +591,8 @@ type Info struct {
 	// ConfigSource reports where this connector is configured ("hub_config" or "extension"). Omitted by older hubs.
 	ConfigSource string `json:"config_source,omitempty"`
 	// AuthMode reports whether this connector uses account sign-in ("account") or runs accountless ("none"). Omitted by older hubs.
-	AuthMode string `json:"auth_mode,omitempty"`
+	AuthMode   string                     `json:"auth_mode,omitempty"`
+	SyncHealth []connectorwire.SyncHealth `json:"sync_health,omitempty"`
 }
 
 // MachineOnline tells every connector that depends on a computer that machine id just connected.
@@ -610,7 +612,7 @@ func (r *Registry) Infos(ctx context.Context) []Info {
 		configSource, authMode := connectorMetadata(c, st)
 		info := Info{ID: c.ID(), Name: DisplayName(ctx, c), Status: st.State, Account: st.Account, Via: st.Via, Error: st.Error, Guide: st.Guide, GuideURL: st.GuideURL, MissingScopes: st.MissingScopes,
 			LastSync: when(st.LastSync), LastEvent: when(st.LastEvent), Capabilities: Capabilities(c), Enabled: r.Enabled(c.ID()),
-			ConfigSource: configSource, AuthMode: authMode}
+			ConfigSource: configSource, AuthMode: authMode, SyncHealth: st.SyncHealth}
 		if hosts := c.Manifest().Hosts; len(hosts) > 0 {
 			info.Hosts = hosts
 		}

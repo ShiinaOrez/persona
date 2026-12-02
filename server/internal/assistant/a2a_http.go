@@ -354,7 +354,7 @@ func (s *Service) a2aSendRPC(ctx context.Context, st a2aStore, cfg assistantwire
 	if m.ContextID != "" && m.ContextID != t.Context {
 		return nil, errA2AInvalid
 	}
-	return s.a2aMutate(ctx, st, cfg, c, t.ID, func(t *a2aTask) (bool, error) { return a2aContinue(t, m.ID, text) })
+	return s.a2aMutate(ctx, st, cfg, c, t.ID, func(t *a2aTask) (bool, error) { return s.a2aContinueWithPlan(ctx, t, m.ID, text) })
 }
 
 func (s *Service) a2aListRPC(ctx context.Context, st a2aStore, c a2aCaller, to a2aRef, p a2aRPCParams) (any, error) {

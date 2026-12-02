@@ -308,7 +308,8 @@ func (s *Service) logicalHistoryPage(ctx context.Context, st logicalConversation
 		segMeta := &historyPageMeta{}
 		segCtx := withHistoryPageMeta(ctx, segMeta)
 		if seg.FrozenEnd != nil {
-			segCtx = withoutLiveHistoryRead(segCtx) // retired frozen segments cannot receive new sends; durable history stays authoritative
+			// Retired frozen segments cannot receive new sends or late native exports; keep durable history authoritative.
+			segCtx = context.WithValue(withoutLiveHistoryRead(segCtx), inlineViewSourceKey{}, nil)
 			if seg.State == "retired" && seg.SourceHistory != "" {
 				segCtx = withFrozenSegmentRead(segCtx, seg.SourceHistory, *seg.FrozenEnd)
 			}

@@ -364,6 +364,63 @@ func TestUnconfirmedUpdateGoesBack(t *testing.T) {
 	te.waitFor("v1")
 }
 
+func TestControlledActivationSharesItsBudgetAcrossColdAndHotStarts(t *testing.T) {
+	te := startEdge(t, "v1", func(o *Options) {
+		o.ActivateWait = time.Nanosecond
+		o.AdmitStart = func(string) (bool, error) { return true, nil }
+	})
+	reply, err := call(te.control, Msg{T: MsgSwitch, Binary: te.binary("v2"), Kind: KindUpdate, Expect: 2, Controlled: true},
+		10*time.Second, nil)
+	if err != nil || !reply.OK || reply.Build != 2 {
+		t.Fatalf("controlled handoff = %+v, %v", reply, err)
+	}
+	te.waitFor("v2")
+}
+
+func TestCommittedUpdateKeepsServingWhileItConfirms(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		active := &proc{hello: Msg{Build: 2}, msgs: make(chan Msg, 1), exited: make(chan struct{}), out: &lineWriter{w: io.Discard}}
+		restored := 0
+		e := &edge{ctx: ctx, active: active, gate: make(chan struct{}), confirmBuild: 2, confirmBy: time.NewTimer(time.Second),
+			o: Options{
+				Logf:        func(string, ...any) {},
+				ReleaseWait: defaultReleaseWait,
+				RestoreUpdate: func(build int64, cause error) (string, bool, error) {
+					restored++
+					if build != 2 || cause != nil {
+						t.Errorf("RestoreUpdate(%d, %v), want (2, nil)", build, cause)
+					}
+					return "", false, ErrUpdateCommitted
+				},
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- e.supervise() }()
+		defer func() {
+			cancel()
+			close(active.exited)
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}()
+
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		<-timer.C
+		synctest.Wait()
+		if restored != 1 || e.current() != active || active.released.Load() || e.confirmBy != nil {
+			t.Fatal("the Edge stopped serving after the committed candidate missed its confirmation deadline")
+		}
+		active.msgs <- Msg{T: MsgConfirmed}
+		synctest.Wait()
+		if e.current() != active || len(active.msgs) != 0 {
+			t.Fatal("the Edge did not accept the live candidate's late confirmation")
+		}
+	})
+}
+
 // The slot's confirmation disarms the Edge watchdog past its original deadline.
 func TestConfirmedUpdateStays(t *testing.T) {
 	t.Parallel()

@@ -14,10 +14,11 @@ import { agentId, agentName, providerAgent } from "./agent-kind";
 import { ALL_EFFORTS, defaultModel, effortVariantBase, launcherAgent, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
 import { launcherBlock } from "./launcher-health";
 import { validModelId } from "./model-id";
-import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
+import { localizeModelDescription } from "./model-copy";
+import { cleanSetup, followDefaultRow, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { canSwitchModel, isCurrentModel, modelBusy, sessionLauncher } from "./model-switch";
 import { launcherTitle } from "./provider-names";
-import { currentModelRow, engineSwitchable, modelLabel, pendingEngine, sessionEngine, sessionSwitches, type ModelList } from "./session-models";
+import { currentModelRow, defaultRunsName, engineSwitchable, modelLabel, pendingEngine, sessionEngine, sessionSwitches, type ModelList } from "./session-models";
 import { speedId, speedOptions, speedTier } from "./session-speed";
 import type { Launcher, Session } from "./types";
 
@@ -35,12 +36,13 @@ function rowEfforts(engine: string, m: AgentModel, listed: boolean, current: boo
 /** A row of the panel; `listed` false: the model the session runs, which its list doesn't name. */
 function panelModel(m: AgentModel, engine: string, current: boolean, s: Session, listed = true): PanelModel {
   const out: PanelModel = { id: m.id, name: modelName(m), efforts: rowEfforts(engine, m, listed, current, s) };
-  if (m.description) out.description = m.description;
+  if (m.description) out.description = localizeModelDescription(m.description);
   if (m.resolved) out.resolved = m.resolved;
   if (m.aliases?.length) out.aliases = m.aliases;
   if (m.default_effort && (!current || s.effort || effortVariantBase(m.id, m.default_effort))) out.defaultEffort = m.default_effort;
   if (m.custom) out.custom = true;
   if (m.price) out.price = m.price;
+  if (m.edge_tier) out.edgeTier = m.edge_tier;
   if (current && activityOf(s) !== "offline" && sessionCan(s, "send")) {
     const speeds = speedOptions(s);
     if (speeds.length) out.speeds = engine === "claude" ? speeds.map((choice) => choice.id === "fast" ? { ...choice, description: t("ui-modelpanel.claude_fast") } : choice) : speeds;
@@ -113,9 +115,10 @@ export function sessionPanel(s: Session, launchers: Launcher[] | undefined, list
     // a hub that moves the conversation there (#5054)
     const other = !mine && ((switching && kind === engine) || switchesEngine(s, kind, o));
     const launcher = all.find((l) => l.name === name);
-    const defaultRow = currentModelRow(e.list?.models ?? [], launcher?.model) ?? defaultModel(e.list?.models ?? []);
-    const defaultName = defaultRow ? (defaultRow.resolved ? modelLabel(defaultRow.resolved) : modelName(defaultRow)) : launcher?.model ? modelLabel(launcher.model) : undefined;
-    const p: PanelProvider = { id: name, name: launcherTitle(name, all), engine: kind, models: null, defaultModel: defaultName, status: launcherBlock(launcher)?.reason };
+    // what a start with no model runs on it: the launcher's summary says it, and so does Claude Code's own default entry
+    // (followDefaultRow), as New Agent's Default row does
+    const runs = defaultRunsName(e.list, launcher?.model);
+    const p: PanelProvider = { id: name, name: launcherTitle(name, all), engine: kind, models: null, defaultModel: runs || undefined, status: launcherBlock(launcher)?.reason };
     // the session's own provider is called what its row calls it (a Paseo provider's label, #8142)
     if (mine && s.agent_label) p.engineLabel = s.agent_label;
     if (e.error) p.error = e.error;
@@ -125,7 +128,7 @@ export function sessionPanel(s: Session, launchers: Launcher[] | undefined, list
       // as the old popover's tabs did with no list
       if (mine && shownModel) p.models = [panelModel({ id: shownModel, name: modelLabel(shownModel) }, kind, true, s, false)];
     } else {
-      let models = (e.list?.models ?? []).map((m) => panelModel(m, kind, mine && m === row, s));
+      let models = (e.list?.models ?? []).map((m) => followDefaultRow(panelModel(m, kind, mine && m === row, s), runs, { own: m.default }));
       // a launcher that fixes its own --model takes no model with a switch: its default entry, only
       if (other && e.list?.locked) models = models.filter((m) => m.id === defaultModel(e.list?.models ?? [])?.id);
       // the model it runs, when the list doesn't name it (a list that couldn't be read, an older hub, a model it lacks)

@@ -335,7 +335,7 @@ func TestQueuedRelaysGoOutByRank(t *testing.T) {
 			idle.Status = proto.StatusIdle
 			for i := range tc.want {
 				s.drainRelays("server", []proto.Session{idle})
-				waitFor(t, "the next queued message", func() bool { return f.sentTo("conv1") == i+1 })
+				waitFor(t, "the next queued message", func() bool { return f.sentTo("conv1") == i+1 && !drainingNow(s, "conv1") })
 			}
 			for i, text := range f.notices() {
 				if !strings.Contains(text, tc.want[i]) {

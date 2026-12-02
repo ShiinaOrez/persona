@@ -302,7 +302,9 @@ it.each(['missing','failed','omitted'] as const)('clears a saved launcher to inh
  if(status==='failed')expect(document.body.textContent).toContain('Launcher discovery unavailable');
  await pickAgent('');
  expect(save().disabled).toBe(false);
- expect(document.querySelector('summary')!.textContent).toContain('claude · main-model · high');
+ // the launcher's title already names the engine: it is said once (no "Claude Code · claude")
+ expect(document.querySelector('summary')!.textContent).toContain('Claude Code · main-model · high');
+ expect(document.querySelector('summary')!.textContent).not.toContain('Claude Code · claude');
  await click(t('common.save'));
  expect(writes).toEqual([expect.objectContaining({session_id:'origin',launcher:'',model:'',effort:''})]);
  expect(onSaved).toHaveBeenCalledOnce();

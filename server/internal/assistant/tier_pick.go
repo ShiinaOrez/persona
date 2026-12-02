@@ -201,7 +201,7 @@ func (s *Service) chooseTierCandidate(ctx context.Context, machine string, pick 
 			check.Available, check.Reason = status.available, status.reason
 			check.agent, check.label, check.quotaScope, check.quotaReset = status.agent, status.label, status.scope, status.reset
 			if check.Available && strings.TrimSpace(c.Model) != "" {
-				resolved, offered := s.resolveLauncherModel(ctx, machine, c.Launcher, c.Model)
+				resolved, offered := s.resolveCandidateModel(ctx, machine, c.Launcher, c.Model)
 				if offered {
 					list[i].Model, check.Model = resolved, resolved
 				} else {

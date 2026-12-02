@@ -260,6 +260,9 @@ type AgentModel struct {
 	EffortModels map[string]string `json:"effort_models,omitempty"`
 	// Orchestrator advertises default planner and executor model IDs when this entry is an Antigravity Orchestrator.
 	Orchestrator *OrchestratorSpec `json:"orchestrator,omitempty"`
+	// EdgeTier is set when a multi-protocol channel serves this model to the launcher's runtime over a cross-protocol
+	// bridge ("bridged_stable" or "bridged_experimental"); empty for native or undeclared paths.
+	EdgeTier EdgeTier `json:"edge_tier,omitempty"`
 }
 
 type LauncherEnv struct {

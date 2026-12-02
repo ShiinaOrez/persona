@@ -934,7 +934,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			}
 			if devicewire.IsSessionStart(p.Method) {
 				finish := s.beginPlacementBind(ctx, machine, p.Params)
-				defer func() { raw, _ := reply.(json.RawMessage); finish(raw) }()
+				defer func() { raw, _ := reply.(json.RawMessage); finish(raw, requestErr) }()
 			}
 			if p.Method == assistantwire.DeviceSessionRewind && pre.Value(branchRewindInnerKey{}) == nil {
 				out, err := s.handleSessionRewind(pre, machine, p)

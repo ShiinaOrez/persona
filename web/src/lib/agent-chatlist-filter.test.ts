@@ -83,7 +83,7 @@ describe("session metadata extractors & facet building", () => {
     const s2 = mkSession("s2", { agent: "", launcher: "codex-gpt-5", model: "", repo_root: undefined, cwd: "/code/weather", turn_error: "rate_limited" });
     expect(sessionHarnessId(s1)).toBe("claude");
     expect(sessionProjectName(s1)).toBe("persona");
-    expect(sessionModelId(s1)).toBe("opus 5.5 1M");
+    expect(sessionModelId(s1)).toBe("Opus 5.5 1M");
     expect(sessionHasError(s1)).toBe(false);
 
     expect(sessionHarnessId(s2)).toBe("codex");

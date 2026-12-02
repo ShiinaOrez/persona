@@ -766,7 +766,7 @@ func TestUpdateNodesBinariesInPlace(t *testing.T) {
 	local := newMachine(h, MachineConfig{ID: "hub", Name: "Hub", Kind: "local"})
 	local.online, local.info.Version = true, "v1" // the hub's own: runs the hub's binary, never deployed to
 	h.machines, h.byID["hub"] = []*Machine{local}, local
-	h.upd.updateNodes(context.Background(), staged, "")
+	h.upd.updateNodes(update.Pending{Nodes: staged})
 	if b, _ := os.ReadFile(filepath.Join(nodes, "personad-darwin-arm64")); string(b) != "node for macs" {
 		t.Fatalf("node binary %q", b)
 	}
@@ -871,7 +871,7 @@ func TestUpdateDownloadsEveryNodePlatformInTheRelease(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nodes, "personad-windows-amd64.exe"), []byte("the old Windows build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	h.upd.updateNodes(context.Background(), staged, "")
+	h.upd.updateNodes(update.Pending{Nodes: staged})
 	for _, plat := range want {
 		if _, err := os.Stat(filepath.Join(nodes, "personad-"+plat)); err != nil {
 			t.Fatalf("no node binary for %s in NodeBinaryDir: %v", plat, err)
@@ -972,7 +972,8 @@ func TestUpdateSwapsPrograms(t *testing.T) {
 		t.Fatal("the program is not next to the hub's binary")
 	}
 	var pend update.Pending
-	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || len(pend.Programs) != 1 || pend.Programs[0].Target != placed || pend.Programs[0].Prev != "" {
+	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || !pend.RecoveryReady || !pend.InstallComplete ||
+		len(pend.Programs) != 1 || pend.Programs[0].Target != placed || pend.Programs[0].Prev != "" {
 		t.Fatalf("pending %+v", pend)
 	}
 	h.upd.rollback(pend, "test")

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -573,6 +574,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if supportsPolicy && !isGuest {
 		params["supervision_instructions"] = policy
 	}
+	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a && wake {
+		params["a2a_wake_on_send"] = true
+	}
 	var resumePendingOrigin *pendingOriginStart
 	if origin == originInbox && !isGuest {
 		params["origin"] = originInbox
@@ -836,10 +840,17 @@ func (n *Node) closeUnattestedRuntimeSession(ctx context.Context, h *runtimeConn
 func (n *Node) runtimeStartWith(ctx context.Context, h *runtimeConn, params map[string]any) (*proto.Session, error) {
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
+	callParams := maps.Clone(params)
+	if callParams == nil {
+		callParams = map[string]any{}
+	}
+	if ms := runtimeStartTimeoutMS(cctx); ms > 0 {
+		callParams["timeout_ms"] = ms
+	}
 	var res struct {
 		Session proto.Session `json:"session"`
 	}
-	if err := h.peer.Call(cctx, "session.start", params, &res); err != nil {
+	if err := h.peer.Call(cctx, "session.start", callParams, &res); err != nil {
 		return nil, err
 	}
 	return n.listStarted(h, res.Session, "")

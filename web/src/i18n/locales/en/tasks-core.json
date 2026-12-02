@@ -1,6 +1,5 @@
 {
   "title": "Tasks",
-  "subtitle_counts": "{open} active · {needs_you} needs you · {closed} done",
   "filter_label": "Task filter",
   "filter_active": "Active",
   "filter_needs_you": "Needs you",
@@ -16,8 +15,8 @@
   "cancel": "Cancel",
   "refresh": "Refresh",
   "retry": "Retry",
-  "load_more": "Load more",
   "loading_more": "Loading…",
+  "load_more_failed": "Couldn't load more tasks",
   "back_to_list": "Tasks",
   "empty_active_title": "No active tasks",
   "empty_active_body": "Create a task above or ask Persona to take on work.",

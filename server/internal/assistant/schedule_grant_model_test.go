@@ -22,7 +22,7 @@ func TestScheduleRunPersistenceDoesNotReadAnotherTasksGrantModel(t *testing.T) {
 	}
 	key := modelRecordKey("task." + guarded.ID)
 	reads := st.readCount(key)
-	st.failRead = key
+	st.setFailRead(key)
 	if _, err := s.updateRunResult(run, runOK, "", true); err != nil {
 		t.Fatalf("an unrelated grant model prevented saving the run result: %v", err)
 	}

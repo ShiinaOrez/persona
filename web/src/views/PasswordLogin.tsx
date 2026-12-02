@@ -119,7 +119,7 @@ export function PasswordLoginView({
           <label className="flex h-10 items-center gap-2 rounded-control bg-inset px-3 shadow-hairline focus-within:shadow-[0_0_0_1px_var(--line-strong)]">
             <Icon name="key" size={14} className="text-ink-3" />
             <input
-              autoFocus
+              autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
               type="password"
               value={token}
               onChange={(e) => onTokenChange(e.target.value)}

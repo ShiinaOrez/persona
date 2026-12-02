@@ -155,9 +155,64 @@ class InboxDeltaTest {
         assertEquals(listOf("a"), repository.snapshot.value.records.map { it.hubItemId })
     }
 
-    private fun withHub(block: suspend TestScope.(DeltaTransport, Hub, RealInboxRepository) -> Unit) = runTest {
+    /**
+     * #21189: the hub pushes `managers` whenever a manager's "Needs you" count moves, nearly every Inbox change, and
+     * dropping the cursor on each made almost every read the whole list (2.37 MB, 2,155 times a day on one phone). The
+     * cursor stays while the managers the merged list asks are the same.
+     */
+    @Test fun aManagersPushThatChangesNoManagerKeepsTheCursor() = withHub(listOf("assistant", "second")) { transport, hub, repository ->
+        assertEquals("a whole list notes whom it asked", 1, transport.managerReads)
+        repeat(3) { hub.events.emit(ManagersEvent) }
+        runCurrent()
+        transport.answer = delta("c2")
+        repository.refresh()
+        transport.answer = delta("c3")
+        repository.refresh()
+        assertEquals(listOf("0", "c1", "c2"), transport.asked)
+        assertEquals("one roster read for the pushes, none once they are settled", 2, transport.managerReads)
+        assertEquals(listOf("a", "b"), repository.snapshot.value.records.map { it.hubItemId }.sorted())
+    }
+
+    @Test fun aManagersPushThatChangesTheManagersMakesTheNextReadWhole() = withHub(listOf("assistant", "second")) { transport, hub, repository ->
+        transport.managers = listOf("assistant")
+        hub.events.emit(ManagersEvent)
+        runCurrent()
+        transport.answer = whole("c2", item("a", "2026-12-01T10:00:00Z"))
+        repository.refresh()
+        assertEquals(listOf("0", "0"), transport.asked)
+        assertEquals(listOf("a"), repository.snapshot.value.records.map { it.hubItemId })
+        // The new managers are noted with the list they asked for.
+        hub.events.emit(ManagersEvent)
+        runCurrent()
+        transport.answer = delta("c3")
+        repository.refresh()
+        assertEquals("c2", transport.asked.last())
+    }
+
+    @Test fun managersThatCannotBeReadMakeTheNextReadWhole() = withHub(listOf("assistant", "second")) { transport, hub, repository ->
+        transport.managersFailure = IllegalStateException("roster unavailable")
+        hub.events.emit(ManagersEvent)
+        runCurrent()
+        transport.answer = whole("c2", item("a", "2026-12-01T10:00:00Z"))
+        repository.refresh()
+        assertEquals(listOf("0", "0"), transport.asked)
+    }
+
+    @Test fun aLostConnectionWithTheSameManagersKeepsTheCursor() = withHub(listOf("assistant", "second")) { transport, hub, repository ->
+        transport.answer = delta("c2")
+        hub.state.value = ConnectionState.Connecting
+        runCurrent()
+        val before = repository.snapshot.value.refreshes
+        hub.state.value = ConnectionState.Online
+        repository.snapshot.first { it.refreshes > before }
+        assertEquals(listOf("0", "c1"), transport.asked)
+        assertEquals(listOf("a", "b"), repository.snapshot.value.records.map { it.hubItemId }.sorted())
+    }
+
+    private fun withHub(managers: List<String>? = null, block: suspend TestScope.(DeltaTransport, Hub, RealInboxRepository) -> Unit) = runTest {
         val transport = DeltaTransport().apply {
             answer = whole("c1", item("a", "2026-12-01T10:00:00Z"), item("b", "2026-12-01T09:00:00Z", manager = "second"))
+            this.managers = managers
         }
         val hub = Hub()
         val directory = Files.createTempDirectory("inbox-delta-hub-test").toFile()
@@ -201,6 +256,15 @@ class InboxDeltaTest {
         val asked = mutableListOf<String>()
         var answer = JsonObject(emptyMap())
         var before: suspend () -> Unit = {}
+        /** Null: unknown, as a transport or hub without the roster. */
+        var managers: List<String>? = null
+        var managersFailure: Exception? = null
+        var managerReads = 0
+        override suspend fun inboxManagers(): List<String>? {
+            managerReads++
+            managersFailure?.let { throw it }
+            return managers
+        }
         override suspend fun inbox() = error("the list is asked with since")
         override suspend fun inbox(since: String): JsonObject {
             asked += since

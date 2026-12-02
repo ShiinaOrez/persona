@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/mailwire"
@@ -46,7 +47,7 @@ const (
 
 // Changes is mail newer than the last UID archived per mailbox, oldest first, one chat per account and
 // correspondent (mail-<account>-<address>); subject + text, 4 000 characters. An account that cannot be read is
-// skipped this time.
+// skipped this time. A partial read returns safe progress along with a short error code.
 //
 // The INBOX cursor is {"<account>": uid}, as mail-cursors.json always was. Each other folder uses MailFolderKey
 // in place of the account. Each key also has (absent when zero):
@@ -61,27 +62,43 @@ func (c mailConnector) Changes(ctx context.Context, cursor string, _ int) ([]con
 	if cursor != "" {
 		_ = json.Unmarshal([]byte(cursor), &cursors)
 	}
+	round := c.h.startMailSync(kbMailPoll)
+	defer func() { c.h.saveMailSync(ctx, round) }()
 	accounts, err := c.h.mail.ListAccounts()
+	inventoryCode := confirmedMailReadError(err)
+	round.note(connectorwire.SyncArchiveAccounts, "", inventoryCode)
 	if err != nil {
-		return nil, cursor, false, nil
+		return nil, cursor, false, mailArchiveReadError(inventoryCode)
 	}
+	round.listed(accounts)
 	var batches []connector.ChatBatch
-	more := false
+	var readErr mailArchiveReadError
+	more, advanced := false, false
 	for _, a := range accounts {
 		boxes, err := c.h.mail.IntakeMailboxes(ctx, a.ID.String())
+		folderCode := confirmedMailReadError(err)
+		round.note(connectorwire.SyncArchiveFolders, a.ID, folderCode)
 		if err != nil {
+			readErr = readErr.with(folderCode)
 			boxes = []string{"INBOX"} // Keep collecting INBOX while folder discovery is unavailable.
 		}
+		var summaries, gaps mailArchiveReadError
+		completeGap := true
 		for _, box := range boxes {
 			key := assistantwire.MailFolderKey(a.ID.String(), box)
 			st := loadMailCursor(cursors, key)
-			msgs, ok, err := c.mailChanges(ctx, a.ID.String(), box, &st)
+			before := st
+			msgs, read, err := c.mailChanges(ctx, a.ID.String(), box, &st)
 			if err != nil {
 				return nil, cursor, false, err
 			}
-			if !ok {
+			summaries, gaps = summaries.with(read.first), gaps.with(read.gap)
+			readErr = readErr.with(read.first).with(read.gap)
+			if read.first != "" {
+				completeGap = false
 				continue // keep this folder's cursor for the next round
 			}
+			completeGap = completeGap && st.holeTop == 0
 			for _, m := range msgs {
 				id := fmt.Sprint(m.UID)
 				if st.epoch != 0 {
@@ -91,22 +108,53 @@ func (c mailConnector) Changes(ctx context.Context, cursor string, _ int) ([]con
 				if key != a.ID.String() {
 					id = key + ":" + id
 				}
-				batches = append(batches, c.archiveMessage(ctx, a, box, m, id, len(batches) < mailArchiveReads))
+				batches = append(batches, c.archiveMessage(ctx, a, box, m, id, len(batches) < mailArchiveReads, &round))
 			}
 			st.store(cursors, key)
+			advanced = advanced || st != before
 			more = more || st.holeTop != 0 || st.deferred
 		}
+		if summaries != "" || folderCode == "" && len(boxes) > 0 {
+			round.note(connectorwire.SyncArchiveSummaries, a.ID, connectorwire.SyncReadCode(summaries))
+		}
+		if gaps != "" || folderCode == "" && completeGap {
+			round.note(connectorwire.SyncArchiveGap, a.ID, connectorwire.SyncReadCode(gaps))
+		}
+		accountCode := mailArchiveReadError(folderCode).with(connectorwire.SyncReadCode(summaries)).with(connectorwire.SyncReadCode(gaps))
+		if accountCode != "" || completeGap {
+			round.note(connectorwire.SyncArchiveAccount, a.ID, connectorwire.SyncReadCode(accountCode))
+		}
+		readErr = readErr.with(round.code(connectorwire.SyncArchiveAccount, a.ID))
+	}
+	if readErr != "" && !advanced {
+		return batches, cursor, more, readErr
 	}
 	raw, _ := json.Marshal(cursors)
+	if readErr != "" {
+		return batches, string(raw), more, readErr
+	}
 	return batches, string(raw), more, nil
 }
 
-func (c mailConnector) archiveMessage(ctx context.Context, a mailwire.MailAccount, box string, m mailwire.MailSummary, id string, readFull bool) connector.ChatBatch {
+type mailArchiveReadError connectorwire.SyncReadCode
+
+func (e mailArchiveReadError) Error() string { return "mail archive read: " + string(e) }
+
+func (e mailArchiveReadError) with(code connectorwire.SyncReadCode) mailArchiveReadError {
+	if e == "" || code == connectorwire.SyncReadLoginRefused {
+		return mailArchiveReadError(code)
+	}
+	return e
+}
+
+func (c mailConnector) archiveMessage(ctx context.Context, a mailwire.MailAccount, box string, m mailwire.MailSummary, id string, readFull bool, round *mailSyncRound) connector.ChatBatch {
 	text := m.Snippet
-	if readFull {
-		if full, err := c.h.mail.GetMessage(ctx, a.ID.String(), m.UID, box); err == nil && strings.TrimSpace(full.Text) != "" {
+	if readFull && round.code(connectorwire.SyncArchiveAccount, a.ID) != connectorwire.SyncReadLoginRefused {
+		full, err := c.h.mail.GetMessage(ctx, a.ID.String(), m.UID, box)
+		if full != nil && strings.TrimSpace(full.Text) != "" {
 			text = full.Text
 		}
+		round.noteBody(connectorwire.SyncArchiveBody, connectorwire.SyncArchiveAccount, a.ID, full, err)
 	}
 	at, _ := time.Parse(time.RFC3339, m.Date)
 	addr, name := strings.ToLower(m.From.Email), m.From.Name
@@ -149,20 +197,23 @@ func (st mailCursor) store(cursors map[string]uint32, id string) {
 	}
 }
 
-// mailChanges is the mailbox's mail to archive now, oldest first, moving st past it; ok is false when the
-// inbox could not be read (st is left as it was).
-func (c mailConnector) mailChanges(ctx context.Context, account, box string, st *mailCursor) ([]mailwire.MailSummary, bool, error) {
+type mailArchiveRead struct {
+	first, gap connectorwire.SyncReadCode
+}
+
+// mailChanges reads a mailbox's next pages. A failed first page leaves its cursor untouched.
+func (c mailConnector) mailChanges(ctx context.Context, account, box string, st *mailCursor) ([]mailwire.MailSummary, mailArchiveRead, error) {
 	if st.epoch != 0 && st.validity == 0 {
-		return nil, false, errors.New("mail archive identity epoch has no known validity")
+		return nil, mailArchiveRead{}, errors.New("mail archive identity epoch has no known validity")
 	}
 	res, err := c.h.mail.ListMessages(ctx, mailwire.ListOptions{AccountID: mailwire.MailAccountID(account), Mailbox: box, Limit: mailArchivePage})
 	if err != nil {
-		return nil, false, nil
+		return nil, mailArchiveRead{first: confirmedMailReadError(err)}, nil
 	}
 	var after time.Time // only mail newer than this, after a renumbering
 	if st.validity != 0 && res.UIDValidity != 0 && st.validity != res.UIDValidity {
 		if st.epoch == ^uint32(0) {
-			return nil, false, errors.New("mail archive identity epoch exhausted")
+			return nil, mailArchiveRead{}, errors.New("mail archive identity epoch exhausted")
 		}
 		if st.newest != 0 {
 			after = time.Unix(int64(st.newest), 0)
@@ -186,10 +237,16 @@ func (c mailConnector) mailChanges(ctx context.Context, account, box string, st 
 	}
 	// Below the newest page, the hole page by page, at most mailArchivePages pages in all.
 	pages := 1
+	var read mailArchiveRead
 	fill := func() {
 		for ; st.holeTop != 0 && pages < mailArchivePages; pages++ {
 			page, err := c.h.mail.ListMessages(ctx, mailwire.ListOptions{AccountID: mailwire.MailAccountID(account), Mailbox: box, Limit: mailArchivePage, BeforeUID: st.holeTop})
-			if err != nil || (page.UIDValidity != 0 && page.UIDValidity != st.validity) {
+			if err != nil || (page.UIDValidity != 0 && page.UIDValidity != st.validity) ||
+				!pageReaches(page, st.holeFloor) && page.NextBeforeUID >= st.holeTop {
+				read.gap = confirmedMailReadError(err)
+				if read.gap == "" {
+					read.gap = connectorwire.SyncReadFailed
+				}
 				pages = mailArchivePages // read again next time; a renumbering in between is seen on the newest page then
 				return
 			}
@@ -198,7 +255,7 @@ func (c mailConnector) mailChanges(ctx context.Context, account, box string, st 
 					take(m)
 				}
 			}
-			if pageReaches(page, st.holeFloor) || page.NextBeforeUID >= st.holeTop {
+			if pageReaches(page, st.holeFloor) {
 				st.holeFloor, st.holeTop = 0, 0
 			} else {
 				st.holeTop = page.NextBeforeUID
@@ -224,7 +281,7 @@ func (c mailConnector) mailChanges(ctx context.Context, account, box string, st 
 	}
 	fill() // the hole the newest page left, with the pages still left
 	slices.SortFunc(out, func(a, b mailwire.MailSummary) int { return cmp.Compare(a.UID, b.UID) })
-	return out, true, nil
+	return out, read, nil
 }
 
 // pageReaches says a page (newest first, down from its before_uid) holds every UID above floor up to it.

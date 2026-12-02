@@ -116,22 +116,25 @@ func (c syncItems) Items(ctx context.Context) ([]kbwire.Item, error) {
 // DocTitle is not looked up: the documents come with their titles.
 func (syncItems) DocTitle(context.Context, string) string { return "" }
 
-// Status is how the sync is doing, from the settings as last read: ok while a binding reads, not configured before
-// any, not signed in when every binding must be authorized again.
-func (c syncConnector) Status(context.Context) connectorwire.Status {
+// Status keeps the connector available while any binding can read and projects each binding independently.
+func (c syncConnector) Status(ctx context.Context) connectorwire.Status {
 	c.s.mu.Lock()
 	st, have := c.s.last.clone(), c.s.haveLast
 	c.s.mu.Unlock()
 	if !have {
 		var err error
-		if st, err = c.s.load(context.Background()); err != nil {
+		if st, err = c.s.load(ctx); err != nil {
 			return connectorwire.Status{State: connectorwire.StateError}
 		}
 	}
 	n, reauth := 0, 0
 	var last connectorwire.Status
 	for _, b := range st.bindings {
-		if b.pending() || !b.Enabled {
+		if b.pending() {
+			continue
+		}
+		last.SyncHealth = append(last.SyncHealth, bindingSyncHealth(b)...)
+		if !b.Enabled {
 			continue
 		}
 		n++
@@ -154,4 +157,48 @@ func (c syncConnector) Status(context.Context) connectorwire.Status {
 		last.State = connectorwire.StateOK
 	}
 	return last
+}
+
+// bindingSyncHealth reads the existing binding. Its legacy health remains authoritative for
+// reconnection, including a grant that expires outside a scheduled run.
+func bindingSyncHealth(b syncBinding) []connectorwire.SyncHealth {
+	subject := connectorwire.SyncSubject(b.Key)
+	full, incremental := b.FullSync, b.IncrementalSync
+	full.Stage, full.Subject = connectorwire.SyncFull, subject
+	incremental.Stage, incremental.Subject = connectorwire.SyncIncremental, subject
+	switch {
+	case !b.Enabled:
+		return []connectorwire.SyncHealth{full.Disabled()}
+	case (b.Health == larksyncwire.HealthNeedsReauth || !b.authorized()) && full.State != connectorwire.SyncReconnect && incremental.State != connectorwire.SyncReconnect:
+		full.State, full.Code, full.Sustained = connectorwire.SyncReconnect, connectorwire.SyncReadLoginRefused, true
+	case full.State == "" && incremental.State == "":
+		// Settings written before stage health existed still report their last outcome.
+		code := syncHealthCode(b.Health)
+		if !b.LastRunAt.IsZero() {
+			full = full.Observe(b.LastRunAt, 0, code)
+		} else if code != "" {
+			full.State, full.Code = connectorwire.SyncPartial, code
+		}
+	}
+	var out []connectorwire.SyncHealth
+	if full.State != "" {
+		out = append(out, full)
+	}
+	if incremental.State != "" {
+		out = append(out, incremental)
+	}
+	return out
+}
+
+func syncHealthCode(health string) connectorwire.SyncReadCode {
+	switch health {
+	case "", larksyncwire.HealthOK:
+		return ""
+	case larksyncwire.HealthNeedsReauth:
+		return connectorwire.SyncReadLoginRefused
+	case larksyncwire.HealthRateLimited:
+		return connectorwire.SyncReadRateLimited
+	default:
+		return connectorwire.SyncReadFailed
+	}
 }

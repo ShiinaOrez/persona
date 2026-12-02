@@ -158,7 +158,7 @@ func (a startAgent) supportsPermissionMode(mode string) bool {
 func (s *Service) fitNewLauncher(ctx context.Context, m Device, own startPick, params map[string]any) (string, startAgent, error) {
 	note, agent, err := s.fitLauncher(ctx, m, own, params)
 	if err == nil {
-		err = s.fitStartModel(ctx, m, own, params) // the caller's model on the launcher it starts with (launcher_model_fit.go)
+		err = s.fitStartModel(ctx, m, own, agent, params) // the model on the launcher it starts with (launcher_model_fit.go)
 	}
 	if err == nil {
 		err = s.applyOmpStartDefaults(ctx, m, own, agent, params)

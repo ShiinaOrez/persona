@@ -169,7 +169,8 @@ func parseMessage(raw []byte, msg *MailMessage) {
 		}
 	}
 
-	body := messageBody(raw)
+	body, degraded := messageBody(raw)
+	msg.BodyDegraded = degraded
 	msg.Text = body.text
 	if body.html != "" {
 		msg.HTML = body.html
@@ -220,12 +221,12 @@ type mailBody struct {
 // text}, or multipart/related {html, image, html}), so the parts of a mixed or related entity are joined in order
 // (RFC 2046 5.1.3). The parts of a multipart/alternative are renderings of the same content (5.1.4): one of each kind
 // is kept, so nothing is doubled. go-message's mail.Reader flattens the tree and loses that difference, hence the walk.
-func messageBody(raw []byte) mailBody {
+func messageBody(raw []byte) (mailBody, bool) {
 	e, err := gomessage.Read(bytes.NewReader(raw))
 	if e == nil || (err != nil && !gomessage.IsUnknownCharset(err)) {
-		return mailBody{} // what gomail.CreateReader gives up on, as the attachment walk does
+		return mailBody{}, true // what gomail.CreateReader gives up on, as the attachment walk does
 	}
-	w := bodyWalk{left: maxBodyBytes}
+	w := bodyWalk{left: maxBodyBytes, degraded: err != nil}
 	body := w.entity(e, 0)
 	if body.text == "" {
 		body.text = w.namedText
@@ -233,11 +234,12 @@ func messageBody(raw []byte) mailBody {
 	if body.html == "" {
 		body.html = w.namedHTML
 	}
-	return body
+	return body, w.degraded
 }
 
 // bodyWalk is one walk of messageBody.
 type bodyWalk struct {
+	degraded             bool
 	left                 int    // bytes the body may still take
 	namedText, namedHTML string // the first named inline text/plain and text/html part, the body only when no other is
 }
@@ -247,6 +249,7 @@ type bodyWalk struct {
 func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 	if mr := e.MultipartReader(); mr != nil {
 		if depth >= textFromEntityMaxDepth {
+			w.degraded = true
 			return mailBody{}
 		}
 		mediaType, _, _ := e.Header.ContentType()
@@ -255,7 +258,11 @@ func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 		for {
 			p, err := mr.NextPart()
 			if gomessage.IsUnknownEncoding(err) {
+				w.degraded = true
 				continue
+			}
+			if err != nil && err != io.EOF {
+				w.degraded = true
 			}
 			if p == nil || (err != nil && !gomessage.IsUnknownCharset(err)) {
 				return out // end of this multipart (or a truncated tail)
@@ -281,7 +288,12 @@ func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 	if (!isText && !isHTML) || headerToken(disposition) == "attachment" {
 		return mailBody{}
 	}
-	body := readAllTolerant(e.Body, max(w.left, 0))
+	var decoded bytes.Buffer
+	_, err := io.CopyN(&decoded, e.Body, int64(max(w.left, 0)))
+	if err != nil && err != io.EOF {
+		w.degraded = true
+	}
+	body := decoded.String()
 	w.left -= len(body)
 	if strings.TrimSpace(body) == "" {
 		return mailBody{} // Apple Mail ends with an empty text part after a file

@@ -12,6 +12,7 @@ import {
   panelSections,
   rowBlock,
   rowCustomizable,
+  shownEffort,
   type PanelConfig,
   type PanelPreset,
   type PanelOverride,
@@ -32,7 +33,7 @@ import { Button, cx, Spinner } from "../atoms";
 import { Icon } from "../icons";
 import { NARROW_QUERY, returnFocus, SHEET_QUERY, useMedia } from "../overlay";
 import { AxisColumn, LevelColumn, SAVED_SIDE, SpeedSwitch } from "./Columns";
-import { axisChoices, entryOf, routeAxes, routeWords, sourceFor } from "../../lib/route-axes";
+import { axisChoices, entryOf, pairSource, routeAxes, routeWords, sourceFor } from "../../lib/route-axes";
 import { effortTitle } from "../../lib/session-actions";
 import { Flyout, type FlyoutMode } from "./Flyout";
 import { LauncherRow } from "./LauncherRow";
@@ -170,13 +171,6 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
         : null,
     [dualView, view, providers, state, query, store.favorites, store.recent, store.overrides, openFamilies, recommended],
   );
-  const matches = providers.filter((p) =>
-    query
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .every((word) => [p.name, p.id, p.engineLabel].some((value) => value?.toLowerCase().includes(word))),
-  );
   const toggleLauncher = (id: string) => {
     setFly(null);
     setExpanded((now) => {
@@ -195,21 +189,34 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
   // the four dimensions (four-dimension picker): the providers split into engines (runtimes only) and channels (gateways, sign-ins,
   // launchers); the side is the provider of the chosen engine × channel
   const axes = useMemo(() => routeAxes(providers), [providers]);
+  // a hub route its launcher already stands for is found as that launcher (the route that runs now stays)
+  const matches = providers.filter((p) => !entryOf(axes, p.id)?.alias || p.id === state.current?.provider).filter((p) =>
+    query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => [p.name, p.id, p.engineLabel].some((value) => value?.toLowerCase().includes(word))),
+  );
   const sideEntry = side !== SAVED_SIDE ? entryOf(axes, side) : undefined;
   const choices = useMemo(() => axisChoices(axes, { runtime: sideEntry?.runtime, channel: sideEntry?.channel }), [axes, sideEntry?.runtime, sideEntry?.channel]);
   // a narrow screen groups the launchers under their engine and names each by its channel: engine → channel → model,
   // the effort in each model's flyout (four-dimension picker)
   const byRuntime = useMemo(() => {
     const out: { runtime: string; label: string; sections: PanelSection[] }[] = [];
+    const current = state.current?.provider;
     for (const sec of sections) {
       const e = entryOf(axes, sec.provider?.id);
       if (!e) continue;
       let g = out.find((x) => x.runtime === e.runtime);
       if (!g) out.push((g = { runtime: e.runtime, label: axes.runtimes.find((r) => r.id === e.runtime)?.label ?? e.runtime, sections: [] }));
-      g.sections.push(sec);
+      // one row per engine × channel: a launcher and the hub's route for it are one channel (the one that runs now, else
+      // the pair's primary), never two rows of the same name
+      const twin = g.sections.findIndex((x) => entryOf(axes, x.provider?.id)?.channel === e.channel);
+      if (twin < 0) g.sections.push(sec);
+      else if (sec.provider?.id === current || (!e.alias && g.sections[twin].provider?.id !== current)) g.sections[twin] = sec;
     }
     return out;
-  }, [sections, axes]);
+  }, [sections, axes, state.current?.provider]);
   const channelName = (id: string | undefined) => {
     const e = entryOf(axes, id);
     return e ? axes.channels.find((c) => c.id === e.channel)?.label : undefined;
@@ -232,18 +239,26 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
   const levelRow = columns
     ? (rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.current) ?? (modelFirst ? modelFirst.rows[0] : undefined))
     : undefined;
+  // the effort column never goes blank on an engine or channel whose models don't include the one that runs: it shows
+  // the new route's default model (else its first) until another is pointed at
+  const effortRow =
+    levelRow ??
+    (columns && !modelFirst && side !== SAVED_SIDE
+      ? (rows.find((r) => r.kind === "model" && r.model.currentDefault) ?? rows.find((r) => r.kind === "model" && r.model.providerDefault) ?? rows.find((r) => r.kind === "model"))
+      : undefined);
 
   // every level the chosen engine × channel offers: the effort column lists them all, the model's own lit
   const allLevels = useMemo(() => {
     const seen = new Set<string>();
-    for (const m of levelRow?.provider.models ?? []) for (const e of m.efforts ?? []) seen.add(e);
+    for (const m of effortRow?.provider.models ?? []) for (const e of m.efforts ?? []) seen.add(e);
     // the models' own order (a runtime's lowest level first); a level only some models list goes where it first shows
     return [...seen];
-  }, [levelRow?.provider.models]);
-  // the default view (model + effort) says which engine · channel · model · effort it picked for you
+  }, [effortRow?.provider.models]);
+  // the default view (model + effort) says which engine · channel · model · effort it picked for you (a Default row: the
+  // model it runs)
   const autoRow = modelFirst ? (levelRow ?? rows.find((r) => r.current) ?? modelFirst.quick[0] ?? modelFirst.rows[0]) : undefined;
   const autoRoute = autoRow
-    ? [routeWords(axes, autoRow.provider.id), autoRow.model.name, autoRow.setup.effort ? effortTitle(autoRow.setup.effort) : ""].filter(Boolean).join(" · ")
+    ? [routeWords(axes, autoRow.provider.id), autoRow.model.runs || autoRow.model.name, shownEffort(autoRow.setup, autoRow.model) ? effortTitle(shownEffort(autoRow.setup, autoRow.model)) : ""].filter(Boolean).join(" · ")
     : "";
 
   const onInspectRef = useRef(onInspect);
@@ -599,7 +614,7 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
   };
   const chooseChannel = (channel: string) => {
     const runtime = sideEntry?.runtime ?? axes.entries.find((e) => e.channel === channel)?.runtime;
-    const id = runtime ? axes.entries.find((e) => e.runtime === runtime && e.channel === channel)?.id : undefined;
+    const id = pairSource(axes, runtime, channel);
     if (id) chooseSide(id);
   };
   const toggleView = () => {
@@ -1070,7 +1085,7 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
                 )}
               </div>
             </div>
-            {columns && <LevelColumn row={levelRow} all={allLevels} disabled={levelOff(levelRow)} onLevel={(effort) => levelRow && void chooseLevel(levelRow, effort)} />}
+            {columns && <LevelColumn row={effortRow} all={allLevels} disabled={levelOff(effortRow)} onLevel={(effort) => effortRow && void chooseLevel(effortRow, effort)} />}
           </div>
           <div className="flex shrink-0 items-center gap-2 border-t border-line px-3.5 py-[9px]">
             {columns && levelRow?.model.speeds && levelRow.kind !== "preset" && (

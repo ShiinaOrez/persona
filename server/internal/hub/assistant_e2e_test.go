@@ -26,13 +26,7 @@ func TestAssistantOverTheBus(t *testing.T) {
 	h, srv, _ := newBusHub(t)
 	store := managerDB(t, h) // the assistant's state: its settings and tables
 	ctx := context.Background()
-	keys := []string{"assistant", "assistant.tasks", "assistant.routines", "assistant.followups", "assistant.runs",
-		"assistant.titles", "assistant.archived", "assistant.relay"}
-	clear := func() {
-		for _, k := range keys {
-			_ = store.PutSetting(context.Background(), k, nil)
-		}
-	}
+	clear := func() { clearAssistantSettings(store) }
 	clear()
 	t.Cleanup(clear)
 	old := taskSettleDelay

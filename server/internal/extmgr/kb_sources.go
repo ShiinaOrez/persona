@@ -85,6 +85,10 @@ func (h *Manager) kbSourcesCall(ctx context.Context, p assistantwire.AppCall) (j
 				}
 			}
 			res.Batches, res.Next, res.More, err = arch.Changes(ctx, a.Cursor, a.Limit)
+			var partial mailArchiveReadError
+			if errors.As(err, &partial) {
+				res.ReadError, res.More, err = connectorwire.SyncReadCode(partial), false, nil
+			}
 			if res.Batches == nil {
 				res.Batches = []connector.ChatBatch{}
 			}

@@ -5,7 +5,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LauncherModels } from "../../lib/launcher-models";
 import type { PanelModel, PanelProvider, PanelState } from "../../lib/model-panel";
+import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
 
 vi.hoisted(() => {
@@ -22,6 +24,7 @@ vi.hoisted(() => {
 
 const { ModelPanel } = await import("./ModelPanel");
 const { panelStoreKey } = await import("./store");
+const { sessionPanel } = await import("../../lib/session-panel");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -315,6 +318,23 @@ describe("the model panel's columns", () => {
     expect(groups.find((g) => g.dataset.panelFamily === "gpt")?.querySelector("[data-panel-fold]")).toBeNull();
     expect(groups.find((g) => g.dataset.panelFamily === "other")?.querySelector("[data-panel-fold]")).toBeNull();
   });
+
+  it("an Agent's Claude Code default entry keeps the model it runs as its second line, with no ID line; the effort column names that model", async () => {
+    const list: LauncherModels = { agent: "claude", models: [
+      { id: "default", name: "Default (recommended)", default: true, resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
+      { id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
+    ] };
+    // no model reported yet: the default entry is what runs
+    const s = { machine_id: "mac", session_id: "s1", title: "t", cwd: "/code", status: "idle", state: "idle", agent: "claude", launcher: "claude", effort: "high" } as Session;
+    const { providers, state: running } = sessionPanel(s, [{ name: "claude" }], () => ({ list }));
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={vi.fn()} providers={providers} state={running} scope="agent" onPick={vi.fn(async () => true)} />));
+    await flush();
+    const entry = rows().find((r) => r.dataset.panelRow === "model:claude\ndefault")!;
+    expect(label(entry)).toBe(t("lib-new-agent-panel.follow_launcher"));
+    expect(entry.querySelector('[title="Opus 5.5"]')?.textContent).toBe("Opus 5.5");
+    expect(entry.querySelector("[data-row-id]")).toBeNull();
+    expect(document.body.querySelector("[data-panel-levels] span.ml-auto")?.textContent).toBe("Opus 5.5");
+  });
 });
 
 describe("four independent dimensions (engine, channel, model, effort)", () => {
@@ -343,13 +363,14 @@ describe("four independent dimensions (engine, channel, model, effort)", () => {
     const engines = option("runtime").map(name);
     expect(engines).toEqual(["Claude Code", "Codex", "Antigravity"]);
     for (const gateway of ["relaygate", "relaygate_api", "RelayGate Codex", "Antigravity (RelayGate)"]) expect(engines).not.toContain(gateway);
-    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate", "relaygate_api"]);
+    // the direct API launcher is its own channel and says so, never a second "relaygate"
+    expect(option("channel").map(name)).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
   });
 
   it("filters the others live and greys what doesn't fit with a reason, never hiding it", async () => {
     const onPick = await show();
     // Codex: relaygate_api serves only Claude Code, so it is greyed with why and can't be chosen
-    const api = option("channel").find((b) => name(b) === "relaygate_api")!;
+    const api = option("channel").find((b) => name(b) === "RelayGate（直接 API）")!;
     expect(api.getAttribute("aria-disabled")).toBe("true");
     expect(api.querySelector("[data-panel-axis-reason]")?.textContent).toContain("当前引擎不支持此渠道");
     act(() => api.click());
@@ -367,6 +388,94 @@ describe("four independent dimensions (engine, channel, model, effort)", () => {
     // engine Claude Code keeps the RelayGate channel (its route there), and relaygate_api becomes choosable
     act(() => option("runtime", "claude")[0].click());
     expect(rows().map((r) => r.dataset.panelRow)).toEqual(["model:relaygate\nopus"]);
-    expect(option("channel").find((b) => name(b) === "relaygate_api")!.hasAttribute("aria-disabled")).toBe(false);
+    expect(option("channel").find((b) => name(b) === "RelayGate（直接 API）")!.hasAttribute("aria-disabled")).toBe(false);
+  });
+});
+
+describe("the columns after a switch (live defects)", () => {
+  it("keeps the effort column filled with the new engine's default model when the one that runs isn't there", async () => {
+    await open();
+    expect(levels().length).toBeGreaterThan(0);
+    act(() => side("codex").click());
+    await flush();
+    // no hover, no pick: the effort column shows the new route's first model, not a blank column
+    expect(document.body.querySelector("[data-panel-levels]")!.textContent).toContain("GPT 5.5");
+    expect(levels().map((b) => b.dataset.panelLevel)).toEqual(["low", "medium", "high"]);
+    expect(levels().some((b) => b.disabled)).toBe(false);
+  });
+
+  it("never lets a greyed option's multi-line reason be squeezed: every column entry keeps its own height", async () => {
+    await open();
+    const entries = [...document.body.querySelectorAll<HTMLButtonElement>("[data-panel-axis-option], [data-panel-level]")];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const b of entries) expect(b.classList.contains("shrink-0")).toBe(true);
+    for (const r of rows()) expect(r.classList.contains("shrink-0")).toBe(true);
+    // the engine column is wide enough for "Claude Code" with its check
+    expect(document.body.querySelector('[data-panel-axis="runtime"]')!.classList.contains("w-[160px]")).toBe(true);
+  });
+
+  it("lists one channel per gateway with launchers, hub routes, a direct API and Oh My Pi together", async () => {
+    const m = (id: string): PanelModel => ({ id, name: id, efforts: ["low", "high"] });
+    const providers: PanelProvider[] = [
+      { id: "claude", name: "Claude Code", engine: "claude", models: [m("opus")] },
+      { id: "codex", name: "Codex", engine: "codex", models: [m("gpt-5.5")] },
+      { id: "relaygate", name: "RelayGate", engine: "claude", models: [m("opus")] },
+      { id: "relaygate_api", name: "RelayGate", engine: "claude", models: [m("opus")] },
+      { id: "relaygate-codex", name: "RelayGate Codex", engine: "codex", models: [m("gpt-5.5")] },
+      { id: "execution:relaygate:claude", name: "RelayGate · Claude Code", engine: "claude", runtime: "claude", channel: "relaygate", models: [m("opus")] },
+      { id: "execution:relaygate:codex", name: "RelayGate · Codex", engine: "codex", runtime: "codex", channel: "relaygate", models: [m("gpt-5.5")] },
+      { id: "execution:relaygate:agy", name: "RelayGate · Antigravity", engine: "agy", runtime: "agy", channel: "relaygate", models: [m("gemini")] },
+      { id: "execution:relaygate:omp", name: "RelayGate · Oh My Pi", engine: "omp", runtime: "omp", channel: "relaygate", models: [m("opus")] },
+    ];
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={providers} state={{ current: { provider: "claude", model: "opus" }, recommended: ["claude"] }} scope="assistant" onPick={async () => true} />));
+    await flush();
+    const channels = [...document.body.querySelectorAll<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option]')].map(label);
+    expect(channels).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
+    // choosing the gateway on Claude Code opens the launcher, not the hub's route for it
+    const gateway = document.body.querySelector<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option="gw:relaygate"]')!;
+    act(() => gateway.click());
+    await flush();
+    expect(rows()[0]?.dataset.panelRow).toBe("model:relaygate\nopus");
+  });
+
+  it("says the effort in the default view's auto line, the model's default when the setup keeps none", async () => {
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={() => {}} providers={[codex]} state={{ current: { provider: "codex", model: "gpt-5.5" }, recommended: ["codex"] }} scope="assistant" onPick={async () => true} initialView="models" />));
+    await flush();
+    const auto = document.body.querySelector("[data-panel-auto-route]")!;
+    expect(auto.textContent).toContain("Codex · 原生登录 · GPT 5.5 · Medium");
+  });
+
+  it("renders compatibility bridge badges for bridged_stable and bridged_experimental models and localizes CLI copy", async () => {
+    const bridgedProviders: PanelProvider[] = [
+      {
+        id: "relaygate",
+        name: "RelayGate",
+        engine: "claude",
+        models: [
+          { id: "claude-opus-5-5", name: "Opus 5.5", description: "Custom Opus model (claude-opus-5-5)", efforts: ["low", "high"] },
+          { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high"], edgeTier: "bridged_stable" },
+          { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "high"], edgeTier: "bridged_experimental" },
+        ],
+      },
+    ];
+    act(() =>
+      root.render(
+        <ModelPanel
+          anchor={anchor}
+          onClose={vi.fn()}
+          providers={bridgedProviders}
+          state={{ current: { provider: "relaygate", model: "claude-opus-5-5", effort: "high" }, recommended: [] }}
+          scope="assistant"
+          onPick={vi.fn(async () => true)}
+        />,
+      ),
+    );
+    await flush();
+    const stableBadge = document.body.querySelector('[data-bridge-badge="bridged_stable"]');
+    const expBadge = document.body.querySelector('[data-bridge-badge="bridged_experimental"]');
+    expect(stableBadge?.textContent).toBe(t("ui-modelpanel.bridged"));
+    expect(expBadge?.textContent).toBe(t("ui-modelpanel.bridged_experimental"));
+    const opusRow = rows().find((r) => r.dataset.panelRow === "model:relaygate\nclaude-opus-5-5")!;
+    expect(opusRow.getAttribute("title")).toBe("自定义 Opus 模型（claude-opus-5-5）");
   });
 });

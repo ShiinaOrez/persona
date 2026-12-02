@@ -3,8 +3,11 @@
 // the page is not in front. Every device that can ring rings at once and the first answer has the call (the hub's 409
 // for a later one): another device's answer turns the card into "Answered on another device" for a moment, any other
 // end takes it away. Answer reports it, opens the call's conversation (its matter and its card are there) and asks for
-// a voice call there (lib/voice-request.ts). A review meeting's call is named for the meeting.
+// a voice call there (lib/voice-request.ts), unless a module takes the call's kind (core/module-host.ts
+// takeAnsweredCall: the weekly review's meeting walks the review in its presenter, #19127). A review meeting's call is
+// named for the meeting.
 import { useEffect, useRef, useState } from "react";
+import { takeAnsweredCall } from "../../core/module-host";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { conversationRoute } from "../../lib/conversation-page";
@@ -90,6 +93,13 @@ export function IncomingCall({ id, onGone }: { id: string; onGone: () => void })
       await report("answered");
     } catch (e) {
       setPhase(e instanceof ApiError && e.status === 409 ? "elsewhere" : "ringing");
+      return;
+    }
+    // a module that takes this kind of call goes on with it on its own page (the weekly review's meeting walks the
+    // review, #19127); else the call is the conversation's, with a voice call
+    const taken = await takeAnsweredCall({ id: call.id, kind: call.kind || "urgent", machineId: call.machine_id, conversationId: call.conversation_id, info: call as unknown as Record<string, unknown> });
+    if (taken) {
+      gone.current();
       return;
     }
     const s = getState();

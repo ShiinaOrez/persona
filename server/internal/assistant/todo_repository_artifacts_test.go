@@ -121,7 +121,10 @@ func TestTaskRepositoryArtifactsRouteFeedbackToExistingAgent(t *testing.T) {
 			case "work artifacts":
 				s.putWork(t.Context(), work)
 			case "scheduled triage artifacts":
-				if !s.putTriageWork(work, 0) {
+				s.work.mu.Lock()
+				gen := s.work.generation[[2]string{work.MachineID, work.SessionID}]
+				s.work.mu.Unlock()
+				if !s.putTriageWork(work, gen) {
 					t.Fatal("triage did not commit its artifacts")
 				}
 			}

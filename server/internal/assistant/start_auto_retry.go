@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -141,23 +142,136 @@ func (s *Service) autoRetryStillWanted(id string) bool {
 	return ok && t.DoneAt == nil && !t.Cancelled() && len(activeTodoAgents(t)) == 0
 }
 
-// startedMeanwhile looks for a session the machine made for to-do t.TodoID (its creation id) after a start whose
-// result was unknown. listed is false when the machine's list could not be read.
-func (s *Service) startedMeanwhile(ctx context.Context, t PlanTask) (mid, sid string, found, listed bool) {
+// hasDedicatedTaskWorkspace reports whether t owns an isolated workspace directory
+// allocated specifically for this task (new worktree, scratch, or prepared backend
+// workspace), as opposed to a shared or existing checkout (#21106).
+func (t PlanTask) hasDedicatedTaskWorkspace() bool {
+	if t.usesPreparedWorkspace() {
+		return true
+	}
+	if t.Workspace != nil && (t.Workspace.Mode == workspaceNew || t.Workspace.Mode == workspaceScratch) {
+		return true
+	}
+	return t.WorkspaceResolved != nil && (t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused)
+}
+
+// liveWorkspaceSession reports whether c is a live non-assistant session that
+// should be reconciled or guarded against duplicate concurrent starts in a
+// dedicated task workspace (#21106).
+func liveWorkspaceSession(c proto.Session) bool {
+	return !c.Assistant && !c.Archived && c.StartError == "" &&
+		c.Status != proto.StatusOffline && c.Status != proto.StatusInterrupted &&
+		!switchStopped(c)
+}
+
+// queryStartOpStatus asks the node whether a start carrying opID already created
+// a session, is still running (pending), or is unknown (#21106).
+func (s *Service) queryStartOpStatus(ctx context.Context, machineID, opID string) (proto.StartStatus, bool) {
+	if machineID == "" || strings.TrimSpace(opID) == "" {
+		return proto.StartStatus{}, false
+	}
+	qctx, cancel := context.WithTimeout(ctx, agentStartListTimeout)
+	defer cancel()
+	var st proto.StartStatus
+	if err := s.call(qctx, machineID, proto.MethodStartStatus, proto.StartStatusParams{OpID: proto.StartOpID(opID)}, &st); err != nil {
+		return proto.StartStatus{}, false
+	}
+	return st, st.State != ""
+}
+
+// findLateWorkspaceSessions returns live unlinked sessions in t's workspace that
+// were not present before t's start attempt began (#21106).
+func (s *Service) findLateWorkspaceSessions(ctx context.Context, m Device, t PlanTask, list []proto.Session, linked map[string]bool) []proto.Session {
+	if strings.TrimSpace(t.Cwd) == "" {
+		return nil
+	}
+	dirKey := s.taskDirKey(ctx, m.ID)
+	launcher := s.startLauncher(ctx, t.Launcher)
+	wantAgent := s.launcherAgent(ctx, m.ID, launcher)
+	dedicated := t.hasDedicatedTaskWorkspace()
+	var matches []proto.Session
+	for _, c := range list {
+		if !liveWorkspaceSession(c) || sessionLinkedToOpenTodo(linked, c) || !sessionMatchesTaskDir(dirKey, c, t.Cwd) {
+			continue
+		}
+		if t.preStartSessionIDs != nil && t.preStartSessionIDs[c.SessionID] {
+			continue
+		}
+		if dedicated {
+			if c.SourceKind != proto.SourceRuntime && !c.StartedByPersona {
+				continue
+			}
+			if t.preStartSessionIDs == nil && !t.startAttemptAt.IsZero() && !c.UpdatedAt.IsZero() && c.UpdatedAt.Before(t.startAttemptAt.Add(-5*time.Second)) {
+				continue
+			}
+			matches = append(matches, c)
+			continue
+		}
+		if t.preStartSessionIDs == nil || !c.StartedByPersona || c.UpdatedAt.IsZero() {
+			continue
+		}
+		if !t.startAttemptAt.IsZero() && c.UpdatedAt.Before(t.startAttemptAt.Add(-5*time.Second)) {
+			continue
+		}
+		launcherMatch := launcher == "" || c.Launcher == launcher || (wantAgent != "" && c.Agent == wantAgent)
+		if !launcherMatch {
+			continue
+		}
+		matches = append(matches, c)
+	}
+	return matches
+}
+
+// startedMeanwhile reconciles a start whose result was unknown before any retry
+// dispatches a second session.start (#21106). It checks:
+//  1. start.status(op_id) on the node (started -> adopt; pending -> wait without retrying),
+//  2. creation_id matching t.TodoID,
+//  3. a newly-created unlinked live session running in t's workspace.
+//
+// listed is false when the machine's session list or open-todo book could not be read.
+func (s *Service) startedMeanwhile(ctx context.Context, t PlanTask) (mid, sid string, found, pending, listed bool) {
 	m, ok := s.machineByName(ctx, t.Machine)
 	if !ok {
-		return "", "", false, false
+		return "", "", false, false, false
+	}
+	if opID := cmp.Or(t.StartOpID, t.HandoffID); opID != "" {
+		if st, ok := s.queryStartOpStatus(ctx, m.ID, opID); ok {
+			switch st.State {
+			case proto.StartStatusStarted:
+				if id := strings.TrimSpace(st.SessionID.String()); id != "" {
+					if linked, ok := s.openTodoSessionIDs(ctx, m.ID); ok && !linked[id] {
+						return m.ID, id, true, false, true
+					}
+				}
+			case proto.StartStatusPending:
+				return "", "", false, true, true
+			}
+		}
 	}
 	list, err := s.sessions(ctx, m.ID)
 	if err != nil {
-		return "", "", false, false
+		return "", "", false, false, false
+	}
+	linked, ok := s.openTodoSessionIDs(ctx, m.ID)
+	if !ok {
+		return "", "", false, false, false
 	}
 	for _, c := range list {
-		if c.CreationID() == t.TodoID {
-			return m.ID, c.SessionID, true, true
+		if c.CreationID() == t.TodoID && !sessionLinkedToOpenTodo(linked, c) {
+			return m.ID, c.SessionID, true, false, true
 		}
 	}
-	return "", "", false, true
+	matches := s.findLateWorkspaceSessions(ctx, m, t, list, linked)
+	if len(matches) > 0 {
+		best := matches[0]
+		for _, c := range matches[1:] {
+			if c.UpdatedAt.After(best.UpdatedAt) {
+				best = c
+			}
+		}
+		return m.ID, best.SessionID, true, false, true
+	}
+	return "", "", false, false, true
 }
 
 // autoRetryStart runs the automatic retries of task t's start that failed with err (see above) and returns the last
@@ -179,13 +293,23 @@ func (s *Service) autoRetryStart(ctx context.Context, t *PlanTask, retry bool, m
 		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		*cancels = append(*cancels, rcancel)
-		if startResultUnknown(err) || taskStartUnconfirmed(err) {
-			m, session, found, listed := s.startedMeanwhile(rctx, *t)
+		if startResultUnknown(err) || taskStartUnconfirmed(err) || t.StartOpID != "" {
+			m, session, found, pending, listed := s.startedMeanwhile(rctx, *t)
 			if found {
 				s.logf("task %s: the unknown start made session %s/%s; taken as its start", t.TodoID, m, session)
+				if t.Placement == nil {
+					t.Placement = newPlacement(m, "enforce")
+					t.Placement.TaskID = t.TodoID
+				}
+				t.Placement.markChosen(m, session)
+				s.savePlacement(context.WithoutCancel(ctx), t.Placement)
 				ctx, mid, sid, err = rctx, m, session, nil
 				n++
 				break
+			}
+			if pending {
+				s.logf("task %s: previous start op %s is still pending on %s; waiting instead of starting a duplicate", t.TodoID, t.StartOpID, t.Machine)
+				continue
 			}
 			if !listed {
 				continue // without the machine's list a retry could open a second Agent: this attempt waits instead

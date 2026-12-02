@@ -347,8 +347,8 @@ func (s *Service) inboxChanged(ctx context.Context, items []assistantwire.InboxC
 }
 
 // inboxTeller is tellInboxNeedsYou's state, under inboxBook.needsYouMu: a teller runs (telling), and the inbox changed
-// since it last counted (again). A teller reads s.hub only under needsYouMu too, so a test can swap the hub while one
-// runs (setHub); nothing else changes it after New.
+// since it last counted (again). The teller reads s.hub through currentHub() (under s.hubMu), so a test can swap the
+// hub while one runs (setHub); nothing else changes it after New.
 type inboxTeller struct{ telling, again bool }
 
 // tellInboxNeedsYou tells the hub how many open items are in "Needs you" (EventInboxNeedsYou), for the roster's
@@ -370,8 +370,8 @@ func (s *Service) tellInboxNeedsYou() {
 		return
 	}
 	b.needsYou.telling = true
-	hub := s.hub
 	b.needsYouMu.Unlock()
+	hub := s.currentHub()
 	go func() {
 		for {
 			n := 0
@@ -392,8 +392,8 @@ func (s *Service) tellInboxNeedsYou() {
 				return
 			}
 			b.needsYou.again = false
-			hub = s.hub
 			b.needsYouMu.Unlock()
+			hub = s.currentHub()
 		}
 	}()
 }

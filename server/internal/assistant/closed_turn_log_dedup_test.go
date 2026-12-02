@@ -14,10 +14,9 @@ import (
 // close cycle rather than spamming identical lines on every subsequent unrelated turn (#16421). Reopening and later
 // re-accepting the task produces a new DoneAt and logs fresh once.
 func TestClosedTaskTurnLogsDeduplicatedPerCloseCycle(t *testing.T) {
-	s, f, todo := doneAndReviewed(t)
-	_ = reviewAndWait(t, s, todo.ID, reviewAccepted)
 	var logs logBuffer
-	s.logf = logs.logf
+	s, f, todo := doneAndReviewedWithOpts(t, Options{Logf: logs.logf})
+	_ = reviewAndWait(t, s, todo.ID, reviewAccepted)
 
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {

@@ -24,14 +24,15 @@ export interface ConversationSwitchRequest {
 export const conversationAPIPath = (session: Pick<Session, "session_id">) => `/assistant/conversations/${encodeURIComponent(session.session_id)}`;
 export interface ConversationSwitchState { enabled: boolean; epoch: number; supervision_required?: boolean; direction_clear?: boolean }
 export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">, signal?: AbortSignal): Promise<ConversationSwitchState> => api(`${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`, signal ? { signal, dedupe: false } : undefined);
-export async function prepareConversationSwitch(session: Session, pick: ModelPick): Promise<ConversationSwitchRequest> {
+export async function prepareConversationSwitch(session: Session, pick: ModelPick, targetMachineId?: string): Promise<ConversationSwitchRequest> {
   const state = await conversationSwitchState(session);
   if (!state.enabled || !Number.isSafeInteger(state.epoch) || state.epoch < 1) throw new Error(t("chat-modelpanel.switch_unavailable"));
+  const destinationMachine = targetMachineId?.trim() || session.machine_id;
   // Built field by field: the hub decodes this body strictly (DisallowUnknownFields), so a pick that grows a field
   // must never leak it into the request and turn the switch into a 400.
   const request: ConversationSwitchRequest = {
     operation_id: uuid(), expected_epoch: state.epoch,
-    source_machine_id: session.machine_id, machine_id: session.machine_id, launcher: pick.launcher,
+    source_machine_id: session.machine_id, machine_id: destinationMachine, launcher: pick.launcher,
   };
   if (pick.runtime) request.runtime = pick.runtime;
   if (pick.channel) request.channel = pick.channel;

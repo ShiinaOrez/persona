@@ -4328,6 +4328,114 @@ type ConnectorStatus struct {
 	MissingScopes []string  `json:"missing_scopes,omitempty"`
 	LastSync      time.Time `json:"last_sync,omitzero"`
 	LastEvent     time.Time `json:"last_event,omitzero"`
+	// Latest observations of individual synchronization stages.
+	SyncHealth []SyncHealth `json:"sync_health,omitempty"`
+}
+
+// SyncState: synchronization outcome for one stage.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncState string
+
+const (
+	SyncStateHealthy        SyncState = "healthy"
+	SyncStatePartialFailure SyncState = "partial_failure"
+	SyncStateReconnect      SyncState = "reconnect"
+	SyncStateDisabled       SyncState = "disabled"
+	SyncStateDegraded       SyncState = "degraded"
+)
+
+// SyncStates are the values of SyncState, in order.
+var SyncStates = []SyncState{SyncStateHealthy, SyncStatePartialFailure, SyncStateReconnect, SyncStateDisabled, SyncStateDegraded}
+
+// Valid reports whether v is one of SyncStates.
+func (v SyncState) Valid() bool {
+	switch v {
+	case SyncStateHealthy, SyncStatePartialFailure, SyncStateReconnect, SyncStateDisabled, SyncStateDegraded:
+		return true
+	}
+	return false
+}
+
+// SyncStage: independently observed stage of a source's synchronization.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncStage string
+
+const (
+	SyncStageInboxAccounts    SyncStage = "inbox_accounts"
+	SyncStageInboxAccount     SyncStage = "inbox_account"
+	SyncStageInboxFolders     SyncStage = "inbox_folders"
+	SyncStageInboxSummaries   SyncStage = "inbox_summaries"
+	SyncStageInboxBody        SyncStage = "inbox_body"
+	SyncStageArchiveAccounts  SyncStage = "archive_accounts"
+	SyncStageArchiveAccount   SyncStage = "archive_account"
+	SyncStageArchiveFolders   SyncStage = "archive_folders"
+	SyncStageArchiveSummaries SyncStage = "archive_summaries"
+	SyncStageArchiveGap       SyncStage = "archive_gap"
+	SyncStageArchiveBody      SyncStage = "archive_body"
+	SyncStageFull             SyncStage = "full"
+	SyncStageIncremental      SyncStage = "incremental"
+	SyncStageSubscription     SyncStage = "subscription"
+)
+
+// SyncStages are the values of SyncStage, in order.
+var SyncStages = []SyncStage{SyncStageInboxAccounts, SyncStageInboxAccount, SyncStageInboxFolders, SyncStageInboxSummaries, SyncStageInboxBody, SyncStageArchiveAccounts, SyncStageArchiveAccount, SyncStageArchiveFolders, SyncStageArchiveSummaries, SyncStageArchiveGap, SyncStageArchiveBody, SyncStageFull, SyncStageIncremental, SyncStageSubscription}
+
+// Valid reports whether v is one of SyncStages.
+func (v SyncStage) Valid() bool {
+	switch v {
+	case SyncStageInboxAccounts, SyncStageInboxAccount, SyncStageInboxFolders, SyncStageInboxSummaries, SyncStageInboxBody, SyncStageArchiveAccounts, SyncStageArchiveAccount, SyncStageArchiveFolders, SyncStageArchiveSummaries, SyncStageArchiveGap, SyncStageArchiveBody, SyncStageFull, SyncStageIncremental, SyncStageSubscription:
+		return true
+	}
+	return false
+}
+
+// SyncReadCode: redacted reason for a synchronization outcome.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncReadCode string
+
+const (
+	SyncReadCodeFailed          SyncReadCode = "failed"
+	SyncReadCodeTimeout         SyncReadCode = "timeout"
+	SyncReadCodeRateLimited     SyncReadCode = "rate_limited"
+	SyncReadCodeLoginRefused    SyncReadCode = "login_refused"
+	SyncReadCodeBodyUnavailable SyncReadCode = "body_unavailable"
+)
+
+// SyncReadCodes are the values of SyncReadCode, in order.
+var SyncReadCodes = []SyncReadCode{SyncReadCodeFailed, SyncReadCodeTimeout, SyncReadCodeRateLimited, SyncReadCodeLoginRefused, SyncReadCodeBodyUnavailable}
+
+// Valid reports whether v is one of SyncReadCodes.
+func (v SyncReadCode) Valid() bool {
+	switch v {
+	case SyncReadCodeFailed, SyncReadCodeTimeout, SyncReadCodeRateLimited, SyncReadCodeLoginRefused, SyncReadCodeBodyUnavailable:
+		return true
+	}
+	return false
+}
+
+// SyncSubject: opaque account or binding identifier. It carries neither a display name nor an address.
+type SyncSubject string
+
+// String returns the ID as it is on the wire.
+func (v SyncSubject) String() string { return string(v) }
+
+// SyncHealth: latest synchronization outcome for one stage of a source or one of its accounts or bindings.
+type SyncHealth struct {
+	Subject       SyncSubject  `json:"subject,omitempty"`
+	Stage         SyncStage    `json:"stage"`
+	State         SyncState    `json:"state"`
+	Code          SyncReadCode `json:"code,omitempty"`
+	LastAttemptAt time.Time    `json:"last_attempt_at,omitzero"`
+	LastSuccessAt time.Time    `json:"last_success_at,omitzero"`
+	FailureSince  time.Time    `json:"failure_since,omitzero"`
+	// Consecutive blocking failures. A source can cap the count at its threshold.
+	Failures int `json:"failures,omitempty"`
+	// The stage has an active sustained outage or needs reconnection.
+	Sustained bool `json:"sustained,omitempty"`
+	// Latest P0 notification, if any.
+	LastP0At time.Time `json:"last_p0_at,omitzero"`
+	// Latest P1 notification, if any.
+	LastP1At time.Time `json:"last_p1_at,omitzero"`
 }
 
 // ConnectorTool: A read tool (tools.list) or a write (actions.list): its name starts with <connector id>_.
@@ -10220,6 +10328,7 @@ var newDef = map[string]func() any{
 	"ConnectorManifest":              func() any { return new(ConnectorManifest) },
 	"ConnectorParams":                func() any { return new(ConnectorParams) },
 	"ConnectorStatus":                func() any { return new(ConnectorStatus) },
+	"SyncHealth":                     func() any { return new(SyncHealth) },
 	"ConnectorTool":                  func() any { return new(ConnectorTool) },
 	"ConnectorTools":                 func() any { return new(ConnectorTools) },
 	"ConnectorCallParams":            func() any { return new(ConnectorCallParams) },

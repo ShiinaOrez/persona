@@ -13,6 +13,7 @@ const PLACE_WORDS: Record<string, string> = {
   todos: "todo todos tasks 待办 任务", // i18n-ignore
   routines: "routines schedule cron followup 定时 跟进", // i18n-ignore
   kb: "knowledge kb people projects docs 知识库 项目 文档 会议", // i18n-ignore
+  meetings: "meetings meeting start record recording minutes 会议 开会 开始会议 录会议 录音 纪要 会議 録音 議事録", // i18n-ignore
   machines: "machines monitor computers cpu memory 电脑 监控 内存", // i18n-ignore
   terminal: "terminal shell 终端", // i18n-ignore
   terminals: "terminals terminal shell 终端", // i18n-ignore
@@ -31,6 +32,7 @@ export function placeWords(key: string): string {
     todos: t("palette.words_todos"),
     routines: t("palette.words_routines"),
     kb: t("palette.words_kb"),
+    meetings: t("palette.words_meetings"),
     machines: t("palette.words_machines"),
     terminal: t("palette.words_terminal"),
     terminals: t("palette.words_terminal"),

@@ -113,5 +113,14 @@ final class AssistantViewsStore {
         for (key, record) in records where key == record.key { receive(record, conversation: conversation, group: group) }
     }
 
+    func forget(conversation: String, group: String) {
+        let scope = AssistantViewScope(group: group, conversation: conversation)
+        snapshots[scope] = nil
+        actions[scope] = nil
+        attempts[scope] = nil
+        registeredBlocks[scope] = nil
+        presentations[scope] = nil
+    }
+
     func forget() { epoch &+= 1; snapshots = [:]; actions = [:]; attempts = [:]; registeredBlocks = [:]; presentations = [:] }
 }

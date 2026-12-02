@@ -124,6 +124,7 @@ func (b *conversationSwitchBook) settle(state conversationSwitchState) {
 type conversationsSwitchArgs struct {
 	ConversationIDs []string `json:"conversation_ids,omitempty"`
 	Machine         string   `json:"machine_id,omitempty"`
+	TargetMachine   string   `json:"target_machine_id,omitempty"`
 	Runtime         string   `json:"runtime,omitempty"`
 	Channel         string   `json:"channel,omitempty"`
 	Launcher        string   `json:"launcher,omitempty"`
@@ -147,6 +148,7 @@ type conversationSwitchConfirm func(string) (bool, string, error)
 
 func (a *conversationsSwitchArgs) validate(status bool) error {
 	a.Machine = strings.TrimSpace(a.Machine)
+	a.TargetMachine = strings.TrimSpace(a.TargetMachine)
 	a.Launcher = strings.TrimSpace(a.Launcher)
 	a.Runtime, a.Channel = strings.TrimSpace(a.Runtime), strings.TrimSpace(a.Channel)
 	a.Model = strings.TrimSpace(a.Model)
@@ -158,7 +160,7 @@ func (a *conversationsSwitchArgs) validate(status bool) error {
 		a.ConversationIDs[i] = strings.TrimSpace(a.ConversationIDs[i])
 	}
 	if status {
-		if a.BatchID == "" || a.RestoreBatchID != "" || len(a.ConversationIDs) != 0 || a.Machine != "" || a.Launcher != "" || a.Runtime != "" || a.Channel != "" || a.Model != "" || a.Effort != "" || a.PermissionMode != "" || a.FreshSegment || a.Preview {
+		if a.BatchID == "" || a.RestoreBatchID != "" || len(a.ConversationIDs) != 0 || a.Machine != "" || a.TargetMachine != "" || a.Launcher != "" || a.Runtime != "" || a.Channel != "" || a.Model != "" || a.Effort != "" || a.PermissionMode != "" || a.FreshSegment || a.Preview {
 			return errors.New("batch_id alone selects a batch status")
 		}
 		return nil
@@ -167,7 +169,7 @@ func (a *conversationsSwitchArgs) validate(status bool) error {
 		return errors.New("batch_id is only for status; use restore_batch_id to restore")
 	}
 	if a.RestoreBatchID != "" {
-		if len(a.ConversationIDs) != 0 || a.Machine != "" || a.Launcher != "" || a.Runtime != "" || a.Channel != "" || a.Model != "" || a.Effort != "" || a.PermissionMode != "" {
+		if len(a.ConversationIDs) != 0 || a.Machine != "" || a.TargetMachine != "" || a.Launcher != "" || a.Runtime != "" || a.Channel != "" || a.Model != "" || a.Effort != "" || a.PermissionMode != "" {
 			return errors.New("restore_batch_id cannot be combined with conversation IDs or a target")
 		}
 		return nil
@@ -324,10 +326,11 @@ func (s *Service) planConversationSwitches(ctx context.Context, state conversati
 		return nil, logicalRefusal(ctx, "unavailable")
 	}
 	if a.RestoreBatchID == "" {
-		target := conversationExecution{Runtime: a.Runtime, Channel: a.Channel, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, PermissionMode: a.PermissionMode}
+		target := conversationExecution{Machine: a.TargetMachine, Runtime: a.Runtime, Channel: a.Channel, Launcher: a.Launcher, Model: a.Model, Effort: a.Effort, PermissionMode: a.PermissionMode}
 		if !proto.IsExternalLauncher(a.Launcher) {
 			// The target is a spec: its alias and its empty dimensions are filled once, here, for every item.
-			got, err := s.execDecl(ctx).projectSpec(a.Launcher, proto.ExecutionSpec{Runtime: a.Runtime, Channel: a.Channel, Model: a.Model, Effort: a.Effort}, a.Machine)
+			projectMachine := cmp.Or(a.TargetMachine, a.Machine)
+			got, err := s.execDecl(ctx).projectSpec(a.Launcher, proto.ExecutionSpec{Runtime: a.Runtime, Channel: a.Channel, Model: a.Model, Effort: a.Effort}, projectMachine)
 			if err != nil {
 				return nil, fmt.Errorf("%w: %v", errConversationSwitchInvalid, err)
 			}
@@ -451,7 +454,11 @@ func conversationSwitchSummary(items []conversationSwitchItem, a conversationsSw
 	lines := make([]string, 0, len(items))
 	for _, item := range items {
 		if item.Outcome != conversationSwitchRefused {
-			lines = append(lines, fmt.Sprintf("%s · %s → %s/%s", item.Machine, item.ConversationID, item.Target.Launcher, cmp.Or(item.Target.Model, "launcher default")))
+			if item.Target.Machine != "" && item.Target.Machine != item.Machine {
+				lines = append(lines, fmt.Sprintf("%s · %s → %s · %s/%s", item.Machine, item.ConversationID, item.Target.Machine, item.Target.Launcher, cmp.Or(item.Target.Model, "launcher default")))
+			} else {
+				lines = append(lines, fmt.Sprintf("%s · %s → %s/%s", item.Machine, item.ConversationID, item.Target.Launcher, cmp.Or(item.Target.Model, "launcher default")))
+			}
 		}
 	}
 	if a.RestoreBatchID != "" {
@@ -978,10 +985,15 @@ func (s *Service) conversationSwitchRoutes() {
 			apierr.Write(w, 400, err)
 			return
 		}
-		defaultMachine := cmp.Or(a.Machine, s.settings(r.Context()).MachineID)
+		explicitMachine := a.Machine
+		defaultMachine := cmp.Or(explicitMachine, s.settings(r.Context()).MachineID)
 		a.Machine = defaultMachine
 		resolve := func(ctx context.Context, targetMachine, id string) (proto.Session, error) {
-			machine := cmp.Or(targetMachine, defaultMachine)
+			machine := targetMachine
+			if explicitMachine == "" && (machine == "" || machine == defaultMachine) {
+				machine = cmp.Or(s.directionMachine(ctx, s.settings(ctx), id), defaultMachine)
+			}
+			machine = cmp.Or(machine, defaultMachine)
 			row, ok := s.session(ctx, machine, id)
 			if !ok {
 				return proto.Session{}, fmt.Errorf("conversation not found")
@@ -1041,9 +1053,18 @@ func (s *Service) toolConversationsSwitch(ctx context.Context, machine, self str
 		encoded, _ := json.MarshalIndent(report, "", "  ")
 		return string(encoded), nil
 	}
-	defaultMachine := cmp.Or(a.Machine, s.settings(ctx).MachineID)
+	explicitMachine := a.Machine
+	defaultMachine := cmp.Or(explicitMachine, s.settings(ctx).MachineID)
 	a.Machine = defaultMachine
 	resolve := func(ctx context.Context, targetMachine, id string) (proto.Session, error) {
+		if explicitMachine == "" && (targetMachine == "" || targetMachine == defaultMachine) {
+			row, err := s.ownSpaceConversation(ctx, self, id)
+			if err != nil {
+				return proto.Session{}, err
+			}
+			row.MachineID = cmp.Or(row.MachineID, defaultMachine)
+			return row, nil
+		}
 		target := cmp.Or(targetMachine, defaultMachine)
 		row, err := s.ownSpaceConversationOnMachine(ctx, target, self, id)
 		if err != nil {

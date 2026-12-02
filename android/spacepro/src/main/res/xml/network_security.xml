@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The hub speaks plain HTTP on a private network or VPN (docs/server/server.md); the address is the user's own.
+     HTTPS trusts the system CAs only, never user-installed ones (self-signed hubs are SPKI-pinned by pairing). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

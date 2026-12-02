@@ -27,12 +27,8 @@ func TestTaskDeliveryTrackingOverTheBus(t *testing.T) {
 	h, srv, _ := newBusHub(t)
 	store := managerDB(t, h)
 	ctx := context.Background()
-	keys := []string{"assistant", "assistant.tasks", "assistant.routines", "assistant.followups", "assistant.runs",
-		"assistant.titles", "assistant.archived", "assistant.relay"}
 	clear := func() {
-		for _, k := range keys {
-			_ = store.PutSetting(context.Background(), k, nil)
-		}
+		clearAssistantSettings(store)
 		if list, err := store.ListTodos(context.Background()); err == nil {
 			for _, r := range list {
 				_ = store.DeleteTodo(context.Background(), r.ID)

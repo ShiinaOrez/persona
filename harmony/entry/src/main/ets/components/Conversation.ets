@@ -963,7 +963,9 @@ export struct Conversation {
     return this.primaryStop() || this.sending || !!this.model.draft.trim() || this.attachments.attachments.length > 0 || !!this.model.sourceContext;
   }
   private trailingActionWidth(size: number): number {
-    const micWidth = this.talkMode && !this.expandedComposer() && this.composerAvailable() ? 0 : size;
+    const explicitlyExpanded = this.fieldFocused || this.modeMenuOpen || this.model.draft.length > 0 ||
+      this.attachments.attachments.length > 0 || !!this.model.sourceContext;
+    const micWidth = this.talkMode && !explicitlyExpanded && this.composerAvailable() ? 0 : size;
     return micWidth + (this.hasComposerAction() ? Tokens.touch : 0);
   }
   private expandedComposer(): boolean {
@@ -3515,7 +3517,7 @@ export struct Conversation {
                     .fontColor(Colors.ink)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .constraintSize({ maxWidth: 220 })
+                    .constraintSize({ maxWidth: Math.min(300, Math.max(220, Math.round(this.availableWidth * 0.68))) })
                   Text(tr('suggestion_use'))
                     .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
                     .minFontScale(Tokens.typeMinScale('label'))
@@ -3527,7 +3529,7 @@ export struct Conversation {
                 .alignItems(VerticalAlign.Center)
               }
               .constraintSize({ minHeight: Tokens.controlCompact })
-              .responseRegion(ButtonStyles.touchRegion(Tokens.controlCompact))
+              .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
               .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
               .backgroundColor(Colors.aiWash)
               .border({

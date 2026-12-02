@@ -38,11 +38,12 @@ export struct AgentDirectoryRowContent {
   @Computed get isCompact(): boolean {
     return nativeEnvironment.isCompactSlab || Tokens.isCompactWidth(this.rowWidthVp) || this.narrow;
   }
-  private titleRole(): PersonaTypeRole { return this.subordinate ? 'secondary' : 'cardTitle'; }
+  private titleRole(): PersonaTypeRole { return this.subordinate ? 'bodyUi' : 'cardTitle'; }
   private titleWeight(): FontWeight | number {
     if (this.agent.state === 'unread') return FontWeight.Bold;
-    return this.subordinate ? FontWeight.Medium : 600;
+    return 600;
   }
+  private stackNeedsReply(): boolean { return this.narrow || this.fontScale >= 1.25; }
 
   private displayTitle(): string {
     if (this.renaming) return tr('agent_renaming');
@@ -132,9 +133,9 @@ export struct AgentDirectoryRowContent {
             .fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
             .punctuationOverflow(this.previewRow).lineSpacing(this.previewLeading(),{onlyBetweenLines:true})
             .layoutWeight(1).textOverflow({overflow:TextOverflow.Ellipsis})
-          if (this.agent.state === 'needs_you' && !this.narrow) this.needsReply()
+          if (this.agent.state === 'needs_you' && !this.stackNeedsReply()) this.needsReply()
         }.width('100%').alignItems(VerticalAlign.Top)
-        if (this.agent.state === 'needs_you' && (!this.agent.preview || this.narrow)) this.needsReply()
+        if (this.agent.state === 'needs_you' && (!this.agent.preview || this.stackNeedsReply())) this.needsReply()
         ProjectAgentPlaceLine({place:this.displayPlace(),modelName:this.agent.model,showsSource:this.showsSource,sourceTitle:this.sourceTitle,
           todoTitle:this.agent.todoTitle,sessionId:this.agent.row.id,starter:this.starter,fontScale:this.fontScale})
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)

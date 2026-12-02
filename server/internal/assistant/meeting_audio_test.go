@@ -174,6 +174,8 @@ func TestAudioSocketStartTakesAWholeTimeline(t *testing.T) {
 
 func wholeTimeline(t *testing.T, said string) {
 	h := newHubFixture(t)
+	// wholeTimeline exercises the 4–8 MB wire limit rather than shortHubTimes' 1s start-frame timeout.
+	recTimings(t, h.s, map[string]time.Duration{"audioStartWait": 10 * time.Second}, nil)
 	h.hubUpload(meetingRec, 1, nil)
 	roles := make([]map[string]any, 0, kb.MaxTimelineRoles)
 	for i := range kb.MaxTimelineRoles {

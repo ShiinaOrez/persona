@@ -18,6 +18,7 @@ import { useChatCardTapGuard } from "./card-tap-guard";
 import { CommandInputCard } from "./CommandInputCard";
 import { RowConfirm } from "../settings/SettingsParts";
 import { Card, CODE_BOX, permissionFrom, resolve, useCardKeys } from "./Interactions";
+import { useOutboundToneAdapt } from "./outbound-sender";
 import { usePermissionSender } from "./permission-sender";
 import { usePermissionText } from "./permission-text";
 
@@ -62,7 +63,15 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     denying: busy === "deny-inline",
     onDeny: (body) => void go(body, "deny-inline"),
   });
-  const canAllow = editable.canAllow && sender.canAllow;
+  const tone = useOutboundToneAdapt(sender.selection, {
+    scopeKey: sender.scopeKey,
+    enabled: ix.editable_text !== undefined,
+    text: editable.text,
+    onApplyText: editable.applyText,
+    manager: ix.manager,
+    disabled: anyBusy || confirming,
+  });
+  const canAllow = editable.canAllow && sender.canAllow && !tone.converting;
   const { cancel: cancelReview } = review;
   useEffect(() => {
     if (confirming && !canAllow) cancelReview();
@@ -124,7 +133,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   // editor is open, text/deny editing is active, or allowing is disabled. Deny is never a card-level key away.
   const keys = useCardKeys({
     enter: () => {
-      if (confirming || anyBusy || sending.current || questionOpen || editable.composing || !canAllow) return false;
+      if (confirming || anyBusy || sending.current || questionOpen || editable.composing || tone.converting || !canAllow) return false;
       approve();
     },
   });
@@ -178,7 +187,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       }
     >
       <PermissionBody ix={ix} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
-      {sender.picker}
+      {sender.renderPicker(tone)}
       {editable.editor}
       {questionOpen && <Suspense fallback={null}><ApprovalQuestion ix={ix} busy={anyBusy} onClose={() => setQuestionOpen(false)} /></Suspense>}
       <ApprovalImpactLine impact={impactLine} />

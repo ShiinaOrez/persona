@@ -72,7 +72,8 @@ func (s *Service) handOverArchivedSide(ctx context.Context, id string) {
 	if cfg.Main == "" || !s.sideSupervisor(ctx, cfg, id) {
 		return
 	}
-	if _, known := s.inboxOrigin(ctx, cfg.MachineID, id); !known {
+	machine := s.directionMachine(ctx, cfg, id)
+	if _, known := s.inboxOrigin(ctx, machine, id); !known {
 		return // retry through the next watch after the origin book recovers
 	}
 	for _, t := range s.todosOf(ctx, "*") {
@@ -122,7 +123,8 @@ func (s *Service) sideConversationStatusKnown(ctx context.Context, cfg Settings,
 // absent from a session list complete enough to show it, with no record that it was deleted. That is enough to hand
 // its tasks over, but it is not a fact about the conversation that a digest's routing may wait on.
 func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id string) (status string, known, missing bool) {
-	inbox, known := s.inboxOrigin(ctx, cfg.MachineID, id)
+	machine := s.directionMachine(ctx, cfg, id)
+	inbox, known := s.inboxOrigin(ctx, machine, id)
 	if !known {
 		return "", false, false
 	}
@@ -132,16 +134,16 @@ func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id str
 	if s.isArchived(id) {
 		return "archived", true, false
 	}
-	if cfg.MachineID == "" {
+	if machine == "" {
 		return "", true, false
 	}
-	if c, ok := s.session(ctx, cfg.MachineID, id); ok {
+	if c, ok := s.session(ctx, machine, id); ok {
 		return listedSideStatus(c), true, false
 	}
-	if d, ok := s.device(ctx, cfg.MachineID); !ok || !d.Online || !d.Reachable {
+	if d, ok := s.device(ctx, machine); !ok || !d.Online || !d.Reachable {
 		return "", true, false
 	}
-	list, err := s.sessions(ctx, cfg.MachineID)
+	list, err := s.sessions(ctx, machine)
 	if err != nil {
 		return "", true, false
 	}
@@ -150,7 +152,7 @@ func (s *Service) sideConversationRead(ctx context.Context, cfg Settings, id str
 			return listedSideStatus(c), true, false
 		}
 	}
-	if _, deleted, err := s.deletedConversation(ctx, cfg.MachineID, id); err == nil && deleted {
+	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
 		return "gone", true, false
 	}
 	if sideRuntimeInventoryReady(id, list) {
@@ -171,20 +173,24 @@ func listedSideStatus(c proto.Session) string {
 	return ""
 }
 
-// conversationAway: conversation id of the assistant's machine is not in a turn, as far as the machine can say: it is
+// conversationAway: conversation id on its computer is not in a turn, as far as that computer can say: it is
 // listed and neither working nor starting (a turn may be the review itself, and what is queued behind a turn goes in
 // when it ends), it is no assistant conversation any more, or it is gone from the list. A machine that cannot say now
 // says nothing: neither does a list with no assistant conversation at all, which is what the manager has from its
 // start until the node has connected and listed (backgroundThere).
 func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string) bool {
-	inTurn := func(c proto.Session) bool { return c.Assistant && (c.Status == proto.StatusWorking || c.Starting) }
-	if c, ok := s.session(ctx, cfg.MachineID, id); ok {
-		return !inTurn(c)
-	}
-	if d, ok := s.device(ctx, cfg.MachineID); !ok || !d.Online || !d.Reachable {
+	machine := s.directionMachine(ctx, cfg, id)
+	if machine == "" {
 		return false
 	}
-	list, err := s.sessions(ctx, cfg.MachineID)
+	inTurn := func(c proto.Session) bool { return c.Assistant && (c.Status == proto.StatusWorking || c.Starting) }
+	if c, ok := s.session(ctx, machine, id); ok {
+		return !inTurn(c)
+	}
+	if d, ok := s.device(ctx, machine); !ok || !d.Online || !d.Reachable {
+		return false
+	}
+	list, err := s.sessions(ctx, machine)
 	if err != nil {
 		return false
 	}
@@ -193,7 +199,7 @@ func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string)
 			return !inTurn(c)
 		}
 	}
-	if _, deleted, err := s.deletedConversation(ctx, cfg.MachineID, id); err == nil && deleted {
+	if _, deleted, err := s.deletedConversation(ctx, machine, id); err == nil && deleted {
 		return true
 	}
 	return sideRuntimeInventoryReady(id, list)

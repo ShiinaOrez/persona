@@ -92,3 +92,14 @@ it("normalizes runtime aliases and detects cross-engine spec picks even when lau
   const runtimeClaude = { ...session, launcher: "hosted-claude", source_kind: "runtime", source_instance_id: "runtime-one" } as Session;
   expect(assistantSpecSwitchNeeded(runtimeClaude, { launcher: "", runtime: "claude", channel: "gw" }, undefined, "claude")).toBe(true);
 });
+
+it("supports an explicit targetMachineId while defaulting to session.machine_id", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ enabled: true, epoch: 6 }), { headers: { "Content-Type": "application/json" } })));
+  const same = await prepareConversationSwitch(session, { launcher: "claude" });
+  expect(same.source_machine_id).toBe("computer");
+  expect(same.machine_id).toBe("computer");
+
+  const moved = await prepareConversationSwitch(session, { launcher: "claude" }, "second-computer");
+  expect(moved.source_machine_id).toBe("computer");
+  expect(moved.machine_id).toBe("second-computer");
+});

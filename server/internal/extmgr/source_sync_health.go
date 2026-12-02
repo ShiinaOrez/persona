@@ -1,0 +1,197 @@
+package extmgr
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/mailwire"
+)
+
+const mailSyncHealthKey = "source_sync_health.v1.mail"
+
+type mailSyncHealth map[connectorwire.SyncStage]map[connectorwire.SyncSubject]connectorwire.SyncHealth
+
+type mailSyncState struct {
+	ListedAt time.Time                   `json:"listed_at,omitzero"`
+	Accounts []connectorwire.SyncSubject `json:"accounts,omitempty"`
+	Stages   mailSyncHealth              `json:"stages"`
+}
+
+type mailSyncRound struct {
+	at       time.Time
+	interval time.Duration
+	reads    map[connectorwire.SyncStage]map[connectorwire.SyncSubject]connectorwire.SyncReadCode
+	accounts []connectorwire.SyncSubject // nil until discovery completes
+}
+
+func (h *Manager) startMailSync(interval time.Duration) mailSyncRound {
+	now := h.sourceSyncNow
+	if now == nil {
+		now = time.Now
+	}
+	return mailSyncRound{at: now().UTC(), interval: interval, reads: make(map[connectorwire.SyncStage]map[connectorwire.SyncSubject]connectorwire.SyncReadCode)}
+}
+
+// note keeps at most one outcome per account and stage per poll. An unreadable folder
+// still counts when another folder was read, and confirmed login refusal takes precedence.
+func (r *mailSyncRound) note(stage connectorwire.SyncStage, account mailwire.MailAccountID, code connectorwire.SyncReadCode) {
+	if r.reads[stage] == nil {
+		r.reads[stage] = make(map[connectorwire.SyncSubject]connectorwire.SyncReadCode)
+	}
+	subject := connectorwire.SyncSubject(account)
+	if r.reads[stage][subject] == "" || code == connectorwire.SyncReadLoginRefused {
+		r.reads[stage][subject] = code
+	}
+}
+
+func (r *mailSyncRound) listed(accounts []mailwire.MailAccount) {
+	r.accounts = make([]connectorwire.SyncSubject, 0, len(accounts))
+	for _, account := range accounts {
+		r.accounts = append(r.accounts, connectorwire.SyncSubject(account.ID))
+	}
+}
+
+func (h *Manager) saveMailSync(ctx context.Context, round mailSyncRound) mailSyncHealth {
+	store, ok := h.store.(connectorSettingsStore)
+	if !ok || ctx.Err() != nil || len(round.reads) == 0 {
+		return nil
+	}
+	var state mailSyncState
+	_, err := store.UpdateSetting(ctx, mailSyncHealthKey, func(raw json.RawMessage) (json.RawMessage, error) {
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &state); err != nil {
+				return nil, err
+			}
+		}
+		if state.Stages == nil {
+			state.Stages = make(mailSyncHealth)
+		}
+		if round.accounts != nil && round.at.After(state.ListedAt) {
+			state.ListedAt, state.Accounts = round.at, round.accounts
+			for _, records := range state.Stages {
+				for subject, previous := range records {
+					if subject != "" && !slices.Contains(state.Accounts, subject) && !previous.LastAttemptAt.After(round.at) {
+						delete(records, subject)
+					}
+				}
+			}
+		}
+		for stage, reads := range round.reads {
+			if state.Stages[stage] == nil {
+				state.Stages[stage] = make(map[connectorwire.SyncSubject]connectorwire.SyncHealth)
+			}
+			for subject, code := range reads {
+				if subject != "" && round.at.Before(state.ListedAt) && !slices.Contains(state.Accounts, subject) {
+					continue // a newer inventory excluded this account
+				}
+				current := state.Stages[stage][subject]
+				current.Stage, current.Subject = stage, subject
+				state.Stages[stage][subject] = current.Observe(round.at, round.interval, code)
+			}
+		}
+		return json.Marshal(state)
+	})
+	if err != nil {
+		h.logf("mail sync: could not save source health")
+		return nil
+	}
+	return state.Stages
+}
+
+func (h *Manager) mailSync(ctx context.Context) mailSyncHealth {
+	var state mailSyncState
+	if h.store != nil {
+		if _, err := h.store.Setting(ctx, mailSyncHealthKey, &state); err != nil {
+			h.logf("mail sync: could not read source health")
+			return nil
+		}
+	}
+	return state.Stages
+}
+
+func (h *Manager) projectMailSync(health mailSyncHealth, enabled bool, inbox, archive *bool) []connectorwire.SyncHealth {
+	enabled = enabled && !h.inboxVisibilityBlocksSource("mail")
+	return health.project(enabled && inbox != nil && *inbox, enabled && archive != nil && *archive && !h.kbOff() && !h.kbReadOnly())
+}
+
+func (h *Manager) projectConnectorSync(id string, health []connectorwire.SyncHealth, inbox, archive *bool) []connectorwire.SyncHealth {
+	if h.inboxVisibilityBlocksSource(id) || (inbox == nil && archive != nil && (!*archive || h.kbOff() || h.kbReadOnly())) {
+		health = slices.Clone(health)
+		for i, record := range health {
+			health[i] = record.Disabled()
+		}
+	}
+	return health
+}
+
+func (h mailSyncHealth) project(inbox, archive bool) []connectorwire.SyncHealth {
+	var out []connectorwire.SyncHealth
+	for stage, records := range h {
+		switch stage {
+		case connectorwire.SyncInboxAccounts, connectorwire.SyncInboxAccount, connectorwire.SyncInboxFolders,
+			connectorwire.SyncInboxSummaries, connectorwire.SyncInboxBody:
+			if !inbox {
+				out = append(out, (connectorwire.SyncHealth{Stage: stage}).Disabled())
+				continue
+			}
+		case connectorwire.SyncArchiveAccounts, connectorwire.SyncArchiveAccount, connectorwire.SyncArchiveFolders, connectorwire.SyncArchiveSummaries,
+			connectorwire.SyncArchiveGap, connectorwire.SyncArchiveBody:
+			if !archive {
+				out = append(out, (connectorwire.SyncHealth{Stage: stage}).Disabled())
+				continue
+			}
+		default:
+			continue
+		}
+		for _, record := range records {
+			out = append(out, record)
+		}
+	}
+	slices.SortFunc(out, func(a, b connectorwire.SyncHealth) int {
+		return cmp.Or(cmp.Compare(a.Stage, b.Stage), cmp.Compare(a.Subject, b.Subject))
+	})
+	return out
+}
+
+func confirmedMailReadError(err error) connectorwire.SyncReadCode {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, mailwire.ErrLoginRefused) {
+		return connectorwire.SyncReadLoginRefused
+	}
+	return connectorwire.SyncReadCode(mailReadErrorOf(err))
+}
+
+func mailReadNotice(record connectorwire.SyncHealth) assistantwire.MailReadNotice {
+	switch {
+	case record.Failures == 0:
+		return ""
+	case record.Failures >= 3 || record.Sustained:
+		return assistantwire.MailReadVisible
+	default:
+		return assistantwire.MailReadPending
+	}
+}
+
+// An explicit login refusal is account-wide, even if it is first encountered while reading a body.
+func (r *mailSyncRound) noteBody(stage, accountStage connectorwire.SyncStage, id mailwire.MailAccountID, body *mailwire.MailMessage, err error) {
+	if errors.Is(err, mailwire.ErrLoginRefused) {
+		r.note(accountStage, id, connectorwire.SyncReadLoginRefused)
+	}
+	var code connectorwire.SyncReadCode
+	if err != nil || body == nil || body.BodyDegraded {
+		code = connectorwire.SyncReadBodyUnavailable
+	}
+	r.note(stage, id, code)
+}
+
+func (r *mailSyncRound) code(stage connectorwire.SyncStage, id mailwire.MailAccountID) connectorwire.SyncReadCode {
+	return r.reads[stage][connectorwire.SyncSubject(id)]
+}

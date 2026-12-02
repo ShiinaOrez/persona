@@ -137,7 +137,7 @@ func TestTaskPreparationFailureNotifiesAndRetries(t *testing.T) {
 			s := newServiceOn(t, f, st)
 			s.runRetry = time.Second
 			if phase == "model snapshot" {
-				st.failRead = modelRecordKey("task.job")
+				st.setFailRead(modelRecordKey("task.job"))
 			} else {
 				f.answerNode(DeviceAssistantPrepare, func(string, json.RawMessage) (any, error) {
 					return nil, errors.New("directory unavailable")

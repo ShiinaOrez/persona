@@ -31,6 +31,20 @@ class InboxAssistantTransportTest {
         }
     }
 
+    /** #21189: whom the merged list asks, as the hub picks them: the default (online or not), then those online by id. */
+    @Test fun inboxManagersAreTheDefaultThenTheOnlineOnesById() = runBlocking {
+        MockWebServer().use { server ->
+            val transport = HttpInboxAssistantTransport("scope", server.url("/").toString(), "test-token", OkHttpClient())
+            server.enqueue(MockResponse().setBody("""{"default":"work","managers":[
+                {"id":"zeta","online":true},{"id":"work","online":false,"default":true},
+                {"id":"assistant","online":true,"builtin":true},{"id":"gone","online":false}]}"""))
+            assertEquals(listOf("work", "assistant", "zeta"), transport.inboxManagers())
+            val request = server.takeRequest()
+            assertEquals("GET", request.method)
+            assertEquals("/api/v1/managers", request.path)
+        }
+    }
+
     @Test fun itemFailuresKeepTheirHttpStatus() = runBlocking {
         MockWebServer().use { server ->
             val transport = HttpInboxAssistantTransport("scope", server.url("/").toString(), "test-token", OkHttpClient())

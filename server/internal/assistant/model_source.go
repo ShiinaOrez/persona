@@ -42,7 +42,7 @@ func (s *Service) conversationModelSource(ctx context.Context, machine, id strin
 	switch {
 	case id == cfg.Main && machine == cfg.mainRouteMachine():
 		return source
-	case machine == cfg.MachineID && slices.Contains(cfg.Leaders, id):
+	case slices.Contains(cfg.Leaders, id) && s.sameMachine(machine, s.directionMachine(ctx, cfg, id)):
 		source.Role = "leader"
 		return source
 	case s.isBackgroundCallerOn(ctx, machine, id):

@@ -638,7 +638,7 @@ export struct KnowledgeWorkspacePage {
       .maxFontScale(Tokens.typeMaxScale('bodyUi'))
       .constraintSize({minHeight:this.landingMenu ? PhoneStyle.formSize(44,58,this.environment.fontScale) : Math.max(44,Math.ceil(28*Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(17)))+10)})
       .margin({top:this.landingMenu ? 0 : 8,bottom:this.landingMenu ? 0 : 8})
-      .borderRadius(Tokens.radiusCapsule).backgroundColor(meetings ? Colors.control : Colors.surface)
+      .borderRadius(Tokens.radiusCapsule).backgroundColor(Colors.control)
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusCapsule})
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
       .onChange((value:string) => this.workspace.setQuery(value)).id('knowledge.search')
@@ -696,7 +696,7 @@ export struct KnowledgeWorkspacePage {
     Stack({alignContent:Alignment.Center}) {
       SymbolGlyph(this.kindIcon(kind)).fontSize(String(this.kindSymbolPointSize() * metrics.size)+'vp')
         .width(this.kindSymbolPointSize() * metrics.size).height(this.kindSymbolPointSize() * metrics.size)
-        .scale({x:metrics.horizontalScale,y:1}).fontColor([kind===this.workspace.kind ? Colors.onAction : Colors.ink])
+        .fontColor([kind===this.workspace.kind ? Colors.onAction : Colors.ink])
     }.width(this.kindSymbolPointSize() * metrics.advance).height(Tokens.interfaceFontVp(18, nativeEnvironment.fontScale)).clip(true)
   }
   @Builder kindChip(kind:string) {
@@ -827,8 +827,8 @@ export struct KnowledgeWorkspacePage {
                   ForEach(this.projectRows(section), (binding: BoundRow<ResourceRow>) => {
                     ListItem() { this.libraryRow(binding.value) }
                   }, (binding: BoundRow<ResourceRow>) => binding.key)
-                }.divider({strokeWidth:0.5,color:Colors.divider,startMargin:68,endMargin:20}).backgroundColor(Colors.surface).borderRadius(Tokens.radiusPanel)
-                  .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusPanel})
+                }.divider({strokeWidth:0.5,color:Colors.divider,startMargin:68,endMargin:20}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+                  .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
                   .shadow(PhoneStyle.cardElevation(this.environment.dark)).clip(true)
               }
             }
@@ -852,8 +852,8 @@ export struct KnowledgeWorkspacePage {
             ListItemGroup() {
               this.sectionEntries()
             }.divider({strokeWidth:0.5,color:Colors.divider,startMargin:this.workspace.query.trim() ? 56 : 68,endMargin:this.workspace.query.trim() ? 0 : 20})
-              .backgroundColor(Colors.surface).borderRadius(this.workspace.query.trim() ? Tokens.radiusCard : Tokens.radiusPanel)
-              .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:this.workspace.query.trim() ? Tokens.radiusCard : Tokens.radiusPanel})
+              .backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
+              .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
               .shadow(PhoneStyle.cardElevation(this.environment.dark)).clip(true)
           }
         }
@@ -1879,10 +1879,11 @@ export struct KnowledgeWorkspacePage {
           Column({ space: Tokens.spaceS }) {
             Row({ space: Tokens.spaceS }) {
               Text(debate.question)
-                .fontSize(Tokens.typeSecondary)
-                .minFontScale(Tokens.typeMinScale('secondary'))
-                .maxFontScale(Tokens.interfaceScaleFor(Tokens.typeSecondary))
-                .fontWeight(FontWeight.Bold)
+                .fontSize(Tokens.typeSize('cardTitle', this.listCompact()))
+                .minFontScale(Tokens.typeMinScale('cardTitle'))
+                .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.environment.fontScale, this.listCompact()))
+                .fontWeight(600)
                 .fontColor(Colors.ink)
                 .layoutWeight(1)
               if (isKnownDebateStatus(debate.status)) {
@@ -1897,9 +1898,9 @@ export struct KnowledgeWorkspacePage {
 
             if (debate.topic) {
               Text(debate.topic)
-                .fontSize(Tokens.typeLabel)
+                .fontSize(Tokens.typeSize('label', this.listCompact()))
                 .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel))
+                .maxFontScale(Tokens.typeMaxScale('label'))
                 .fontColor(Colors.secondary)
             }
 
@@ -1910,12 +1911,13 @@ export struct KnowledgeWorkspacePage {
                     .width(Tokens.spaceSm)
                     .height(Tokens.spaceSm)
                     .fill(Colors.secondary)
-                    .margin({ top: 6 })
+                    .margin({ top: Math.round(Tokens.effectiveFontVp('secondary', this.environment.fontScale, this.listCompact()) * 0.42) })
                   Column({ space: Tokens.spaceXxs }) {
                     Text(pos.stance)
-                      .fontSize(Tokens.typeCaption)
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption))
+                      .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+                      .minFontScale(Tokens.typeMinScale('secondary'))
+                      .maxFontScale(Tokens.typeMaxScale('secondary'))
+                      .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
                       .fontColor(Colors.ink)
                     if (pos.who || pos.at > 0) {
                       Row({ space: Tokens.spaceSm }) {
@@ -1949,15 +1951,16 @@ export struct KnowledgeWorkspacePage {
                   .fontColor([Colors.unread])
                 Column({ space: Tokens.spaceXxs }) {
                   Text(tr('knowledge_minutes_debate_outcome'))
-                    .fontSize(Tokens.typeLabel)
+                    .fontSize(Tokens.typeSize('label', this.listCompact()))
                     .minFontScale(Tokens.typeMinScale('label'))
-                    .maxFontScale(Tokens.interfaceScaleFor(Tokens.typeLabel))
+                    .maxFontScale(Tokens.typeMaxScale('label'))
                     .fontWeight(FontWeight.Medium)
                     .fontColor(Colors.unread)
                   Text(debate.outcome.text)
-                    .fontSize(Tokens.typeCaption)
-                    .minFontScale(Tokens.typeMinScale('caption'))
-                    .maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption))
+                    .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+                    .minFontScale(Tokens.typeMinScale('secondary'))
+                    .maxFontScale(Tokens.typeMaxScale('secondary'))
+                    .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
                     .fontColor(Colors.ink)
                 }
                 .layoutWeight(1)
@@ -1972,16 +1975,17 @@ export struct KnowledgeWorkspacePage {
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-          .padding(Tokens.spaceM)
+          .padding(Tokens.spaceL)
           .backgroundColor(Colors.surface)
-          .borderRadius(Tokens.radiusCard)
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.radiusCard })
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
           .shadow(PhoneStyle.cardElevation(this.environment.dark))
           .id('knowledge.minutes.debate.' + String(idx))
         }, (debate: MinutesDebateItem, idx: number) => String(idx) + ':' + debate.question)
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
+      .margin({ top: Tokens.spaceS })
       .id('knowledge.minutes.debates')
     }
   }
@@ -2010,7 +2014,7 @@ export struct KnowledgeWorkspacePage {
   }
 
   @Builder recordingSection(detail: Binding<Record<string, Object>>) {
-    Column({ space: Tokens.gap }) {
+    Column({ space: Tokens.spaceM }) {
       if (Object.keys(Wire.object(detail.value, 'minutes')).length) {
         Row({ space: Tokens.spaceS }) {
           PersonaSectionLabel({ text: tr('knowledge_minutes') })
@@ -2052,15 +2056,71 @@ export struct KnowledgeWorkspacePage {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        if (Wire.text(Wire.object(detail.value, 'minutes'), 'markdown')) MarkdownText({ text: Wire.text(Wire.object(detail.value, 'minutes'), 'markdown'), chatReply: true, onLink: (url: string) => this.openSafeLink(url) })
+        if (Wire.text(Wire.object(detail.value, 'minutes'), 'markdown')) {
+          Column() {
+            MarkdownText({ text: Wire.text(Wire.object(detail.value, 'minutes'), 'markdown'), chatReply: true, onLink: (url: string) => this.openSafeLink(url) })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(Tokens.spaceL)
+          .backgroundColor(Colors.surface)
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+          .shadow(PhoneStyle.cardElevation(this.environment.dark))
+        }
         this.minutesDebatesSection(detail.value)
-        ForEach(Wire.rows(Wire.object(detail.value, 'minutes'), 'actions'), (action: Record<string, Object>) => {
-          Row({ space: Tokens.gap }) { Toggle({ type: ToggleType.Checkbox, isOn: this.selectedActions.includes(Wire.text(action, 'id')) }).onChange(() => this.toggleAction(Wire.text(action, 'id')))
-            Text(Wire.text(action, 'what')).fontSize(Tokens.typeSize('secondary', this.listCompact()))
-              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).layoutWeight(1)
-          }.width('100%').id('knowledge.minutes.action.' + Wire.text(action, 'id'))
-        }, (action: Record<string, Object>, index: number) => String(index) + ':' + Wire.text(action, 'id') + ':' + Wire.text(action, 'what'))
-        if (this.selectedActions.length) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('knowledge_minutes_add_todos')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('knowledge_minutes_add_todos', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('knowledge_minutes_add_todos')).bindTips(tr('knowledge_minutes_add_todos')).onClick(() => this.confirmAddTodos())
+        if (Wire.rows(Wire.object(detail.value, 'minutes'), 'actions').length > 0) {
+          Column({ space: Tokens.spaceS }) {
+            PersonaSectionLabel({
+              text: tr('todos'),
+              trailing: String(Wire.rows(Wire.object(detail.value, 'minutes'), 'actions').length)
+            })
+            Column({ space: Tokens.spaceS }) {
+              ForEach(Wire.rows(Wire.object(detail.value, 'minutes'), 'actions'), (action: Record<string, Object>) => {
+                Row({ space: Tokens.gap }) {
+                  Toggle({ type: ToggleType.Checkbox, isOn: this.selectedActions.includes(Wire.text(action, 'id')) }).onChange(() => this.toggleAction(Wire.text(action, 'id')))
+                  Text(Wire.text(action, 'what')).fontSize(Tokens.typeSize('secondary', this.listCompact()))
+                    .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                    .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
+                    .layoutWeight(1)
+                }.width('100%').id('knowledge.minutes.action.' + Wire.text(action, 'id'))
+              }, (action: Record<string, Object>, index: number) => String(index) + ':' + Wire.text(action, 'id') + ':' + Wire.text(action, 'what'))
+              if (this.selectedActions.length) {
+                Button({ type: ButtonType.Capsule }) {
+                  Row({ space: Tokens.spaceXs }) {
+                    SymbolGlyph(IconActions.symbol('knowledge_minutes_add_todos'))
+                      .fontSize('14vp')
+                      .fontColor([Colors.link])
+                    Text(tr('knowledge_minutes_add_todos'))
+                      .fontSize(Tokens.typeSize('caption', this.listCompact()))
+                      .minFontScale(Tokens.typeMinScale('caption'))
+                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Colors.link)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .flexShrink(1)
+                  }
+                }
+                .constraintSize({ minHeight: Tokens.controlCompact })
+                .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+                .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+                .backgroundColor(Colors.control)
+                .accessibilityText(tr('knowledge_minutes_add_todos'))
+                .onClick(() => this.confirmAddTodos())
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(Tokens.spaceL)
+            .backgroundColor(Colors.surface)
+            .borderRadius(PhoneStyle.cardRadius)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+            .shadow(PhoneStyle.cardElevation(this.environment.dark))
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
       } else if (this.minutesWaitLine(detail.value).line !== 'none') {
         PersonaSectionLabel({ text: tr('knowledge_minutes') })
         Row({ space: Tokens.gap }) {
@@ -2074,13 +2134,37 @@ export struct KnowledgeWorkspacePage {
             .layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Center).id('knowledge.minutes.wait')
       }
-      Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('knowledge_minutes_make')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('knowledge_minutes_make', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('knowledge_minutes_make')).bindTips(tr('knowledge_minutes_make')).enabled(!this.workspace.busy && this.workspace.writeState !== 'pending' && this.workspace.writeState !== 'unknown').onClick(() => this.workspace.makeMinutes()).id('knowledge.minutes.make')
+      Button({ type: ButtonType.Capsule }) {
+        Row({ space: Tokens.spaceXs }) {
+          SymbolGlyph(IconActions.symbol('knowledge_minutes_make'))
+            .fontSize('14vp')
+            .fontColor([Colors.link])
+          Text(tr('knowledge_minutes_make'))
+            .fontSize(Tokens.typeSize('caption', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Colors.link)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+        }
+      }
+      .constraintSize({ minHeight: Tokens.controlCompact })
+      .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+      .backgroundColor(Colors.control)
+      .accessibilityText(tr('knowledge_minutes_make'))
+      .enabled(!this.workspace.busy && this.workspace.writeState !== 'pending' && this.workspace.writeState !== 'unknown')
+      .onClick(() => this.workspace.makeMinutes())
+      .id('knowledge.minutes.make')
       if (this.transcriptView(detail.value).rows.length > 0 || this.transcriptView(detail.value).trimmedAt || Wire.rows(detail.value, 'segments').length) {
         Column({ space: Tokens.spaceS }) {
           Row({ space: Tokens.spaceS }) {
             PersonaSectionLabel({
-              text: tr('knowledge_transcript'),
-              trailing: this.transcriptView(detail.value).segmentCount > 0 ? String(this.transcriptView(detail.value).segmentCount) : ''
+              text: this.transcriptView(detail.value).segmentCount > 0
+                ? tr('knowledge_transcript') + ' · ' + String(this.transcriptView(detail.value).segmentCount)
+                : tr('knowledge_transcript')
             }).layoutWeight(1)
 
             if (this.transcriptView(detail.value).rows.length > 0) {
@@ -2262,6 +2346,7 @@ export struct KnowledgeWorkspacePage {
                 .fontSize(Tokens.typeSize('secondary', this.listCompact()))
                 .minFontScale(Tokens.typeMinScale('secondary'))
                 .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
                 .fontColor(line.bookmark ? Colors.link : Colors.ink)
                 .layoutWeight(1)
             }
@@ -2282,6 +2367,7 @@ export struct KnowledgeWorkspacePage {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
+        .margin({ top: Tokens.spaceS })
       } else if (Wire.text(detail.value, 'recent')) Text(Wire.text(detail.value, 'recent'))
         .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start).id('knowledge.recording.transcript')

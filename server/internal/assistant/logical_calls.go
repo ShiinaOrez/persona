@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -410,10 +411,22 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		if err := s.checkRoutedWake(ctx, method); err != nil {
 			return err
 		}
+		var directPolicyStore logicalSwitchStore
 		if active.Ordinal > 1 && (logicalSendMethod(method) || method == assistantwire.DeviceAssistantAnswerAgain) {
 			marker, ok := s.store().(logicalSegmentInputStore)
 			if !ok {
 				return logicalRefusal(ctx, "unavailable")
+			}
+			// A node send without a message ID bypasses the queue. Its first dispatch still uses the prepared policy.
+			client, _ := physical["client_msg_id"].(string)
+			if switches, ok := st.(logicalSwitchStore); ok && client == "" && logicalSendMethod(method) && s.isLeader(ctx, id) {
+				applied, err := s.applyPreparedPolicyToDirectInput(ctx, switches, current, active.ID, physical)
+				if err != nil {
+					return err
+				}
+				if applied {
+					directPolicyStore = switches
+				}
 			}
 			if err := marker.MarkConversationSegmentDispatched(ctx, machine, id, active.ID); err != nil {
 				return err
@@ -422,6 +435,14 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		var e error
 		dispatched = true
 		out, e = s.logicalPhysical(lease.physical(), active.MachineID, method, physical)
+		if e == nil && directPolicyStore != nil {
+			settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			err := directPolicyStore.ClearConversationPreparedSupervision(settle, machine, id, active.ID)
+			cancel()
+			if err != nil {
+				s.logf("logical input %s: settle prepared supervision policy: %v", short(id), err)
+			}
+		}
 		if e == nil && method == "session.modes" {
 			if modes, ok := s.store().(logicalModesStore); ok {
 				value := func(key string) *string {
@@ -476,6 +497,18 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	// Control replies may contain the physical session row. Only the public root
 	// is returned to the application; source references stay inside the manager.
 	return publicLogicalReply(out, c), true, nil
+}
+
+func (s *Service) applyPreparedPolicyToDirectInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, segment string, params map[string]any) (bool, error) {
+	raw, err := conversationInputHandoff(ctx, st, c, segment)
+	if err != nil || len(raw) == 0 {
+		return false, err
+	}
+	var h segmentHandoff
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return false, err
+	}
+	return s.applyPreparedLeadPolicy(ctx, c.SessionID, params, h), nil
 }
 
 // Automatic role context is resolved again at delivery and must not change a

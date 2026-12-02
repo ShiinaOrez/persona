@@ -77,7 +77,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
               <label className={cx(field, "min-w-0 flex-1")}>
                 <Icon name="link" size={14} className="text-ink-3" />
                 <input
-                  autoFocus
+                  autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
                   type="text"
                   value={link}
                   onChange={(e) => {

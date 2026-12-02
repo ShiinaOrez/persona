@@ -190,15 +190,8 @@ export struct AssistantWelcome {
   build() {
     Column({space: this.environment.isCompactSlab ? 16 : 20}) {
       Column({space:12}) {
-        Stack({ alignContent: Alignment.Center }) {
-          Image(this.environment.dark ? $r('app.media.welcome_app_icon_dark') : $r('app.media.welcome_app_icon'))
-            .width(52).height(52).borderRadius(14).objectFit(ImageFit.Cover)
-        }
-          .width(56)
-          .height(56)
-          .borderRadius(16)
-          .backgroundColor(Colors.surface)
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.75), color: PhoneStyle.cardBorder(this.environment.dark), radius: 16 })
+        Image(this.environment.dark ? $r('app.media.welcome_app_icon_dark') : $r('app.media.welcome_app_icon'))
+          .width(52).height(52).borderRadius(14).objectFit(ImageFit.Cover)
           .shadow(PhoneStyle.cardElevation(this.environment.dark))
           .accessibilityLevel('no')
         Column({space:Tokens.spaceSm}) {

@@ -111,6 +111,11 @@ type cutoverMigration struct {
 	unit     MigrationUnit
 }
 
+// CutoverStartupReserve leaves time for the candidate to serve after the cutover or report a pre-commit failure.
+const CutoverStartupReserve = 30 * time.Second
+
+const minimumCommitBudget = 30 * time.Second
+
 // ExecuteCutover backs up the stopped databases and crosses the durable commit boundary once. All validation and
 // backup failures before MarkMayCommit leave rollback available. A transaction error after that marker preserves
 // the fence and recovery material, including when more than one database participates in the cutover.
@@ -167,6 +172,13 @@ func (s InstallState) ExecuteCutover(ctx context.Context, id AttemptID, registry
 		}
 		defer migration.database.Close()
 		migrations = append(migrations, migration)
+	}
+	// A completed backup can leave almost no time for SQL. Keep rollback available in that case.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minimumCommitBudget {
+		return fmt.Errorf("controlled migration needs at least %s to commit: %w", minimumCommitBudget, context.DeadlineExceeded)
 	}
 	if err := s.markCutoverMayCommit(id); err != nil {
 		return err

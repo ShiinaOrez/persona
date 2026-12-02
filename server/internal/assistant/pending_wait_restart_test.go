@@ -200,7 +200,7 @@ func testTaskReceiptRecheckRestoredAfterRestart(t *testing.T, st Store) {
 	f.hello.DoneDelayMS = int64(time.Hour / time.Millisecond)
 	f.mu.Unlock()
 	hub := &receiptSettleHub{fakeHub: f, read: make(chan struct{})}
-	first.hub = hub
+	setHub(first, hub)
 	hub.armed.Store(true)
 	first.taskTurnEndedAfter(ctx, "box", "s1", time.Now().Add(-time.Second)) // overdue: restore promptly
 	select {

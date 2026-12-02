@@ -337,10 +337,13 @@ If the search runs out of alternatives and a blocked computer satisfies the work
 placement rechecks the highest-ranked such computer and returns its active scheduler block as HTTP 422 with one audit entry.
 An explicitly justified force can override the block and is audited on the selected computer.
 
-The manager keeps each decision in `agent_placements`, including the requested machine, candidates, filter keys and
-readings, scores used to pick an alternative, choice and built-in policy version. A queued attempt has no bound machine.
-Task and session IDs link the decision to the work, including starts with no plan. The plan also carries its current
-decision for the card and receipt.
+The manager keeps each decision in `agent_placements`, including the requested machine, attempted `target`, candidates,
+filter keys and readings, scores used to pick an alternative, lifecycle `status` (`pending`, `chosen`, or `failed`),
+confirmed `choice`, failure `error`, and built-in policy version. `choice` and `agent_placements.machine` are only set
+once a session starts with a non-empty `session_id`; queued, previewed, assigned, or in-flight attempts stay `pending`,
+and refused or errored starts are recorded as `failed` (scheduler verdict audit entries still keep their evaluated
+machine). Task and session IDs link the decision to the work, including starts with no plan. The plan also carries its
+current decision for the card and receipt.
 
 A refused plan task waits in the admission queue (`server/internal/assistant/task_queue.go`). Its card shows the
 reason, and the hub retries after 90 seconds on the next sweep. The stored queue survives a hub restart. Each retry

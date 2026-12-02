@@ -89,6 +89,9 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 	if err != nil {
 		return ownerTodoHandoffPlan{}, http.StatusConflict, "launcher_unavailable", err
 	}
+	if _, bare := bareModelFamily(req.Model); bare {
+		req.Model, _ = fitParams["model"].(string) // the launcher's model of that family, or "" for its default
+	}
 	targetAgent := cmp.Or(fit.agent, s.launcherAgent(ctx, m.ID, req.Launcher))
 	if effectivePerm == "plan" {
 		if err := s.readonlyLauncherRefusal(ctx, m, fitParams, fit); err != nil {

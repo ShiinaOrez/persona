@@ -246,6 +246,21 @@ func managerDB(t *testing.T, h *Hub) *db.DB {
 	return m
 }
 
+// clearAssistantSettings deletes every assistant setting (including assistant.task_owner_input,
+// assistant.task_turns, etc.) left behind by earlier tests sharing this process's dbtest database.
+// Using TakeSetting deletes the rows instead of storing JSON "null" tombstones, so readers that
+// distinguish absent keys from null values (such as default routines in loadSchedule) stay clean.
+func clearAssistantSettings(store *db.DB) {
+	ctx := context.Background()
+	var raw json.RawMessage
+	_, _ = store.TakeSetting(ctx, "assistant", &raw)
+	if vals, err := store.SettingsPrefix(ctx, "assistant."); err == nil {
+		for k := range vals {
+			_, _ = store.TakeSetting(ctx, k, &raw)
+		}
+	}
+}
+
 // testAssistants are the connected ones, by hub.
 var testAssistants sync.Map // *Hub → *testAssistant
 

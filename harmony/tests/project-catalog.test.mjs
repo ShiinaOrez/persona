@@ -964,7 +964,7 @@ test('split-pane width drives outline density and worktree headers outrank subor
   assert.equal(page.narrowOutline(), false);
   assert.ok(page.spaceCardScale() >= 0.88 && page.spaceCardScale() < 1);
   const treeBlock = source.slice(source.indexOf('  @Builder treeLine('), source.indexOf('  @Builder subsidiaryLine('));
-  assert.match(treeBlock, /Tokens\.typeSize\('cardTitle'/);
-  assert.match(treeBlock, /\.fontWeight\(600\)/);
+  assert.match(treeBlock, /Tokens\.typeSize\('secondary'/);
+  assert.match(treeBlock, /\.fontWeight\(FontWeight\.Medium\)/);
   assert.match(source, /AgentDirectoryRowContent\(\{[\s\S]*subordinate:\s*true/);
 });

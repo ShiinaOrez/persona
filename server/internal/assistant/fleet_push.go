@@ -535,7 +535,7 @@ func doneAlertState(sess proto.Session) (failed, blocked bool) {
 	turnErr := strings.TrimSpace(sess.TurnError)
 	turnKind := strings.TrimSpace(sess.TurnErrorKind)
 	switch {
-	case turnErr != "" && turnKind == proto.TurnErrorStopped:
+	case turnErr != "" && (turnKind == proto.TurnErrorStopped || isCleanWorkerProcessExit(sess)):
 		return false, false
 	case turnErr != "":
 		return true, false
@@ -592,8 +592,8 @@ func doneAlertIn(l i18n.Lang, sess proto.Session, redact bool) (head, text strin
 	if e := strings.TrimSpace(sess.TurnError); e != "" && sess.TurnErrorKind == proto.TurnErrorUsageLimit {
 		// Not "the model service failed": the subscription's limit, which the user goes on from after it resets.
 		head, text = "⚠️ "+title, i18n.T(l, "push.usage_limit", i18n.Args{"error": e})
-	} else if e != "" && sess.TurnErrorKind == proto.TurnErrorStopped {
-		head, text = title, e // the owner's own Stop (silent_turns.go): not news of a failure, nor of a finished turn
+	} else if e != "" && (sess.TurnErrorKind == proto.TurnErrorStopped || isCleanWorkerProcessExit(sess)) {
+		head, text = title, e // the owner's own Stop (silent_turns.go) or a clean local worker exit (#21106): not a model failure
 	} else if e != "" && sess.TurnErrorKind == proto.TurnErrorNoOutput {
 		head, text = "⚠️ "+title, e // the hub's sentence for it, in l: it says the turn had no output (silent_turns.go)
 	} else if e != "" {

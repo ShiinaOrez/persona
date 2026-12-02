@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -15,12 +16,59 @@ import (
 type HubSnapshot struct{ data hubSnapshotWire }
 
 type hubSnapshotWire struct {
-	Build      int64                `json:"build"`
-	Protocol   int                  `json:"protocol"`
-	Extensions []installedExtension `json:"extensions,omitempty"`
-	Clients    []installedClient    `json:"clients,omitempty"`
-	References []bool               `json:"references,omitempty"`
-	Config     []bool               `json:"config,omitempty"`
+	Build               int64                `json:"build"`
+	Protocol            int                  `json:"protocol"`
+	Extensions          []installedExtension `json:"extensions,omitempty"`
+	Clients             []installedClient    `json:"clients,omitempty"`
+	References          []bool               `json:"references,omitempty"`
+	Config              []bool               `json:"config,omitempty"`
+	DatabaseGenerations *databaseGenerations `json:"database_generations,omitempty"`
+}
+
+type databaseGenerations struct {
+	Hub     int64 `json:"hub"`
+	Manager int64 `json:"manager,omitempty"`
+}
+
+// RequireDatabaseWrites adds the live generations only when at least one database has crossed the baseline.
+// A zero Manager generation means that this installation has no built-in Manager.
+func (s *HubSnapshot) RequireDatabaseWrites(hub, manager int64) bool {
+	if hub <= db.BaselineGeneration && manager <= db.BaselineGeneration {
+		return false
+	}
+	s.data.DatabaseGenerations = &databaseGenerations{Hub: hub, Manager: manager}
+	return true
+}
+
+// BaselineDatabaseWriteChecks evaluates an artifact that has no candidate-side preflight declaration.
+func (s HubSnapshot) BaselineDatabaseWriteChecks() []proto.HubUpgradeCheck {
+	return s.data.DatabaseGenerations.checkWrites(func(_ db.MigrationTrack, generation int64) bool {
+		return generation == db.BaselineGeneration
+	})
+}
+
+func (g *databaseGenerations) checkWrites(writable func(db.MigrationTrack, int64) bool) []proto.HubUpgradeCheck {
+	if g == nil {
+		return nil
+	}
+	var checks []proto.HubUpgradeCheck
+	for _, active := range []struct {
+		track      db.MigrationTrack
+		generation int64
+		affected   proto.HubUpgradeAffected
+	}{
+		{db.HubMigrationTrack(), g.Hub, proto.HubUpgradeAffectedHubDatabase},
+		{db.ManagerMigrationTrack(), g.Manager, proto.HubUpgradeAffectedManagerDatabase},
+	} {
+		if active.generation != 0 && !writable(active.track, active.generation) {
+			checks = append(checks, proto.HubUpgradeCheck{
+				Category: proto.HubUpgradeCategoryDb, Severity: proto.HubUpgradeSeverityBlocking,
+				Code: proto.HubUpgradeCodeDatabaseIncompatible, NextStep: proto.HubUpgradeNextStepReviewUpdate,
+				Affected: []proto.HubUpgradeAffected{active.affected},
+			})
+		}
+	}
+	return checks
 }
 
 type installedExtension struct {

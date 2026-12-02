@@ -63,16 +63,17 @@ func (m *pagedMail) GetMessage(context.Context, string, uint32, string) (*mailwi
 }
 
 // archive runs Changes as the knowledge base does (again while more), at most calls times, and returns the UIDs
-// archived in order and the cursor.
-func archiveMail(t *testing.T, m *pagedMail, cursor string, calls int) ([]uint32, string, bool) {
+// archived in order and the cursor. The test with a failed gap expects a partial result.
+func archiveMail(t *testing.T, m *pagedMail, cursor string, calls int, wantPartial ...bool) ([]uint32, string, bool) {
 	t.Helper()
 	c := mailConnector{h: &Manager{mail: m}}
 	var uids []uint32
 	more := true
 	for i := 0; i < calls && more; i++ {
 		batches, next, again, err := c.Changes(context.Background(), cursor, 20)
-		if err != nil {
-			t.Fatal(err)
+		var partial mailArchiveReadError
+		if (err != nil) != (len(wantPartial) != 0 && wantPartial[0]) || err != nil && !errors.As(err, &partial) {
+			t.Fatalf("unexpected archive read error: %v", err)
 		}
 		for _, b := range batches {
 			id := b.Messages[0].ID
@@ -199,7 +200,7 @@ func TestMailArchiveFirstRunNewestPage(t *testing.T) {
 func TestMailArchiveHolePageFails(t *testing.T) {
 	m := &pagedMail{validity: 1, failOld: true}
 	m.add(1, 220)
-	uids, cursor, more := archiveMail(t, m, `{"acc":100,"acc#v":1}`, 1)
+	uids, cursor, more := archiveMail(t, m, `{"acc":100,"acc#v":1}`, 1, true)
 	if !slices.Equal(uids, uidRange(181, 220)) || !more {
 		t.Fatalf("archived %v (more %v)", uids, more)
 	}
@@ -222,7 +223,8 @@ func TestMailArchiveUnreadableInbox(t *testing.T) {
 	m.add(1, 10)
 	c := mailConnector{h: &Manager{mail: failingMail{m}}}
 	batches, next, more, err := c.Changes(context.Background(), `{"acc":5,"acc#v":1}`, 20)
-	if err != nil || len(batches) != 0 || more || next != `{"acc":5,"acc#v":1}` {
+	var partial mailArchiveReadError
+	if !errors.As(err, &partial) || len(batches) != 0 || more || next != `{"acc":5,"acc#v":1}` {
 		t.Fatalf("batches %d, cursor %s, more %v, err %v", len(batches), next, more, err)
 	}
 }

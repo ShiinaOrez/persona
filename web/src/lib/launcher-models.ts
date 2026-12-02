@@ -50,6 +50,8 @@ export interface AgentModel {
    *  each effort runs as, by effort (they are in `aliases` too). A pick sends this row's id and an effort; the hub sends
    *  the suffixed id. A session running one of them runs this row at that effort (`effortOfModel`). */
   effort_models?: Record<string, string>;
+  /** Cross-protocol compatibility tier when a multi-protocol channel bridges this model for the launcher's runtime. */
+  edge_tier?: "native" | "bridged_stable" | "bridged_experimental";
 }
 
 /** The effort `model` stands for on `row` when it is one of the row's effort-suffixed ids (`effort_models`), any case. */

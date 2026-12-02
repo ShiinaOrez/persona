@@ -68,6 +68,18 @@ export const CHAT_SLOTS: readonly ChatSlot[] = "composer.trailingAction chat.tai
 export type ShellSlot = "shell.live";
 export const SHELL_SLOTS: readonly ShellSlot[] = ["shell.live"];
 
+/** A call this device answered (the hub's urgent calls, docs/assistant/urgent-call.md) that a module may take on by its
+ *  `kind` (#19127: the weekly review's meeting walks the review): the call's id and kind, its conversation, and the rest
+ *  of the hub's `GET /api/v1/assistant/calls/{id}` for the module to read what its kind adds. The core names no kind. */
+export interface AnsweredCall {
+  id: string;
+  kind: string;
+  machineId?: string;
+  conversationId?: string;
+  /** The hub's call as read, for the fields the kind adds. */
+  info: Readonly<Record<string, unknown>>;
+}
+
 /** Where the shell draws `shell.live`: the sidebar's foot (a wide screen's column and a narrow screen's drawer), the
  *  folded rail, and a strip over a narrow screen's page. */
 export type ShellLivePlace = "sidebar" | "rail" | "top";
@@ -404,6 +416,9 @@ export interface ModuleCode {
   chat?: ChatSlotComponents;
   /** What it draws in the shell slots its descriptor names (`shellSlots`). */
   shell?: ShellSlotComponents;
+  /** Takes on an answered call of each kind its descriptor names (`callKinds`): true once it has (it opens its own page
+   *  for the call), false to leave the call to the shell's own voice. */
+  calls?: Readonly<Record<string, (call: AnsweredCall) => boolean>>;
   /** Its Settings pages, by `settingsTabs` key. */
   settings?: Readonly<Record<string, ComponentType<ModuleSettingsProps>>>;
   /** Its Settings › Models sub-pages, by `modelsPages` key. */
@@ -474,6 +489,9 @@ export interface ModuleDescriptor {
   chatSlots?: readonly ChatSlot[];
   /** The shell slots it fills; its code's `shell` draws each, once a page loaded that code. */
   shellSlots?: readonly ShellSlot[];
+  /** The kinds of answered calls it takes on (a hub call's `kind`, e.g. `review`), handed to its code's `calls`; its code
+   *  loads only once such a call is answered. */
+  callKinds?: readonly string[];
   /** The pending-card kinds it renders, none the core has a card for; its code's `cards` draws each. */
   cardRenderers?: readonly string[];
   /** Its namespaces (`<id>` or `<id>-…`), loaded with its code from the shared or module-local locale directory. */
@@ -597,6 +615,8 @@ export function registerModule(d: ModuleDescriptor): void {
     if (CORE_CARD_KINDS.has(kind)) fail(`renders the card kind "${kind}", which the core draws`);
   }
   checkUnique(d.cardRenderers, "renders the card kind", (m) => m.cardRenderers);
+  for (const kind of d.callKinds ?? []) if (!/^[a-z][a-z0-9_]*$/.test(kind)) fail(`takes the call kind "${kind}", which is not a call kind`);
+  checkUnique(d.callKinds, "takes the call kind", (m) => m.callKinds);
   const standaloneOwner = (base: string) => [...registry.values()].find((m) => m.standalonePages?.includes(base));
   for (const r of d.routes ?? []) {
     for (const path of routePaths(r)) {
@@ -778,6 +798,7 @@ function checkCode(d: ModuleDescriptor, code: ModuleCode): ModuleCode {
     ...(d.mailbox && !code.mailbox ? ["the mailbox"] : []),
     ...miss(d.chatSlots, code.chat as Readonly<Record<string, unknown>> | undefined, "chat slot"),
     ...miss(d.shellSlots, code.shell as Readonly<Record<string, unknown>> | undefined, "shell slot"),
+    ...miss(d.callKinds, code.calls, "call kind"),
     ...(d.filePreviews?.length && !code.FilePreview ? ["the file preview"] : []),
     ...miss(d.settingsTabs?.map((x) => x.key), code.settings, "Settings category"),
     ...miss(d.modelsPages?.map((x) => x.key), code.modelsPages, "Models page"),
@@ -840,6 +861,20 @@ export function shellSlotFillers<S extends ShellSlot>(slot: S, s?: Pick<State, "
       const Component = loaded.get(d.id)?.shell?.[slot] as NonNullable<ShellSlotComponents[S]> | undefined;
       return Component ? [{ id: d.id, Component }] : [];
     });
+}
+
+/** Hands `call`, just answered here, to the enabled module that takes its kind, loading its code: false when none does,
+ *  it declines, or its code cannot load, and the call goes on as the shell's own (#19127, as the iPhone's core hands a
+ *  review call to the module's ReviewMeetingCall). */
+export async function takeAnsweredCall(call: AnsweredCall, s?: Pick<State, "features" | "loaded">): Promise<boolean> {
+  const d = enabledModules(s).find((m) => m.callKinds?.includes(call.kind));
+  if (!d) return false;
+  try {
+    const code = await loadModule(d.id);
+    return code.calls?.[call.kind]?.(call) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 export { enabledSettingsTabs } from "./module-settings";

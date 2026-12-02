@@ -161,6 +161,8 @@ type BriefEvent struct {
 	By               string                `json:"by,omitempty"` // the conversation that changed it
 	Change           string                `json:"change,omitempty"`
 	Why              string                `json:"why,omitempty"`
+	TitleFrom        string                `json:"title_from,omitempty"`
+	TitleTo          string                `json:"title_to,omitempty"`
 	DoneWhen         []string              `json:"done_when,omitempty"`
 	ExpectMinutes    int                   `json:"expect_minutes,omitempty"`
 	EstimateSource   string                `json:"estimate_source,omitempty"`

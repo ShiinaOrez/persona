@@ -1410,7 +1410,7 @@ func (s *Service) startRoutes() {
 			return
 		}
 		if in.MachineID == "" {
-			in.MachineID = s.settings(r.Context()).MachineID
+			in.MachineID = s.directionMachine(r.Context(), s.settings(r.Context()), r.PathValue("id"))
 		}
 		if _, ok := s.device(r.Context(), in.MachineID); !ok {
 			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("no machine %q", in.MachineID))

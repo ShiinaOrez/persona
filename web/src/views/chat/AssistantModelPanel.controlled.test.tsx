@@ -8,7 +8,7 @@ import type { AssistantChat, AssistantSetup } from "../../lib/assistant-models";
 import type { ConversationSwitchRequest, ConversationSwitchState } from "../../lib/conversation-switch";
 import type { LauncherQuotaAnswer } from "../../lib/quota";
 import type { AssistantLaunchers, ModelList } from "../../lib/session-models";
-import type { Session } from "../../lib/types";
+import type { Machine, Session } from "../../lib/types";
 import type { ModelPanelProps } from "../../ui/model-panel/ModelPanel";
 import type { AssistantModelPanelProps } from "./AssistantModelPanel";
 
@@ -752,5 +752,191 @@ describe("AssistantModelPanel default fallback compatibility", () => {
     expect(onKeepPick).not.toHaveBeenCalled();
     expect(mocks.panelProps!.held).toBe(true);
     expect(document.body.querySelector("[role=dialog]")?.textContent).toContain("Claude Code");
+  });
+
+  it("shows a computer selector only when multiple computers exist and switches to the chosen targetMachineId", async () => {
+    const session = makeSession();
+    const oneMachine: Machine[] = [{ id: "example-machine", name: "Hub Mac", online: true }];
+    const twoMachines: Machine[] = [
+      { id: "example-machine", name: "Hub Mac", online: true },
+      { id: "second-machine", name: "Studio Mac", online: true },
+    ];
+    const request: ConversationSwitchRequest = {
+      operation_id: "move-op-1",
+      expected_epoch: 5,
+      source_machine_id: "example-machine",
+      machine_id: "second-machine",
+      launcher: "claude",
+      model: "opus",
+      effort: "high",
+    };
+    const onPrepareSwitch = vi.fn().mockResolvedValue(request);
+    const onSubmitSwitch = vi.fn().mockResolvedValue(undefined);
+    const onRefreshAssistant = vi.fn();
+
+    // Hidden when only 1 computer exists (progressive disclosure).
+    await mount({
+      chat: makeChat({ session }),
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => session,
+      machines: oneMachine,
+      onPrepareSwitch,
+      onSubmitSwitch,
+      onRefreshAssistant,
+    });
+    expect(host.querySelector("[data-testid=switch-computer-bar]")).toBeNull();
+
+    // Hidden for guest conversations even when >1 computer exists.
+    await mount({
+      chat: makeChat({ session: makeSession({ guest: true }) }),
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => makeSession({ guest: true }),
+      machines: twoMachines,
+      onPrepareSwitch,
+      onSubmitSwitch,
+      onRefreshAssistant,
+      onNotice: vi.fn(),
+    });
+    expect(host.querySelector("[data-testid=switch-computer-bar]")).toBeNull();
+
+    // Shown for non-guest assistant conversations when >1 computer exists.
+    await mount({
+      chat: makeChat({ session }),
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => session,
+      machines: twoMachines,
+      onPrepareSwitch,
+      onSubmitSwitch,
+      onRefreshAssistant,
+      onNotice: vi.fn(),
+    });
+    const select = host.querySelector<HTMLSelectElement>("[data-testid=panel-computer-select]")!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("example-machine");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, "second-machine");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.body.querySelector("[role=dialog]")?.textContent).toContain("Studio Mac");
+
+    await act(async () => {
+      dialogButton(t("chat-modelpanel.switch_confirm")).click();
+    });
+    await flush();
+
+    expect(onPrepareSwitch).toHaveBeenCalledWith(
+      session,
+      { launcher: "claude", model: "opus", effort: "high" },
+      "second-machine",
+    );
+    expect(onSubmitSwitch).toHaveBeenCalledWith(session, request);
+    expect(onRefreshAssistant).toHaveBeenCalledTimes(1);
+    expectNoDefaultSingletons();
+  });
+
+  it("shows a computer picker for new side conversations only when multiple computers exist", async () => {
+    const oneMachine: Machine[] = [{ id: "example-machine", name: "Main Mac", online: true }];
+    const twoMachines: Machine[] = [
+      { id: "example-machine", name: "Main Mac", online: true },
+      { id: "second-machine", name: "Studio Mac", online: true },
+    ];
+    const onPickMachine = vi.fn();
+
+    // Hidden with a single computer.
+    await mount({
+      chat: makeChat({ session: undefined, isMain: false }),
+      mid: "example-machine",
+      defaultMachineId: "example-machine",
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => undefined,
+      machines: oneMachine,
+      onPickMachine,
+    });
+    expect(host.querySelector("[data-testid=start-computer-bar]")).toBeNull();
+
+    // Hidden when starting the main conversation.
+    await mount({
+      chat: makeChat({ session: undefined, isMain: true }),
+      mid: "example-machine",
+      defaultMachineId: "example-machine",
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => undefined,
+      machines: twoMachines,
+      onPickMachine,
+    });
+    expect(host.querySelector("[data-testid=start-computer-bar]")).toBeNull();
+
+    // Shown for a new side conversation when >1 computer exists.
+    await mount({
+      chat: makeChat({ session: undefined, isMain: false }),
+      mid: "example-machine",
+      defaultMachineId: "example-machine",
+      canSwitch: true,
+      typed: true,
+      startServiceTier: false,
+      launchersInfo,
+      getModelList: controlledListOf,
+      setup: { provider: "claude", model: "opus", effort: "high", source: "default" },
+      supervisionRequired: false,
+      quotas: {},
+      getLatestSession: () => undefined,
+      machines: twoMachines,
+      onPickMachine,
+    });
+    const select = host.querySelector<HTMLSelectElement>("[data-testid=start-computer-bar] [data-testid=panel-computer-select]")!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("example-machine");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, "second-machine");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onPickMachine).toHaveBeenLastCalledWith("second-machine");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+      setter.call(select, "example-machine");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onPickMachine).toHaveBeenLastCalledWith(undefined);
+    expectNoDefaultSingletons();
   });
 });

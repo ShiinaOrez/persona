@@ -53,5 +53,9 @@
   "prepare_failed": "当前无法核验目标会话或发送方式，未发送消息。",
   "no_sender_available": "当前没有可用的发送方式能够发送到该目标，未发送消息。",
   "target_unresolved": "无法核验该目标的会话名称或接收人信息，请先核实目标；未发送消息。",
-  "reply_target_unverified": "无法核验要回复的原消息是否属于当前会话，未发送消息。"
+  "reply_target_unverified": "无法核验要回复的原消息是否属于当前会话，未发送消息。",
+  "tone_adapt_invalid_request": "语气转换参数无效。",
+  "tone_adapt_same_identity": "源身份和目标发送身份不能相同。",
+  "tone_adapt_unavailable": "语气转换暂时不可用，请检查模型配置或稍后重试。",
+  "tone_adapt_invariant_failed": "未能安全完成语气转换（检测到链接、@提及、代码或数字时间可能发生变化），已保留原文。"
 }

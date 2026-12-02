@@ -251,6 +251,14 @@ type PlanTask struct {
 	// failure receipt) and the admission queue loop retries it on a timer (task_queue.go, #6909). Cleared the moment
 	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
+	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
+	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
+	StartOpID string `json:"start_op_id,omitempty"`
+	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
+	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
+	preStartSessionIDs map[string]bool
+	startAttemptAt     time.Time
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).
 	defaulted bool
@@ -410,8 +418,18 @@ type tasksState struct {
 	// awaitingAnswer remembers a stopped status whose transcript still ends in a tool.
 	awaitingAnswer map[SessionRef]bool
 	// limitLooks: when a task agent's usage-limit wait is looked at again (taskTurnEndedAfter), one look per agent
-	// however many turns the wait's wakes end.
-	limitLooks map[SessionRef]time.Time
+	// however many turns the wait's wakes end. recheckTimers/recheckWG track live receipt-recheck timers so tests
+	// can stop and drain them before teardown; reachAttempts/reachBackoff/reachMax snapshot the reach retry bounds
+	// at service construction so in-flight rechecks never read package globals mutated by another test.
+	limitLooks     map[SessionRef]time.Time
+	recheckStopped bool
+	recheckTimers  map[*time.Timer]struct{}
+	recheckCtx     context.Context
+	recheckCancel  context.CancelFunc
+	recheckWG      sync.WaitGroup
+	reachAttempts  int
+	reachBackoff   time.Duration
+	reachMax       time.Duration
 	// sendsOut: by agent (machine, session), the sends of more for its accepted task from a conversation that may ask
 	// for it (noteAgentSend: agent_send, agent_interrupt with then, the owner's message on a task's card), while each
 	// still counts, and a turn of the agent held for them (closedTurnHeld). A task its supervisor accepted opens again
@@ -486,6 +504,9 @@ func newTasksState() tasksState {
 		outcomes: map[string]time.Time{}, reusing: map[string]bool{}, taking: map[string]*taskStart{}, sendsOut: map[[2]string]*sendsOut{},
 		workspaceDispatching: map[string]bool{},
 		sendsRetryAfter:      sendsRetryEvery,
+		reachAttempts:        agentReachAttempts,
+		reachBackoff:         agentReachBackoff,
+		reachMax:             agentReachMax,
 		overlapCache:         map[string]planOverlapCache{},
 		overlapRefresh:       map[string]uint64{},
 		turns: turnsState{again: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
@@ -1555,6 +1576,18 @@ func (s *Service) taskRoutes() {
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
+			}
+			if ext {
+				for id := range views {
+					if extensionViewHidden(id) {
+						delete(views, id)
+					}
+				}
+				for key := range actions {
+					if extensionViewHidden(key) {
+						delete(actions, key)
+					}
+				}
 			}
 			out["views"] = views
 			out["view_actions"] = actions

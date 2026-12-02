@@ -1,4 +1,4 @@
-Answer a routed card as supervisor/internal reviewer, including routed internal assistant cards; never your own or a non-routed assistant card. Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items; never send legacy answers too. Each item's exact question takes options: one offered label for single-choice, several for multi-select, or one terminal label/number. Permissions/plans use allow and reason. Your answer becomes a task decision. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards).{{template "shared/mcp_language" .}}
+Answer a routed card as supervisor/internal reviewer, including routed internal assistant cards; never your own or a non-routed assistant card. Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items; never send legacy answers too. Each item's exact question takes options: one offered label for single-choice, several for multi-select, one terminal label/number, or one free-text answer when no options are offered. Permissions/plans use allow and reason. Your answer becomes a task decision. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards).{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -35,7 +35,7 @@ Answer a routed card as supervisor/internal reviewer, including routed internal 
     },
     "answers": {
       "type": "object",
-      "description": "legacy question→label(s); never with answer_items"
+      "description": "legacy question→label(s) or optionless text; never with answer_items"
     },
     "allow": {
       "type": "boolean",

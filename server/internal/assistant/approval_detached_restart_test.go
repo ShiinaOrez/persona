@@ -275,7 +275,7 @@ func TestDetachedRecoveryRetryUsesLatestBatch(t *testing.T) {
 		s := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
 		s.recoverApprovalJournals(context.Background())
 		s.recoverApprovalJournals(context.Background())
-		st.failID = ""
+		st.setFailID("")
 		elapse(time.Minute)
 		if result := waitFakeApprovalResult(t, ft.f, ix.ID); !strings.Contains(result, "denied") {
 			t.Fatalf("latest recovery did not deliver the recorded denial: %q", result)

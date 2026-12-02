@@ -410,5 +410,5 @@ internal val RoutineTemplates = listOf(
         R.string.assistant_proactive_template_end_of_day_prompt, "18:30", Workdays),
 )
 
-/** A blank task: weekdays at 09:00, on. */
+/** A blank task: weekdays at 09:00, on, pushing only when it alerts. */
 internal val BlankTask = TaskDraft()

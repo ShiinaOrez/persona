@@ -187,6 +187,8 @@ type MailMessage struct {
 	Attachments []Attachment `json:"attachments"`
 	InReplyTo   string       `json:"in_reply_to"`
 	References  []string     `json:"references"`
+	// BodyDegraded reports a partial or unreadable MIME body to in-process consumers.
+	BodyDegraded bool `json:"-"`
 }
 
 // ListOptions selects messages. AccountID == "" merges every account's inbox.

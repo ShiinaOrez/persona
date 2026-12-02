@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { t } from "../../i18n";
 import type { Resolution } from "../../lib/answered";
 import { useComposition } from "../../lib/ime";
@@ -49,6 +49,10 @@ export function usePermissionText(ix: Interaction, options: PermissionTextOption
     if (locked || !hasDenyNote) return;
     onDeny?.(deny());
   };
+  const applyText = useCallback((next: string) => {
+    setText(next);
+    setEditing(true);
+  }, []);
   const editor = ix.editable_text === undefined ? null : (
     <fieldset disabled={locked} className="mt-2 flex min-w-0 flex-col gap-2" data-permission-text>
       <div className="flex flex-wrap gap-2">
@@ -126,6 +130,8 @@ export function usePermissionText(ix: Interaction, options: PermissionTextOption
     editor,
     allow,
     deny,
+    text,
+    applyText,
     changed,
     canAllow,
     hasDenyNote,

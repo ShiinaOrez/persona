@@ -77,10 +77,10 @@ func canonicalPackage(name string) (canonical string, legacy bool) {
 	return name, false
 }
 
-// PublishPackages installs the verified canonical binaries in staged, followed
-// by relative compatibility symlinks. A symlink at dir is a release publisher's
-// pointer into an immutable tree and is left alone.
-func PublishPackages(staged, dir string, build Build) error {
+// PublishPackages installs the verified canonical binaries in staged, followed by relative compatibility symlinks.
+// The index carries the validated build's preflight declaration. A symlink at dir points into an immutable tree
+// owned by the release publisher and is left alone.
+func PublishPackages(staged, dir string, build Build, preflight json.RawMessage) error {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -120,7 +120,7 @@ func PublishPackages(staged, dir string, build Build) error {
 		}
 	}
 	aliases := make(map[string]string)
-	m := &Manifest{Version: build.Version, Build: build.Number, Commit: build.Commit}
+	m := &Manifest{Version: build.Version, Build: build.Number, Commit: build.Commit, HubPreflight: preflight}
 	for name, source := range copies {
 		if tail, daemon := strings.CutPrefix(name, "personad-"); daemon {
 			alias := legacyDaemon + "-" + tail

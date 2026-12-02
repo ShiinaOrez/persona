@@ -344,7 +344,9 @@ func TestEstimateDuePromptLanguages(t *testing.T) {
 		{locale: "ja", want: "自動見積もりのレビュー時点"},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
+			f.mu.Lock()
 			f.hello.Locale = tc.locale
+			f.mu.Unlock()
 			e, ok := s.digestEntry(ctx, g, "")
 			if !ok {
 				t.Fatal("estimate_due did not render")

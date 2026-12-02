@@ -250,6 +250,11 @@ func (b *inboxBook) recordReads(r assistantwire.InboxRound) bool {
 			delete(next, src.ID)
 		}
 	}
+	if r.MailReadError != "" {
+		next["mail"] = string(r.MailReadError)
+	} else if r.Round == assistantwire.RoundFull {
+		delete(next, "mail")
+	}
 	changed := len(next) != len(b.readErrs)
 	for id, code := range next {
 		changed = changed || b.readErrs[id] != code

@@ -116,5 +116,22 @@
   "runs_hint": "将此任务启动 {count} 次，每次在独立的 worktree 中运行，以便对比结果。",
   "start_runs": "启动 {count} 次",
   "desktop_unavailable": "这台电脑上的 {app} 桌面启动器当前不可用，请选择其他启动器后继续。",
-  "desktop_project_detached": "本次会话不再关联原先选择的桌面项目。"
+  "desktop_project_detached": "本次会话不再关联原先选择的桌面项目。",
+  "workspace_load_failed": "工作区加载失败。请在下方选择文件夹，或重新打开此窗口重试。",
+  "folder_absolute_required": "请先选择文件夹或输入完整路径，再启动。",
+  "start_blocked_machine_missing": "请先选择一台在线电脑。",
+  "start_blocked_machine_offline": "这台电脑已离线。",
+  "start_blocked_loading_models": "正在加载模型…",
+  "start_blocked_preset_unavailable": "所选桌面启动器当前不可用。",
+  "start_blocked_preset_loading": "正在加载预设模型…",
+  "start_blocked_preset_failed": "无法核验预设模型，请重选模型。",
+  "start_blocked_execution": "当前模型组合无法在此运行。",
+  "start_blocked_orchestrator": "请先修正编排器角色模型。",
+  "start_blocked_workspace": "当前工作区已变更，请重选目录。",
+  "start_blocked_loading_folders": "正在加载目录…",
+  "start_blocked_resolving_folder": "正在确认目录路径…",
+  "start_blocked_folder_missing": "请先选择目录再启动。",
+  "start_blocked_document_changed": "请移除或重新加载附加文档。",
+  "start_blocked_document_unsupported": "请切换启动器或移除附加文档。",
+  "start_blocked_prompt_required": "请先输入首条消息再启动。"
 }

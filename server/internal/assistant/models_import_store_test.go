@@ -41,7 +41,10 @@ func (st *settingsFaultStore) Setting(ctx context.Context, key string, out any) 
 	if hook != nil {
 		hook(st, key, n)
 	}
-	if key == st.failRead {
+	st.mu.Lock()
+	failRead := st.failRead
+	st.mu.Unlock()
+	if key == failRead {
 		return false, errors.New("database unavailable")
 	}
 	return st.memStore.Setting(ctx, key, out)
@@ -59,23 +62,60 @@ func (st *settingsFaultStore) SettingsPrefix(ctx context.Context, prefix string)
 }
 
 func (st *settingsFaultStore) PutSetting(ctx context.Context, key string, value any) error {
+	st.mu.Lock()
+	fail := false
 	if st.failSecondPut {
 		st.putCalls++
-		if st.putCalls == 2 {
-			return errors.New("database unavailable")
-		}
+		fail = st.putCalls == 2
+	}
+	st.mu.Unlock()
+	if fail {
+		return errors.New("database unavailable")
 	}
 	return st.memStore.PutSetting(ctx, key, value)
 }
 
 func (st *settingsFaultStore) PutSettings(ctx context.Context, values map[string]any) error {
-	if _, ok := values[st.failBatch]; ok && st.failBatch != "" {
+	st.mu.Lock()
+	failBatch, failSecondPut := st.failBatch, st.failSecondPut
+	st.mu.Unlock()
+	if _, ok := values[failBatch]; ok && failBatch != "" {
 		return errors.New("database unavailable")
 	}
-	if st.failSecondPut {
+	if failSecondPut {
 		return errors.New("database unavailable")
 	}
 	return st.memStore.PutSettings(ctx, values)
+}
+
+func (st *settingsFaultStore) setFailRead(key string) {
+	st.mu.Lock()
+	st.failRead = key
+	st.mu.Unlock()
+}
+
+func (st *settingsFaultStore) setFailPrefix(err error) {
+	st.mu.Lock()
+	st.failPrefix = err
+	st.mu.Unlock()
+}
+
+func (st *settingsFaultStore) setFailBatch(key string) {
+	st.mu.Lock()
+	st.failBatch = key
+	st.mu.Unlock()
+}
+
+func (st *settingsFaultStore) setFailSecondPut(v bool) {
+	st.mu.Lock()
+	st.failSecondPut = v
+	st.mu.Unlock()
+}
+
+func (st *settingsFaultStore) setOnRead(fn func(st *settingsFaultStore, key string, n int)) {
+	st.mu.Lock()
+	st.onRead = fn
+	st.mu.Unlock()
 }
 
 func (st *settingsFaultStore) readCount(key string) int {
@@ -118,7 +158,7 @@ func TestImportPreviewHideCheckIsLazyAndNeverFails(t *testing.T) {
 	})
 	t.Run("listed, the facts do not read", func(t *testing.T) {
 		st := newSettingsFaultStore()
-		st.failRead = modelProfilesKey
+		st.setFailRead(modelProfilesKey)
 		second := hideAlias
 		second.Alias, second.Env = "acc2", map[string]string{"ANTHROPIC_BASE_URL": "https://a.example.com", "ANTHROPIC_API_KEY": importKeyA,
 			"ANTHROPIC_MODEL": "a2", "CLAUDE_CODE_EFFORT_LEVEL": "high"}
@@ -151,18 +191,18 @@ func TestImportPreviewHideCheckIsLazyAndNeverFails(t *testing.T) {
 func TestImportHidesOnTheListAsItIsNow(t *testing.T) {
 	st := newSettingsFaultStore()
 	s, mux, _ := hideTestHubOn(t, st, []zshrcAlias{hideAlias}, hideListed, nil)
-	st.onRead = func(st *settingsFaultStore, key string, n int) {
+	st.setOnRead(func(st *settingsFaultStore, key string, n int) {
 		// The checks read launchers.hidden, then the providers' keys for single computers: something else is hidden
 		// after the first and before the import writes.
 		if key == launchersMachineKeysKey && n == 1 {
 			_ = st.memStore.PutSetting(context.Background(), launchersHiddenKey, []string{"late"})
 		}
-	}
+	})
 	res := importAnswer(t, mux, `{"machine":"m1","providers":["acc"],"hide_aliases":true}`)
 	if !slices.Equal(res.Hidden, []string{"acc"}) {
 		t.Fatalf("%+v", res)
 	}
-	st.onRead = nil
+	st.setOnRead(nil)
 	if hidden := s.hiddenLaunchers(context.Background()); !slices.Equal(hidden, []string{"late", "acc"}) {
 		t.Fatalf("launchers.hidden %v", hidden)
 	}
@@ -171,7 +211,7 @@ func TestImportHidesOnTheListAsItIsNow(t *testing.T) {
 // The providers and launchers.hidden are written in one transaction: when it fails, neither is.
 func TestImportStoresProvidersAndHiddenTogether(t *testing.T) {
 	st := newSettingsFaultStore()
-	st.failBatch = launchersHiddenKey
+	st.setFailBatch(launchersHiddenKey)
 	s, mux, _ := hideTestHubOn(t, st, []zshrcAlias{hideAlias}, hideListed, nil)
 	if r := importRequest(mux, "POST", `{"machine":"m1","providers":["acc"],"hide_aliases":true}`); r.Code == 200 {
 		t.Fatalf("%s", r.Body.String())
@@ -183,7 +223,7 @@ func TestImportStoresProvidersAndHiddenTogether(t *testing.T) {
 	if hidden := s.hiddenLaunchers(ctx); len(hidden) != 0 {
 		t.Fatalf("%v", hidden)
 	}
-	st.failBatch = ""
+	st.setFailBatch("")
 	if res := importAnswer(t, mux, `{"machine":"m1","providers":["acc"],"hide_aliases":true}`); !slices.Equal(res.Created, []string{"acc-2"}) ||
 		!slices.Equal(res.Hidden, []string{"acc"}) {
 		t.Fatalf("%+v", res)

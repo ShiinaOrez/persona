@@ -1,5 +1,7 @@
 // The presenter's address, /reviews/<id> (docs/assistant/weekly-review.md): the review while the hub prepares it, why it
 // failed with Try again, or its pages. /reviews alone opens the review's Settings category, where the past ones are.
+// /reviews/<id>/call/<call id> is the review meeting's call answered here (call.ts): Persona walks the review there; a
+// call this page does not hold (a reload) shows the review as it is.
 import { useEffect, useRef, useState } from "react";
 import type { ModulePageProps } from "../../core/module-host";
 import { t } from "../../i18n";
@@ -8,7 +10,9 @@ import { navigate } from "../../lib/router";
 import { settingsHref } from "../../lib/settings-href";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
 import { reviewPath, startReview, useReview } from "./api";
+import { reviewCall } from "./call";
 import { Presenter } from "./Presenter";
+import { ReviewCall } from "./ReviewCall";
 
 export function ReviewPage({ path, onToggleSidebar }: ModulePageProps) {
   const id = path[0];
@@ -16,10 +20,12 @@ export function ReviewPage({ path, onToggleSidebar }: ModulePageProps) {
     if (!id) navigate(settingsHref("weekly-review", null, false), true);
   }, [id]);
   if (!id) return null;
-  return <ReviewView key={id} id={id} onToggleSidebar={onToggleSidebar} />;
+  const callId = path[1] === "call" ? path[2] : undefined;
+  return <ReviewView key={`${id}/${callId ?? ""}`} id={id} callId={callId} onToggleSidebar={onToggleSidebar} />;
 }
 
-function ReviewView({ id, onToggleSidebar }: { id: string; onToggleSidebar?: () => void }) {
+function ReviewView({ id, callId, onToggleSidebar }: { id: string; callId?: string; onToggleSidebar?: () => void }) {
+  const call = callId ? reviewCall(callId) : undefined;
   const { review, error, reload, replace } = useReview(id);
   const [starting, setStarting] = useState(false);
   const alive = useRef(true);
@@ -46,6 +52,7 @@ function ReviewView({ id, onToggleSidebar }: { id: string; onToggleSidebar?: () 
       if (alive.current) setStarting(false);
     }
   };
+  if (review?.state === "ready" && call && review.pages?.length) return <ReviewCall review={review} call={call} onToggleSidebar={onToggleSidebar} />;
   if (review?.state === "ready") return <Presenter review={review} onToggleSidebar={onToggleSidebar} onReview={replace} onStale={reload} />;
   return (
     <div className="flex h-full flex-col">

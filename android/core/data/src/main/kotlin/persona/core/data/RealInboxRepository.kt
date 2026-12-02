@@ -104,10 +104,16 @@ class RealInboxRepository(
     /** The hub's list as it last answered it, before local marks, and the cursor naming it; under [refreshLock]. */
     private var heldList: HeldInboxList? = null
     /**
-     * Moves on when the managers may have changed (a `managers` push, or a connection lost meanwhile): the merged delta
-     * asks only the managers connected now, so it never removes a departed one's items, and only a whole list does.
+     * Moves on when the managers changed: the merged delta asks only the managers connected now, so it never removes a
+     * departed one's items, and only a whole list does.
      */
     private val heldListEpoch = java.util.concurrent.atomic.AtomicLong()
+    /**
+     * The managers may have changed since the held list (a `managers` push, a connection lost meanwhile): the next refresh
+     * reads who they are before it trusts the cursor. The hub pushes `managers` whenever a manager's "Needs you" count
+     * moves, nearly every Inbox change, and dropping the cursor on each made almost every read the whole list (#21189).
+     */
+    private val managersUnverified = java.util.concurrent.atomic.AtomicBoolean(false)
     private var savedStoredSources: Pair<String, InboxStoredSources?>? = null
     private val sendLock = Mutex()
     private val personaLock = Mutex()
@@ -259,13 +265,13 @@ class RealInboxRepository(
                         }
                         active.forEach { window -> launch { quietly { load(window, older = false) } } }
                     } else {
-                        val _ = heldListEpoch.incrementAndGet()
+                        managersUnverified.set(true)
                         invalidateWindows()
                     }
                 }
             }
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                hub.events.filterIsInstance<ManagersEvent>().collect { val _ = heldListEpoch.incrementAndGet() }
+                hub.events.filterIsInstance<ManagersEvent>().collect { managersUnverified.set(true) }
             }
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 hub.events.collect { event ->
@@ -323,13 +329,16 @@ class RealInboxRepository(
             val started = completions.epoch()
             // Only what changed since the list held (docs/protocol/protocol.md "Inbox delta"): the whole list was megabytes
             // on a busy hub, read and decoded again on every inbox event.
+            val verified = verifyManagers(transport)
             val epoch = heldListEpoch.get()
             val held = heldList?.takeIf { it.scope == transport.scope && it.epoch == epoch }
+            // Who a whole list asks, to tell a later managers push that changed nothing from one that did.
+            val managers = if (held != null) held.managers else verified ?: managersOf(transport)
             val body = transport.inbox(held?.cursor ?: "0")
             val data = inboxList(body, held?.items)
             // A list read across a change of managers is not kept: the next read is whole.
             heldList = body.optional("cursor")?.takeIf { heldListEpoch.get() == epoch }
-                ?.let { HeldInboxList(transport.scope, it, data, epoch) }
+                ?.let { HeldInboxList(transport.scope, it, data, epoch, managers) }
             // New items waiting for triage (#1773); an older hub sends no `triage`.
             val triage = InboxTriage.decode(body["triage"])
             val storedSources = storedSourcesOf(body)
@@ -357,6 +366,23 @@ class RealInboxRepository(
             throw e
         }
     }
+
+    /**
+     * Under [refreshLock]: when the managers may have changed since the held list, reads who they are and drops the held
+     * list if they changed or cannot be told (an older hub, a failed read). Returns what it read, null when it read nothing.
+     */
+    private suspend fun verifyManagers(transport: InboxAssistantTransport): List<String>? {
+        // Without a held list the read is whole anyway, and notes who it asked.
+        if (!managersUnverified.getAndSet(false)) return null
+        val held = heldList?.takeIf { it.scope == transport.scope && it.epoch == heldListEpoch.get() } ?: return null
+        val managers = try { managersOf(transport) }
+        catch (cancelled: CancellationException) { managersUnverified.set(true); throw cancelled }
+        if (managers == null || managers != held.managers) { val _ = heldListEpoch.incrementAndGet() }
+        return managers
+    }
+
+    private suspend fun managersOf(transport: InboxAssistantTransport): List<String>? =
+        try { transport.inboxManagers() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
 
     override suspend fun refreshNow() { actions?.collectNow(); refresh() }
 
@@ -1696,7 +1722,9 @@ class RealInboxRepository(
 
 private fun JsonObject.strings(key: String): List<String> = array(key).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
 
-private class HeldInboxList(val scope: String, val cursor: String, val items: List<JsonObject>, val epoch: Long)
+/** [managers]: whom the merged list asked when it was whole ([InboxAssistantTransport.inboxManagers]), null if unknown. */
+private class HeldInboxList(val scope: String, val cursor: String, val items: List<JsonObject>, val epoch: Long,
+    val managers: List<String>?)
 
 /**
  * The hub's whole list from an answer asked with `since` (docs/protocol/protocol.md "Inbox delta"): a delta applied by

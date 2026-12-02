@@ -189,7 +189,9 @@ type syncBinding struct {
 	// them among the binding's missing scopes. A run without such a gap or a new authorization clears them.
 	SkippedScopes []string `json:"skipped_scopes,omitempty"`
 	// Failures counts the consecutive failed runs (the circuit, failBackoff).
-	Failures int `json:"failures,omitempty"`
+	Failures        int                      `json:"failures,omitempty"`
+	FullSync        connectorwire.SyncHealth `json:"full_sync,omitzero"`
+	IncrementalSync connectorwire.SyncHealth `json:"incremental_sync,omitzero"`
 	// BackfillVersion records the highest completed one-time data repair version for this binding (backfillVersion).
 	BackfillVersion int `json:"backfill_version,omitempty"`
 	// LinksBackfillVersion records the highest completed one-time dropped-links remediation version (linksBackfillVersion).

@@ -85,9 +85,10 @@ func TestSupervisorOwnPermissionReturnsToAppAfterHold(t *testing.T) {
 	ix := selfPermission("ix_self_background", "conv1")
 	done := e.raise(ix)
 	waitFor(t, "reviewer relay", func() bool { return hasRelayFrom(e.s, "bg1", cardAgentPermission, "interaction_id="+ix.ID) })
-	if !e.lastShown(ix.ID).Delegating {
-		t.Fatal("a background round's approval skipped its reviewer")
-	}
+	waitFor(t, "a background round's approval shown as delegating", func() bool {
+		shown, ok := e.shown(ix.ID)
+		return ok && shown.Delegating
+	})
 	// Well before it expires, past the hold (half of the card's time at most, askHoldFor at most).
 	e.s.askTick(ix.ExpiresAt.Add(-time.Minute))
 	shown := e.lastShown(ix.ID)

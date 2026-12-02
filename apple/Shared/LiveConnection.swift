@@ -151,6 +151,7 @@ nonisolated enum ServerEvent: Sendable {
         var history: String?
         var fromSeq: Int?
         var toSeq: Int?
+        var clearFloorSeq: Int?
         var text: String?
         var status: SessionStatus?
         var interaction: Interaction?
@@ -234,6 +235,7 @@ nonisolated enum ServerEvent: Sendable {
         var version: JSONValue?
 
         enum CodingKeys: String, CodingKey {
+            case clearFloorSeq = "clear_floor_seq"
             case type, machines, sessions, live, upsert, remove, revision, items, backlog, text, status, interaction, id, name, args, event, message, error, revs, fleet, history
             case features, epoch, seq, full, cols, rows, data, unsupported, state, desktops, mesh, channel, build, update, item, view, action, key, conversation, plan
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
@@ -297,7 +299,7 @@ nonisolated enum ServerEvent: Sendable {
         case "items":
             guard let key else { return nil }
             return .items(key, e.items ?? [], backlog: e.backlog ?? false, hasMore: e.hasMore,
-                          span: ItemSpan(history: e.history, from: e.fromSeq, to: e.toSeq), moreAfter: e.moreAfter ?? false,
+                          span: ItemSpan(history: e.history, from: e.fromSeq, to: e.toSeq, clearFloorSeq: e.clearFloorSeq), moreAfter: e.moreAfter ?? false,
                           tailBranches: e.tailBranches)
         case "screen":
             guard let key else { return nil }

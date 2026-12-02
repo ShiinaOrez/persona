@@ -28,7 +28,7 @@ const TodoRequestGraph = lazy(() => import("../../../views/TodoRequestGraph"));
 export function TodoList({
   model, projection, reorganize, seen, todos, todosLoaded, todosError, todosV2, offline,
   boardOn, calendarOn, split, activeId, listBox, lookup, machines, decisionQueueItems,
-  setDecisionQueueOpen, openFromList, openPrerequisiteTodo, openDirectionSources, focusDetailPane, openRowMenu, toggleDone, onNew, bulk,
+  setDecisionQueueOpen, openFromList, openPrerequisiteTodo, openDirectionSources, focusDetailPane, openRowMenu, toggleDone, onNew, bulk, manageCategories,
 }: {
   model: ReturnType<typeof useTodoList>;
   projection: ReturnType<typeof useTodoProjection>;
@@ -57,10 +57,11 @@ export function TodoList({
   onNew: () => void;
   /** Selecting several to-dos and acting on them at once (2026-12-01). */
   bulk?: TodoBulk;
+  manageCategories?: () => void;
 }) {
   const {
     grouping, requestMode, directionPending, directionSections, directionUnlisted, directionRest,
-    search, listFilter, effectiveKindFilter, activeBlocker, setSelectedBlockerKey, visibleTodoIds, sharedBlockers,
+    search, listFilter, effectiveKindFilter, categoryFilter, setCategoryFilter, activeBlocker, setSelectedBlockerKey, visibleTodoIds, sharedBlockers,
     hiddenWaitingCount, activeFilterSummary, hasAnyFilter, hasNonSearchFilter, clearAllFilters, clearSearchAndFilters,
     filteredUncompleted, filteredCompleted, filteredCancelled, hasCompleted, hasOlderClosed, retrying, retryTodos,
   } = model;
@@ -82,7 +83,7 @@ export function TodoList({
         </div>
       )}
       {/* Search Bar / Compact Toolbar (List only; Board has no hidden filter) */}
-      {!boardOn && <TodoListToolbar model={model} todosV2={todosV2} todosLoaded={todosLoaded} reorganize={reorganize} bulk={bulk} />}
+      {!boardOn && <TodoListToolbar model={model} todosV2={todosV2} todosLoaded={todosLoaded} reorganize={reorganize} bulk={bulk} manageCategories={manageCategories} />}
       {!boardOn && todosV2 && !requestMode && decisionQueueItems.length >= 2 && (
         <TodoDecisionQueueTrigger decisionQueueItems={decisionQueueItems} setDecisionQueueOpen={setDecisionQueueOpen} />
       )}
@@ -225,6 +226,13 @@ export function TodoList({
                   >
                     {t("todos.filter_empty_body")}
                   </Empty>
+                </>
+              ) : categoryFilter !== null ? (
+                <>
+                  {hiddenWaitingCount > 0 && <HiddenWaitingLine count={hiddenWaitingCount} filterLabelText={activeFilterSummary} onShowAll={clearAllFilters} />}
+                  <Empty icon="tag" title={t("todo-categories.empty")} action={
+                    <Button tone="secondary" onClick={() => setCategoryFilter(null)}>{t("todo-categories.all")}</Button>
+                  } />
                 </>
               ) : (
                 <Empty

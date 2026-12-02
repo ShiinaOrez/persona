@@ -579,7 +579,7 @@ func interactionAnswerRaw(ix proto.Interaction, legacy, structured json.RawMessa
 		}
 		if ix.Kind != proto.IxScreen {
 			for _, q := range ix.Questions {
-				if q.Question != *item.Question {
+				if q.Question != *item.Question || len(q.Options) == 0 {
 					continue
 				}
 				for j, option := range item.Options {
@@ -791,8 +791,8 @@ func interactionEnded(id, status string) error {
 
 // interactionAnswers checks a question's answers against the questions themselves: every question answered, by the
 // wording it was asked, with options it offers (an option written out with its description counts as its label,
-// optionLabel). A multi-select takes several labels and becomes the app's own form, "A, B". Free text is refused: the
-// user answers that in the app, or through agent_send.
+// optionLabel). A multi-select takes several labels and becomes the app's own form, "A, B". A question without
+// offered options takes exactly one nonempty text answer, preserved as written.
 func interactionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]string, error) {
 	var raw map[string]json.RawMessage
 	if len(args) == 0 || json.Unmarshal(args, &raw) != nil {
@@ -812,6 +812,21 @@ func interactionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]
 		v, ok := raw[q.Question]
 		if !ok {
 			return nil, fmt.Errorf("every question needs an answer, %q has none (options: %s)", q.Question, optionLabels(q))
+		}
+		if len(q.Options) == 0 {
+			var text string
+			if json.Unmarshal(v, &text) != nil {
+				var texts []string
+				if json.Unmarshal(v, &texts) != nil || len(texts) != 1 {
+					return nil, fmt.Errorf("%q takes exactly one text answer", q.Question)
+				}
+				text = texts[0]
+			}
+			if strings.TrimSpace(text) == "" {
+				return nil, fmt.Errorf("%q needs a nonempty text answer", q.Question)
+			}
+			answers[q.Question] = text
+			continue
 		}
 		var one string
 		var many []string

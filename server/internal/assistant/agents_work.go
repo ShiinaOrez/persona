@@ -823,10 +823,24 @@ func (s *Service) workReport(ctx context.Context) *WorkReport {
 // workCards are the cards out (the snapshot's interactions besides ask_user's), oldest first.
 func (s *Service) workCards() []proto.Interaction {
 	s.work.mu.Lock()
-	defer s.work.mu.Unlock()
 	out := make([]proto.Interaction, 0, len(s.work.cards))
+	var replies []int
 	for _, ix := range s.work.cards {
+		if e := s.work.entries[[2]string{ix.MachineID, ix.SessionID}]; e != nil && e.Work.By == conversationReplyBy && e.InteractionID == ix.ID {
+			replies = append(replies, len(out))
+		}
 		out = append(out, ix)
+	}
+	s.work.mu.Unlock()
+	if len(replies) > 0 {
+		cfg := s.settings(context.Background())
+		mainMachine := s.confirmedMainMachine(context.Background(), cfg)
+		for _, i := range replies {
+			if cfg.Main != "" && mainMachine != "" && (out[i].SessionID != cfg.Main || out[i].MachineID != mainMachine) {
+				// One request home in Main; the original session remains the answer target.
+				out[i].FoldedUnder, out[i].FoldedUnderMachineID = cfg.Main, mainMachine
+			}
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out

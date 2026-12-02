@@ -53,9 +53,10 @@ type Status struct {
 	// Open Platform permission page). Guide remains the localized explanation.
 	GuideURL string `json:"guide_url,omitempty"`
 	// MissingScopes names permissions the connector can identify as absent.
-	MissingScopes []string  `json:"missing_scopes,omitempty"`
-	LastSync      time.Time `json:"last_sync,omitempty"`
-	LastEvent     time.Time `json:"last_event,omitempty"`
+	MissingScopes []string     `json:"missing_scopes,omitempty"`
+	LastSync      time.Time    `json:"last_sync,omitempty"`
+	LastEvent     time.Time    `json:"last_event,omitempty"`
+	SyncHealth    []SyncHealth `json:"sync_health,omitempty"`
 }
 
 // Accounts is a connector that knows how it is doing. Status answers from memory (it is called on every tool list

@@ -42,7 +42,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	dirs := make([]prompts.BriefDirection, len(ids))
 	byID := make(map[string]int, len(ids))
 	for i, id := range ids {
-		dirs[i] = prompts.BriefDirection{ID: id, Name: names[id], Owner: id == cfg.Main, Link: sessionLink(web, cfg.MachineID, id, true)}
+		dirs[i] = prompts.BriefDirection{ID: id, Name: names[id], Owner: id == cfg.Main, Link: sessionLink(web, s.directionMachine(ctx, cfg, id), id, true)}
 		byID[id] = i
 	}
 	directionOf := func(t Todo) (int, bool) {

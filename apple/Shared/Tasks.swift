@@ -1394,10 +1394,11 @@ nonisolated extension APIClient {
         var viewBlocks: [String]?
         /// nil: legacy hub; empty: the frozen recovery window is complete.
         var nextCursor: String?
+        var clearFloorAt: Date?
 
         enum CodingKeys: String, CodingKey {
             case items, plans, views
-            case nextCursor = "next_cursor"
+            case nextCursor = "next_cursor", clearFloorAt = "clear_floor_at"
             case viewActions = "view_actions"
             case viewBlocks = "view_blocks"
         }
@@ -1455,7 +1456,7 @@ nonisolated extension APIClient {
     }
 
     /// A conversation's feed after `since` (nil: all of it), with the plans its `plan` items name.
-    func feed(conversation: String, since: Date? = nil, cursor: String? = nil) async throws -> FeedResponse {
+    func feed(conversation: String, since: Date? = nil, cursor: String? = nil, beforeClear: Bool = false) async throws -> FeedResponse {
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? conversation
         var query: [String: String]
         if let cursor {
@@ -1464,6 +1465,7 @@ nonisolated extension APIClient {
             query = ["paginate": "1"]
             if let since { query["since"] = Self.feedTime.string(from: since) }
         }
+        if beforeClear { query["before_clear"] = "1" }
         return try await get("/api/v1/assistant/conversations/\(id)/feed", query: query)
     }
 

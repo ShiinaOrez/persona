@@ -25,9 +25,9 @@ import type {
   TodosV2DigestWindowMinutes,
   TodosV2PendingReviewSLAHours,
 } from "../../lib/types";
-import { Button, cx, Spinner } from "../../ui/atoms";
+import { Button, Spinner } from "../../ui/atoms";
 import { Segmented } from "../assistant/parts";
-import { settingsFieldClass, Switch } from "./SettingsParts";
+import { Switch } from "./SettingsParts";
 
 function autoSeenLabel(v: TodosV2AutoSeen): string {
   switch (v) {
@@ -302,7 +302,7 @@ export function TodosV2AttentionPrefs({
                 setQuietStart(e.target.value);
                 setQuietValidationError(null);
               }}
-              className={cx(settingsFieldClass, "tabular-nums")}
+              className="h-7 rounded-control border border-line bg-surface px-2 text-submeta text-ink tabular-nums focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
             />
             <span className="text-submeta text-ink-3" aria-hidden>–</span>
             <input
@@ -316,7 +316,7 @@ export function TodosV2AttentionPrefs({
                 setQuietEnd(e.target.value);
                 setQuietValidationError(null);
               }}
-              className={cx(settingsFieldClass, "tabular-nums")}
+              className="h-7 rounded-control border border-line bg-surface px-2 text-submeta text-ink tabular-nums focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
             />
             <Button
               tone="secondary"

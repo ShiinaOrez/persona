@@ -488,13 +488,13 @@ export struct ComposerTalkCapsuleButton {
         : this.zone === 'slide-up-right-edit' && this.machine.isActive()
           ? Symbols.edit
           : $r('sys.symbol.mic'))
-        .fontSize(Tokens.cappedFontVp('buttonSecondary', this.env.fontScale, this.env.isCompactSlab))
+        .fontSize(this.env.isCompactSlab ? '16vp' : '17vp')
         .fontColor([this.capsuleInk()])
       Text(this.capsuleTitle())
-        .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-        .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-        .fontWeight(FontWeight.Medium)
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi'))
+        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .fontWeight(600)
         .fontColor(this.capsuleInk())
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -502,7 +502,9 @@ export struct ComposerTalkCapsuleButton {
         .textAlign(TextAlign.Center)
     }
     .width('100%')
-    .constraintSize({ minWidth: 160, minHeight: Math.max(Tokens.controlBar, this.minHeight) })
+    .constraintSize({ minWidth: 160, minHeight: Tokens.controlCompact })
+    .margin({ top: 3, bottom: 3 })
+    .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
@@ -510,8 +512,8 @@ export struct ComposerTalkCapsuleButton {
     .backgroundColor(this.capsuleFill())
     .borderRadius(Tokens.radiusCapsule)
     .border({
-      width: PhoneStyle.surfaceEdgeWidth(this.machine.isActive() ? 1 : 0.5),
-      color: this.machine.isActive() ? this.capsuleInk() : Colors.hairlineGlass,
+      width: this.machine.isActive() ? PhoneStyle.surfaceEdgeWidth(1) : 0,
+      color: this.machine.isActive() ? this.capsuleInk() : Color.Transparent,
       radius: Tokens.radiusCapsule
     })
     .accessibilityText(this.capsuleTitle())

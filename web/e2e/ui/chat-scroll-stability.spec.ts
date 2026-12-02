@@ -1,4 +1,5 @@
-import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
+import type { FeedItem } from "../../src/lib/feed";
 import { AT, MACHINE, MAIN_ID, MAIN_SESSION, PNG_1X1 } from "./fixtures/mock-hub";
 
 interface TranscriptItem {
@@ -72,6 +73,8 @@ type OpenLongChatFn = (opts?: {
   initialTailTurns?: number;
   theme?: "light" | "dark";
   viewport?: { width: number; height: number };
+  loadOlder?: (items: TranscriptItem[]) => Promise<TranscriptItem[]>;
+  feed?: Promise<FeedItem[]>;
 }) => Promise<HarnessController>;
 
 const test = base.extend<{ openLongChat: OpenLongChatFn }>({
@@ -92,6 +95,8 @@ const test = base.extend<{ openLongChat: OpenLongChatFn }>({
         initialTailTurns = 55,
         theme = "light",
         viewport = { width: 1440, height: 900 },
+        loadOlder,
+        feed,
       } = opts;
 
       await page.setViewportSize(viewport);
@@ -129,7 +134,7 @@ const test = base.extend<{ openLongChat: OpenLongChatFn }>({
 
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost|\[::1\])/, (route) => route.abort());
-      await page.route("**/api/v1/**", (route) => {
+      await page.route("**/api/v1/**", async (route) => {
         const reqUrl = new URL(route.request().url());
         const apiPath = reqUrl.pathname.replace(/^.*\/api\/v1/, "");
         if (/\/file(?:\/|$)/.test(apiPath)) {
@@ -160,7 +165,7 @@ const test = base.extend<{ openLongChat: OpenLongChatFn }>({
               status: 200,
               contentType: "application/json",
               body: JSON.stringify({
-                items: batch,
+                items: loadOlder ? await loadOlder(batch) : batch,
                 history,
                 has_more: false,
               }),
@@ -204,7 +209,7 @@ const test = base.extend<{ openLongChat: OpenLongChatFn }>({
         else if (apiPath === "/assistant") {
           data = { machine_id: MACHINE.id, main: MAIN_ID, conversations: [MAIN_SESSION], tasks: [], memory: [] };
         } else if (apiPath.endsWith("/feed")) {
-          data = { items: [], plans: {}, task_cards: [] };
+          data = { items: feed ? await feed : [], plans: {}, task_cards: [] };
         } else if (apiPath === "/todos" || apiPath === "/extensions" || apiPath === "/managers") {
           data = { todos: [], extensions: [], managers: [] };
         } else if (
@@ -251,6 +256,194 @@ const test = base.extend<{ openLongChat: OpenLongChatFn }>({
     expect(pageErrors, "Unexpected pageerror during chat scroll test").toEqual([]);
     expect(consoleErrors, "Unexpected console.error during chat scroll test").toEqual([]);
   },
+});
+
+function holdResponse() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { release = resolve; });
+  return { ready, release };
+}
+
+const olderNotices: FeedItem[] = Array.from({ length: 42 }, (_, i) => ({
+  id: `history-notice-${i}`,
+  conversation: MAIN_ID,
+  at: new Date(Date.parse(AT) - (42 - i) * 60_000).toISOString(),
+  kind: "notice",
+  body: { text: `Earlier activity ${i + 1}` },
+}));
+
+const recentNotice: FeedItem = {
+  id: "recent-notice", conversation: MAIN_ID, at: AT, kind: "notice",
+  body: { text: "Recent activity already loaded" },
+};
+
+function bottomGap(scroller: Locator) {
+  return scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+}
+
+function messageOffset(scroller: Locator, id: string) {
+  return scroller.locator(`[data-line="seg:${id}"] > section`).evaluate((el) =>
+    el.getBoundingClientRect().top - el.closest("[data-chat-scroll]")!.getBoundingClientRect().top,
+  );
+}
+
+async function scrollToReadingPosition(scroller: Locator, top: number) {
+  await scroller.evaluate((el, top) => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: top - el.scrollTop, bubbles: true }));
+    el.scrollTop = top;
+    el.dispatchEvent(new Event("scroll"));
+  }, top);
+}
+
+test.describe("main chat history scroll anchor", () => {
+  for (const withNewMessage of [false, true]) {
+    test(`keeps the latest reading position when an empty history page reveals activity (new message: ${withNewMessage})`, async ({
+      page, openLongChat,
+    }) => {
+      const older = holdResponse();
+      const ctrl = await openLongChat({
+        totalTurns: 7, initialTailTurns: 5, feed: Promise.resolve([...olderNotices, recentNotice]),
+        loadOlder: async () => { await older.ready; return []; },
+      });
+      const scroller = page.locator("[data-chat-scroll]");
+      await expect(scroller.getByText("Recent activity already loaded")).toBeAttached();
+      await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+      await scrollToReadingPosition(scroller, 180);
+      await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
+
+      if (withNewMessage) {
+        ctrl.pushWs({
+          type: "items", machine_id: MACHINE.id, session_id: MAIN_ID,
+          history: "agy:h1", from_seq: 27, to_seq: 28,
+          items: [{ id: "live#0", seq: 28, role: "user", kind: "text", ts: AT, text: "New live message" }],
+        });
+        await expect(scroller.getByText("New live message", { exact: true })).toBeAttached();
+        // The browser can update scrollTop before React gets the scroll event.
+        await scroller.evaluate((el) => {
+          el.addEventListener("scroll", (event) => event.stopImmediatePropagation(), { capture: true });
+          el.scrollTop = 40;
+        });
+      } else {
+        await scrollToReadingPosition(scroller, 40);
+      }
+      const offset = await messageOffset(scroller, "u3#0");
+      await expect(scroller.getByText("Question 3:", { exact: false })).toBeInViewport();
+      older.release();
+      await expect(scroller.getByTestId("feed-notice")).toHaveCount(olderNotices.length + 1);
+      await expect(scroller.locator("[data-loading-earlier]")).toHaveCount(0);
+      expect(ctrl.beforeSeqRequests).toContain(9);
+      expect(Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
+    });
+  }
+
+  test("keeps the visible message when older activity arrives after a populated history page", async ({ page, openLongChat }) => {
+    const older = holdResponse();
+    const feed = holdResponse();
+    await openLongChat({
+      totalTurns: 7, initialTailTurns: 5, feed: feed.ready.then(() => olderNotices),
+      loadOlder: async (items) => { await older.ready; return items; },
+    });
+    const scroller = page.locator("[data-chat-scroll]");
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await scrollToReadingPosition(scroller, 40);
+    await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
+    const offsetBeforePage = await messageOffset(scroller, "u3#0");
+    older.release();
+    await expect(scroller.getByText("Question 1:", { exact: false })).toBeAttached();
+    await expect.poll(async () => Math.abs(await messageOffset(scroller, "u3#0") - offsetBeforePage)).toBeLessThan(1);
+
+    // A reader can move again before the separate activity response comes back.
+    const top = await scroller.evaluate((el) => el.scrollTop);
+    await scrollToReadingPosition(scroller, top + 50);
+    const offset = await messageOffset(scroller, "u3#0");
+    feed.release();
+    await expect(scroller.getByTestId("feed-notice")).toHaveCount(olderNotices.length);
+    expect(Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
+  });
+
+  for (const scrolling of [false, true]) {
+    test(`keeps the visible message when deferred history cards render (scrolling: ${scrolling})`, async ({ page, openLongChat }) => {
+      const older = holdResponse();
+      const cardModule = holdResponse();
+      const calls: FeedItem[] = olderNotices.slice(0, 24).map(({ id, at, conversation }) => ({
+        id, at, conversation, kind: "urgent_call",
+        body: { id, title: `Earlier call ${id}`, state: "ended" },
+      }));
+      await openLongChat({
+        totalTurns: 7, initialTailTurns: 5, feed: Promise.resolve([...calls, recentNotice]),
+        loadOlder: async () => { await older.ready; return []; },
+      });
+      const cardChunk = /\/assets\/UrgentCallLine-[^/]+\.js$/;
+      await page.route(cardChunk, async (route) => {
+        await cardModule.ready;
+        await route.continue();
+      });
+      const scroller = page.locator("[data-chat-scroll]");
+      await expect(scroller.getByText("Recent activity already loaded")).toBeAttached();
+      await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+      await scrollToReadingPosition(scroller, 40);
+      await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
+      const offset = await messageOffset(scroller, "u3#0");
+      const requested = page.waitForRequest((request) => cardChunk.test(request.url()));
+      older.release();
+      await requested;
+      const cards = scroller.getByRole("button", { name: /Earlier call/ });
+      await expect(cards).toHaveCount(0);
+      if (scrolling) {
+        await scroller.evaluate((el) => {
+          const content = el.querySelector("[data-chat-content]")!;
+          const observer = new MutationObserver(() => {
+            if (!content.textContent?.includes("Earlier call ")) return;
+            observer.disconnect();
+            // Deliver the scroll event after the cards mount and before resize observers run.
+            el.scrollTop += 10;
+            el.dispatchEvent(new Event("scroll"));
+          });
+          observer.observe(content, { childList: true, subtree: true });
+        });
+      }
+      cardModule.release();
+      await expect(cards).toHaveCount(calls.length);
+      await expect.poll(async () => Math.abs(await messageOffset(scroller, "u3#0") - offset + (scrolling ? 10 : 0))).toBeLessThan(1);
+    });
+  }
+
+  test("keeps a paragraph in place when its partially visible reply grows above it", async ({ page, openLongChat }) => {
+    await openLongChat({ totalTurns: 5, initialTailTurns: 5 });
+    const scroller = page.locator("[data-chat-scroll]");
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await scrollToReadingPosition(scroller, 180);
+    const turn = scroller.locator('[data-line="seg:u1#0"] > section');
+    const paragraph = turn.getByText(/^Detailed response block/).last();
+    await expect(paragraph).toBeInViewport();
+    const offset = () => paragraph.evaluate((el) =>
+      el.getBoundingClientRect().top - el.closest("[data-chat-scroll]")!.getBoundingClientRect().top,
+    );
+    const before = await offset();
+    await turn.evaluate((section) => {
+      // Model a delayed attachment adding height above the visible paragraph within the existing exchange.
+      const attachment = document.createElement("div");
+      attachment.style.flex = "0 0 160px";
+      section.prepend(attachment);
+    });
+    await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(1);
+  });
+
+  test("fills a short first page while keeping the latest messages in view", async ({ page, openLongChat }) => {
+    const older = holdResponse();
+    const ctrl = await openLongChat({
+      totalTurns: 3, initialTailTurns: 1,
+      loadOlder: async (items) => { await older.ready; return items; },
+    });
+    const scroller = page.locator("[data-chat-scroll]");
+    await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
+    expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    older.release();
+    await expect(scroller.getByText("Question 1:", { exact: false })).toBeAttached();
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await expect(scroller.getByText("Answer 3:", { exact: false })).toBeInViewport();
+    expect(ctrl.beforeSeqRequests).toEqual([9]);
+  });
 });
 
 test.describe("chat-scroll-stability real Chromium regression suite", () => {

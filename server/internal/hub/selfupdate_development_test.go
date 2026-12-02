@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/bus"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/operations/backup"
@@ -242,11 +243,14 @@ func TestDevelopmentProgressStatusAndCleanup(t *testing.T) {
 }
 
 func TestDevelopmentAppliesOlderProgramBackupThroughSharedInstaller(t *testing.T) {
-	for _, test := range []string{"ordinary", "damaged", "blocked"} {
+	for _, test := range []string{"ordinary", "damaged", "blocked", "advanced Manager"} {
 		t.Run(test, func(t *testing.T) {
-			corrupt, blocked := test == "damaged", test == "blocked"
+			corrupt, blocked, advanced := test == "damaged", test == "blocked", test == "advanced Manager"
 			p := newPublisher(t, "unused", 202611021700)
 			h, machine, target, execs := updatingHub(t, p, "release")
+			if advanced {
+				releaseAdmissionDatabases(t, h, db.ManagerMigrationTrack())
+			}
 			u := h.upd
 			u.client = newUpdater(h).client
 			nodes := t.TempDir()
@@ -331,11 +335,15 @@ func TestDevelopmentAppliesOlderProgramBackupThroughSharedInstaller(t *testing.T
 				if !strings.Contains(string(old), "echo old") {
 					t.Fatal("current program changed")
 				}
-			} else if blocked {
+			} else if blocked || advanced {
 				setSessions(machine)
-				waitForUpdate(t, u, "backup preflight refusal", func() bool { return u.view().State == "failed" })
-				if view := u.view(); view.Upgrade == nil || !preflightBlocked(view.Upgrade.Checks) || len(execs()) != 0 {
+				waitForUpdate(t, u, "backup preflight refusal", func() bool { return u.view().State == "failed" || len(execs()) != 0 })
+				view := u.view()
+				if view.Upgrade == nil || !preflightBlocked(view.Upgrade.Checks) || len(execs()) != 0 {
 					t.Fatalf("backup passed an invalid preflight: %+v", view)
+				}
+				if advanced && view.Upgrade.Checks[0].Code != proto.HubUpgradeCodeDatabaseIncompatible {
+					t.Fatalf("backup refusal did not report database incompatibility: %+v", view.Upgrade.Checks)
 				}
 				if old, err := os.ReadFile(target); err != nil || !strings.Contains(string(old), "echo old") {
 					t.Fatalf("blocked backup changed the running binary: %v", err)
@@ -398,7 +406,7 @@ func TestDevelopmentAppliesOlderProgramBackupThroughSharedInstaller(t *testing.T
 			if slices.Contains(got, "build") || slices.Contains(got, "resolve") {
 				t.Fatal(got)
 			}
-			if slices.Contains(got, "backup") != (!corrupt && !blocked) {
+			if slices.Contains(got, "backup") != (!corrupt && !blocked && !advanced) {
 				t.Fatalf("unexpected pre-switch backup disposition: %v", got)
 			}
 		})
@@ -718,7 +726,7 @@ func TestDevelopmentRejectsUnrebuiltPackagesThatCannotBeSetAside(t *testing.T) {
 	if err := os.Mkdir(stale+".prev", 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.upd.updateNodes(context.Background(), t.TempDir(), "previous-version", &update.DevelopmentCandidate{}); err == nil {
+	if err := h.upd.updateNodes(update.Pending{Nodes: t.TempDir(), FromVersion: "previous-version", Development: &update.DevelopmentCandidate{}}); err == nil {
 		t.Fatal("accepted stale packages that still claim the new version")
 	}
 }
@@ -1100,7 +1108,7 @@ func TestDevelopmentBackupKeepsUnstagedPackageIdentity(t *testing.T) {
 			if broken {
 				write(filepath.Join(dir, "personad-linux-arm64.version"), "")
 			}
-			err := h.upd.updateNodes(context.Background(), staged, "before-rollback", &update.DevelopmentCandidate{BackupID: "snapshot-fixture"})
+			err := h.upd.updateNodes(update.Pending{Nodes: staged, FromVersion: "before-rollback", Development: &update.DevelopmentCandidate{BackupID: "snapshot-fixture"}})
 			if broken {
 				if err == nil {
 					t.Fatal("accepted an unknown retained version")

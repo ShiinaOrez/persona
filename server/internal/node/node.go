@@ -47,6 +47,7 @@ type Node struct {
 	agyModelPool        *agyModelRunPool
 	segmentStarts       segmentStarts
 	segmentInputs       segmentInputs
+	segmentAuth         segmentAuthLocks
 	runtimeUsage        runtimeUsageReports
 	runtimeItemsFlights runtimeItemsFlightGroup
 	// usageDirs resolves the directories the usage names, while this connection's manager keeps them (usage_dirs.go).
@@ -153,6 +154,8 @@ type Node struct {
 	externalStarts externalStarts
 	// startOps tracks in-flight and completed op_ids for new-Agent starts (start_op.go, #10674).
 	startOps startOpLog
+	// workspaceStarts serializes concurrent exclusive task starts per normalized workspace directory (#21106).
+	workspaceStarts workspaceStartGuard
 
 	hosts    *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
 	eng      engineState    // which engine, and its change stream (engine.go)
@@ -268,25 +271,26 @@ type Node struct {
 	ttft                turnTTFTTracker
 	toolViews           toolViewTracker
 	// profileSeedMu orders a new/empty assistant profile's hook seed across concurrent starts of one launcher.
-	profileSeedMu sync.Mutex
-	hooks         *hookTurns  // per-session turn counters from Persona's hooks (hookturn.go)
-	live          liveReplies // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
-	bgWait        bgWatch     // whether background commands only wait (bgwait.go)
-	codices       *codexRegistry
-	oldCache      map[string]oldCodexLookup // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
-	takeovers     codexTakeovers
-	usageWin      usageWindowsState // subscription rate-limit windows (usagewindows.go, #2432)
-	machineID     string
-	sends         sentLog           // recent client_msg_ids (sendsafe.go)
-	channelStarts channelStartBook  // receipts for plugin-channel first turns
-	echoes        echoLog           // sends tied to their transcript lines (echo.go)
-	typing        typingLocks       // one send at a time per session (sendsafe_turns.go)
-	recovery      typingLocks       // guarded resumes and user closures; first-message delivery takes typing independently
-	sendOrder     sendQueue         // sends waiting for a start, in the order they came (sendsafe_turns.go)
-	cx            codexCards        // Codex questions and approvals listed to the hub (codexask.go)
-	kept          map[string]bool   // sessions always listed (node.configure keep_sessions)
-	forked        map[string]bool   // sessions "Branch to new chat" made (fork.go): listed however short they are
-	roundForks    map[string]string // forked background supervision round session id -> base supervisor id (assistant_round.go)
+	profileSeedMu   sync.Mutex
+	hooks           *hookTurns  // per-session turn counters from Persona's hooks (hookturn.go)
+	live            liveReplies // the replies Claude is showing, from its MessageDisplay hook (livereply.go)
+	bgWait          bgWatch     // whether background commands only wait (bgwait.go)
+	codices         *codexRegistry
+	oldCache        map[string]oldCodexLookup // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
+	takeovers       codexTakeovers
+	claudeTakeovers claudeTakeovers
+	usageWin        usageWindowsState // subscription rate-limit windows (usagewindows.go, #2432)
+	machineID       string
+	sends           sentLog           // recent client_msg_ids (sendsafe.go)
+	channelStarts   channelStartBook  // receipts for plugin-channel first turns
+	echoes          echoLog           // sends tied to their transcript lines (echo.go)
+	typing          typingLocks       // one send at a time per session (sendsafe_turns.go)
+	recovery        typingLocks       // guarded resumes and user closures; first-message delivery takes typing independently
+	sendOrder       sendQueue         // sends waiting for a start, in the order they came (sendsafe_turns.go)
+	cx              codexCards        // Codex questions and approvals listed to the hub (codexask.go)
+	kept            map[string]bool   // sessions always listed (node.configure keep_sessions)
+	forked          map[string]bool   // sessions "Branch to new chat" made (fork.go): listed however short they are
+	roundForks      map[string]string // forked background supervision round session id -> base supervisor id (assistant_round.go)
 	// ccPlugins: Persona's Claude Code plugin in the sessions outside Persona's terminals that loaded it (ccplugin.go).
 	ccPlugins ccPluginRegistry
 	// uncertainResumes: resumes whose outcome was uncertain, which the assistant's next resume waits out
@@ -1019,12 +1023,16 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	if method == codexTakeoverPrepare || method == codexTakeoverCommit {
 		return n.codexTakeoverCall(ctx, method, params)
 	}
+	if method == proto.ClaudeTakeoverPrepare || method == proto.ClaudeTakeoverCommit {
+		return n.claudeTakeoverCall(ctx, method, params)
+	}
 	var p struct {
 		Path                    string             `json:"path"`
 		SessionID               string             `json:"session_id"`
 		CreationID              string             `json:"creation_id"`
 		Incarnation             string             `json:"incarnation"`
 		OpID                    string             `json:"op_id"`
+		ExclusiveWorkspace      bool               `json:"exclusive_workspace"`
 		CodexEffortFallback     string             `json:"codex_effort_fallback"`
 		TaskTerminalToken       string             `json:"task_terminal_token"`
 		Cwd                     string             `json:"cwd"`
@@ -1186,8 +1194,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// This path is called by the manager's delivery queue. The separate
 		// method prevents older nodes from ignoring the idle-only guard.
 		id := n.resolveSessionAlias("session.send", p.SessionID)
-		if !n.a2aIdleSession(ctx, id, p.A2AWakeOnSend, true) {
-			return nil, a2aBusy()
+		if err := n.a2aSessionReady(ctx, id, p.A2AWakeOnSend, true); err != nil {
+			return nil, err
 		}
 		return n.handleMethod(context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend), "session.send", params)
 	}
@@ -1982,6 +1990,18 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				finishOp(sess)
 			}()
 		}
+		if p.ResumeSessionID == "" && (p.ExclusiveWorkspace || backendLaunchFrom(ctx) != nil) && strings.TrimSpace(p.Cwd) != "" {
+			releaseWS, ok := n.beginWorkspaceStart(p.Cwd)
+			if !ok {
+				return nil, refusal(proto.CodeWorkspaceStartInFlight, "Another task session is already starting in this workspace.", map[string]any{"retryable": true})
+			}
+			defer releaseWS()
+			if p.ExclusiveWorkspace {
+				if existing, active := n.liveSessionInWorkspace(p.Cwd); active {
+					return nil, refusal(proto.CodeWorkspaceSessionActive, "A live session is already running in this workspace.", map[string]any{"session_id": existing.SessionID})
+				}
+			}
+		}
 		if subagentStart {
 			parentSID := strings.TrimSpace(p.ParentSessionID)
 			parentMID := strings.TrimSpace(p.ParentMachineID)
@@ -2089,7 +2109,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}()
 		}
 		if p.ResumeSessionID != "" && p.Host == "" {
-			p.Host = n.startKind(n.withResumeHost(ctx, p.ResumeSessionID))
+			resumeCtx, err := n.forkTerminal(n.withResumeHost(ctx, p.ResumeSessionID), p.ResumeSessionID)
+			if err != nil {
+				return nil, err
+			}
+			p.Host = n.startKind(resumeCtx)
 		}
 		var work workStartOptions
 		if method == devicewire.MethodStartWorkSession {

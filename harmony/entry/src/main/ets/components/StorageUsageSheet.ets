@@ -462,11 +462,12 @@ export struct StorageUsageSheet {
                   Text(tr('storage_map_volume_used')
                     .replace('{used}', formatStorageBytes(this.report.volume.used_bytes))
                     .replace('{total}', formatStorageBytes(this.report.volume.total_bytes)))
-                    .fontSize(Tokens.typeSize('secondary', this.isCompact))
-                    .minFontScale(Tokens.typeMinScale('secondary'))
-                    .maxFontScale(Tokens.typeMaxScale('secondary'))
+                    .fontSize(Tokens.typeSize('cardTitle', this.isCompact))
+                    .minFontScale(Tokens.typeMinScale('cardTitle'))
+                    .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                    .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.env.fontScale, this.isCompact))
                     .fontFeature(Tokens.tabularNumerals)
-                    .fontWeight(FontWeight.Medium)
+                    .fontWeight(600)
                     .fontColor(Colors.ink)
                     .layoutWeight(1)
                   Text(tr('storage_map_volume_free').replace('{free}', formatStorageBytes(this.report.volume.free_bytes)))
@@ -498,6 +499,7 @@ export struct StorageUsageSheet {
                 color: PhoneStyle.cardBorder(this.env.dark),
                 radius: PhoneStyle.cardRadius
               })
+              .shadow(PhoneStyle.cardElevation(this.env.dark))
               .id('storage.map.volume')
             }
 
@@ -550,6 +552,7 @@ export struct StorageUsageSheet {
                             .fontFeature(Tokens.tabularNumerals)
                             .fontWeight(FontWeight.Medium)
                             .fontColor(Colors.ink)
+                            .textAlign(TextAlign.End)
                           Stack({ alignContent: Alignment.Center }) {
                             if (bar.zoomable) {
                               SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.tertiary])
@@ -582,6 +585,7 @@ export struct StorageUsageSheet {
                             .fontColor(Colors.secondary)
                             .maxLines(1)
                             .flexShrink(0)
+                          Blank().width(14).flexShrink(0)
                         }
                         .width('100%')
                         .alignItems(VerticalAlign.Center)

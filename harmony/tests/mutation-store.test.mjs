@@ -215,7 +215,7 @@ test('an uncertain file upload cannot be submitted again after restart',async()=
  assert.equal(calls,1);
 });
 
-const {ManagementModel,ManagementRow}=await import('../entry/src/main/ets/models/ManagementModel.ets');
+const {ManagementModel,ManagementRow,ScheduleDraft,defaultSchedulePush}=await import('../entry/src/main/ets/models/ManagementModel.ets');
 const {HttpFailure}=await import('persona-test:transport');
 test('AI twin keeps only its own permission, saves the actual revision, and can explicitly follow Agents again',async()=>{
  const id='inbox.agent',endpoint='/api/v1/model-config/purposes/'+id,patches=[];
@@ -475,8 +475,8 @@ test('schedule templates and cancel only edit the local draft',async()=>{
  let writes=0;const model=managementClient(async(path,method='GET')=>{if(method!=='GET')writes++;return path.endsWith('/tasks')?{tasks:[]}:{runs:[]};}),page=new ManagementModel();
  await page.load('schedules',model);page.beginSchedule();
  assert.equal(page.applyScheduleTemplate('weekly_report','Weekly report','Draft this week\'s report.'),true);
- assert.deepEqual([page.scheduleDraft.title,page.scheduleDraft.prompt,page.scheduleDraft.repeat,page.scheduleDraft.time,page.scheduleDraft.weekdays],
-  ['Weekly report','Draft this week\'s report.','daily','17:00','5']);
+ assert.deepEqual([page.scheduleDraft.title,page.scheduleDraft.prompt,page.scheduleDraft.repeat,page.scheduleDraft.time,page.scheduleDraft.weekdays,page.scheduleDraft.push],
+  ['Weekly report','Draft this week\'s report.','daily','17:00','5','asked']);
  assert.equal(page.scheduleValid(),true);assert.equal(writes,0);
  const before=JSON.stringify(page.scheduleDraft);assert.equal(page.applyScheduleTemplate('missing','Missing','Prompt'),false);
  assert.equal(JSON.stringify(page.scheduleDraft),before);assert.equal(page.cancelSchedule(),true);
@@ -898,4 +898,176 @@ test('session permissions keep their own gate and bypass availability', async ()
   model.selected.session = 'replacement-session';
   assert.equal(await page.saveMode(model,'permission_mode','acceptEdits'), false);
   assert.deepEqual(sent, [{permission_mode:'plan'}]);
+});
+
+test('new recurring schedules default to push=asked, switch with repeat until touched, and post explicit push', async () => {
+  assert.equal(defaultSchedulePush('once'), '');
+  assert.equal(defaultSchedulePush('daily'), 'asked');
+  assert.equal(defaultSchedulePush('interval'), 'asked');
+  assert.equal(defaultSchedulePush('cron'), 'asked');
+
+  assert.equal(new ScheduleDraft().push, '');
+  assert.equal(new ScheduleDraft({repeat: 'daily'}).push, 'asked');
+  assert.equal(new ScheduleDraft({repeat: 'interval'}).push, 'asked');
+  assert.equal(new ScheduleDraft({repeat: 'cron'}).push, 'asked');
+  assert.equal(new ScheduleDraft({id: 'legacy-daily', repeat: 'daily'}).push, '');
+  assert.equal(new ScheduleDraft({id: 'legacy-cron', repeat: 'cron'}).push, '');
+
+  const writes = [];
+  const model = managementClient(async (path, method = 'GET', body = {}) => {
+    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: []};
+    if (path === '/api/v1/assistant/runs' && method === 'GET') return {runs: []};
+    if (method !== 'GET') { writes.push({path, method, body}); return {}; }
+    return {};
+  });
+  model.features = ['task_push'];
+  const page = new ManagementModel();
+  await page.load('schedules', model);
+
+  // All recurring templates default to push='asked'.
+  for (const templateId of ['meeting_prep', 'weekly_report', 'end_of_day']) {
+    page.beginSchedule();
+    assert.equal(page.applyScheduleTemplate(templateId, 'Title', 'Prompt'), true);
+    assert.equal(page.scheduleDraft.push, 'asked', templateId);
+  }
+
+  // Blank new schedule starts as once -> push='', switches with repeat until manually touched.
+  page.beginSchedule();
+  assert.equal(page.scheduleDraft.repeat, 'once');
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('repeat', 'daily');
+  assert.equal(page.scheduleDraft.push, 'asked');
+  page.changeSchedule('repeat', 'once');
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('repeat', 'interval');
+  assert.equal(page.scheduleDraft.push, 'asked');
+
+  // Untouched recurring interval task posts explicit push='asked'.
+  page.changeSchedule('title', 'Patrol');
+  page.changeSchedule('prompt', 'Watch queue');
+  page.changeSchedule('every_minutes', '30');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'POST');
+  assert.equal(writes.at(-1).body.push, 'asked');
+
+  // Manual Every run choice sticks across repeat switches and posts explicit push='' on recurring tasks.
+  page.beginSchedule();
+  page.changeSchedule('repeat', 'daily');
+  assert.equal(page.scheduleDraft.push, 'asked');
+  page.changeSchedule('push', '');
+  page.changeSchedule('repeat', 'interval');
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('repeat', 'daily');
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('title', 'Morning brief');
+  page.changeSchedule('prompt', 'Send daily summary');
+  page.changeSchedule('time', '09:00');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'POST');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), true);
+  assert.equal(writes.at(-1).body.push, '');
+
+  // Untouched one-off task defaults to every run and omits push on POST.
+  page.beginSchedule();
+  page.changeSchedule('title', 'Reminder');
+  page.changeSchedule('prompt', 'Check build');
+  page.changeSchedule('at', '2026-12-03T10:00:00Z');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'POST');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), false);
+
+  // Manual asked choice on one-off sticks and posts push='asked'.
+  page.beginSchedule();
+  page.changeSchedule('push', 'asked');
+  page.changeSchedule('repeat', 'daily');
+  page.changeSchedule('repeat', 'once');
+  assert.equal(page.scheduleDraft.push, 'asked');
+  page.changeSchedule('title', 'Quiet reminder');
+  page.changeSchedule('prompt', 'Alert only if broken');
+  page.changeSchedule('at', '2026-12-03T11:00:00Z');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'POST');
+  assert.equal(writes.at(-1).body.push, 'asked');
+});
+
+test('editing and toggling existing schedules preserve push unless explicitly changed, and SettingsPage wires the push control', async () => {
+  const writes = [];
+  const legacy = {id: 'task-legacy', title: 'Legacy', prompt: 'Daily brief', repeat: 'daily', time: '09:00', weekdays: [1, 2, 3, 4, 5], enabled: true, session_id: 'chat-1'};
+  const asked = {id: 'task-asked', title: 'Patrol', prompt: 'Watch queue', repeat: 'interval', every_minutes: 30, enabled: true, push: 'asked'};
+  const model = managementClient(async (path, method = 'GET', body = {}) => {
+    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: [legacy, asked]};
+    if (path === '/api/v1/assistant/runs' && method === 'GET') return {runs: []};
+    if (method !== 'GET') { writes.push({path, method, body}); return {}; }
+    return {};
+  });
+  model.features = ['task_push'];
+  const page = new ManagementModel();
+  await page.load('schedules', model);
+
+  // Toggling enabled never sends push in PUT.
+  assert.equal(await page.setScheduleEnabled(model, page.rows[1], false), true);
+  assert.equal(writes.at(-1).method, 'PUT');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), false);
+
+  // Editing a legacy task's repeat or prompt leaves push='' untouched and omits push on PUT.
+  page.beginSchedule(page.rows[0]);
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('repeat', 'interval');
+  assert.equal(page.scheduleDraft.push, '');
+  page.changeSchedule('every_minutes', '30');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'PUT');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), false);
+
+  // Editing an existing asked task's repeat to once keeps push='asked' and omits push on PUT.
+  page.beginSchedule(page.rows[1]);
+  assert.equal(page.scheduleDraft.push, 'asked');
+  page.changeSchedule('repeat', 'once');
+  assert.equal(page.scheduleDraft.push, 'asked');
+  page.changeSchedule('at', '2026-12-03T12:00:00Z');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'PUT');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), false);
+
+  // Explicitly changing push on edit sends push (and clears session_id when switching to asked).
+  page.beginSchedule(page.rows[0]);
+  page.changeSchedule('push', 'asked');
+  assert.equal(page.scheduleDraft.sessionId, '');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'PUT');
+  assert.equal(writes.at(-1).body.push, 'asked');
+  assert.equal(writes.at(-1).body.session_id, '');
+
+  page.beginSchedule(page.rows[1]);
+  page.changeSchedule('push', '');
+  assert.equal(await page.saveSchedule(model), true);
+  assert.equal(writes.at(-1).method, 'PUT');
+  assert.equal(Object.prototype.hasOwnProperty.call(writes.at(-1).body, 'push'), true);
+  assert.equal(writes.at(-1).body.push, '');
+
+  // Hub without task_push hides push for new/legacy tasks, keeps it visible for an existing asked task even after toggling to ''.
+  model.features = [];
+  page.beginSchedule();
+  assert.equal(page.schedulePushVisible(model), false);
+  page.beginSchedule(page.rows[0]);
+  assert.equal(page.schedulePushVisible(model), false);
+  page.beginSchedule(page.rows[1]);
+  assert.equal(page.schedulePushVisible(model), true);
+  page.changeSchedule('push', '');
+  assert.equal(page.schedulePushVisible(model), true);
+
+  // SettingsPage wires scheduleForm to schedulePushVisible and changeSchedule('push', ...), with all 4 locale catalogs populated.
+  const settings = readFileSync(new URL('../entry/src/main/ets/components/SettingsPage.ets', import.meta.url), 'utf8');
+  const form = settings.slice(settings.indexOf('@Builder scheduleForm()'), settings.indexOf('@Builder scheduleCreateMenu()'));
+  assert.match(form, /this\.management\.schedulePushVisible\(this\.model\)/);
+  assert.match(form, /this\.management\.changeSchedule\('push',\s*index === 1 \? 'asked' : ''\)/);
+  assert.match(form, /\.id\('schedule\.form\.push'\)/);
+  const pushKeys = ['schedule_push', 'schedule_push_every', 'schedule_push_asked', 'schedule_push_every_note', 'schedule_push_asked_note'];
+  for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const entries = JSON.parse(readFileSync(new URL(`../entry/src/main/resources/${locale}/element/string.json`, import.meta.url), 'utf8')).string;
+    const map = new Map(entries.map((entry) => [entry.name, entry.value]));
+    for (const key of pushKeys) {
+      assert.ok(map.get(key)?.trim(), `${locale} missing non-empty ${key}`);
+    }
+  }
 });

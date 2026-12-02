@@ -27,7 +27,7 @@
     <string name="assistant_proactive_empty_body">点右上角的 ＋ 新建定时任务，或者在对话里对 Persona 说「每天 9 点给我早报」「一小时后提醒我」。</string>
     <string name="assistant_proactive_upcoming">接下来</string>
     <string name="assistant_proactive_routines">定时任务</string>
-    <string name="assistant_proactive_routines_note">到点时 Persona 按提示词去做，跑完推送到手机。时间按助手设置里的时区。</string>
+    <string name="assistant_proactive_routines_note">到点时 Persona 按提示词去做，按任务的推送设置通知手机。时间按助手设置里的时区。</string>
     <string name="assistant_proactive_followups">已安排的跟进</string>
     <string name="assistant_proactive_no_followups">没有安排的跟进</string>
     <plurals name="assistant_proactive_all_followups">

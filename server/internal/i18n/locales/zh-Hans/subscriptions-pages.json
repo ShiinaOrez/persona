@@ -55,6 +55,8 @@
   "builtin.status.starting": "正在启动",
   "builtin.status.rate_limited": "被限速",
   "builtin.status_error": "现在连不上",
+  "builtin.sync_reconnect": "此来源有一部分需要重新连接",
+  "builtin.sync_behind": "此来源有一部分已一段时间未同步",
   "builtin.status_footer": "读取时间从 hub 上次启动算起。",
   "builtin.trouble_title": "没在读取",
   "builtin.trouble_why": "之前进来的还在收件箱里，Persona 会自己再试。",

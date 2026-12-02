@@ -226,3 +226,23 @@ func TestMixedCaseTextContentTypeWithUnparseableParams(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceSyncMIMEBodyDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		degraded  bool
+	}{
+		{"invalid message", "broken header\r\n\r\nbody", true},
+		{"unknown encoding", "Content-Type: text/plain\r\nContent-Transfer-Encoding: x-unknown\r\n\r\nbody", true},
+		{"empty body", "Subject: Empty\r\n\r\n", false},
+		{"ordinary text", "Content-Type: text/plain\r\n\r\nbody", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var msg MailMessage
+			parseMessage([]byte(tc.raw), &msg)
+			if msg.BodyDegraded != tc.degraded {
+				t.Errorf("body degradation missing or incorrect, want %v", tc.degraded)
+			}
+		})
+	}
+}

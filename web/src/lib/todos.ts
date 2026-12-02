@@ -127,6 +127,8 @@ export interface TaskResultReport {
 }
 
 export interface Todo {
+  category_id?: string;
+  category_source?: "auto_rule" | "auto_ai" | "manual";
   /** The current Agent result's reporting status, supplied by the hub. */
   result_report?: TaskResultReport;
   /** Hub projection on list and detail reads. Older hubs omit it. */

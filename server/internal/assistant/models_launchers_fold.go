@@ -8,14 +8,17 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// One row per model in a launcher's /model list (#10365, docs/assistant/model-config.md "One row per model"). Claude
+// One row per model in a launcher's /model list (#10365, #21237, docs/assistant/model-config.md "One row per model"). Claude
 // Code lists each tier alias as a row of its own, and a gateway provider whose tiers all name one model (Persona fills
 // the tiers it leaves empty with its model) showed "Opus 5.5" four times, then a fifth time for the same model behind
-// another route of the gateway. The manager folds the list once, for every picker on every client; the node's list,
-// which its fallback order reads, stays as Claude Code gives it.
+// another route of the gateway. A gateway that lists a model both undated and as its one dated snapshot listed it
+// twice too (datedTwins), and the tier aliases Claude Code names by tier only ("Opus") did not say which model they run
+// (tierNames). The manager folds and names the list once, for every picker on every client; the node's list, which its
+// fallback order reads, stays as Claude Code gives it.
 
 // standardContextWindow: the window Claude Code counts for a model whose name has no "[1m]" (node/launcherenv.go).
 const standardContextWindow = 200000
@@ -35,8 +38,9 @@ var unfoldedAliases = []string{"opusplan"}
 func foldModels(models []proto.AgentModel, concrete bool, declared []proto.ProviderModel) []proto.AgentModel {
 	members := map[string][]int{}
 	var order []string
+	twins := datedTwins(models)
 	for i, m := range models {
-		k, ok := modelFoldKey(m, declared)
+		k, ok := modelFoldKey(m, declared, twins)
 		if !ok {
 			continue
 		}
@@ -49,7 +53,7 @@ func foldModels(models []proto.AgentModel, concrete bool, declared []proto.Provi
 	gone := map[int]bool{}
 	for _, k := range order {
 		if at := members[k]; len(at) > 1 {
-			folded[at[0]] = foldedRow(models, at, concrete)
+			folded[at[0]] = foldedRow(models, at, concrete, twins)
 			for _, i := range at[1:] {
 				gone[i] = true
 			}
@@ -69,10 +73,40 @@ func foldModels(models []proto.AgentModel, concrete bool, declared []proto.Provi
 	return out
 }
 
-// modelFoldKey is what a row runs on its launcher: the model (what an alias resolves to, without "[1m]") and the
-// context window it runs with (the provider's declared one, else 1M for a "[1m]" name, else 0: Claude Code's own).
-// false for a row that never folds: the Default row, a typed ID, one with no ID, an unfoldedAliases one.
-func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel) (string, bool) {
+// datedTwins is the dated snapshots in a list ("claude-haiku-4-5-20251001") whose undated id ("claude-haiku-4-5") the
+// list has too, each to that id: a gateway that lists both lists one model twice, the undated id standing for its
+// snapshot. Only where the list has one snapshot of that id: of two or more, the undated id runs only one of them, and
+// none is mapped. What a row runs counts (what an alias resolves to, else its ID), without "[1m]"; a route ("kiro/")
+// stays part of the id, so nothing pairs across routes.
+func datedTwins(models []proto.AgentModel) map[string]string {
+	undated := map[string]bool{}
+	snapshots := map[string][]string{}
+	for _, m := range models {
+		id, _ := strings.CutSuffix(cmp.Or(m.Resolved, m.ID), "[1m]")
+		date := modelDateSuffix.FindString(id)
+		if date == "" {
+			undated[id] = true
+			continue
+		}
+		name := strings.TrimSuffix(id, date)
+		if !slices.Contains(snapshots[name], id) {
+			snapshots[name] = append(snapshots[name], id)
+		}
+	}
+	twins := map[string]string{}
+	for name, ids := range snapshots {
+		if undated[name] && len(ids) == 1 {
+			twins[ids[0]] = name
+		}
+	}
+	return twins
+}
+
+// modelFoldKey is what a row runs on its launcher: the model (what an alias resolves to, without "[1m]"; for a dated
+// snapshot the undated id it is listed under too, datedTwins) and the context window it runs with (the provider's
+// declared one for the row's own spelling, else 1M for a "[1m]" name, else 0: Claude Code's own). false for a row that never folds: the Default
+// row, a typed ID, one with no ID, an unfoldedAliases one.
+func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel, twins map[string]string) (string, bool) {
 	alias, _ := strings.CutSuffix(strings.ToLower(m.ID), "[1m]")
 	if m.ID == "" || m.Default || m.Custom || slices.Contains(unfoldedAliases, alias) {
 		return "", false
@@ -94,11 +128,18 @@ func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel) (string, b
 	if marked && w <= standardContextWindow {
 		w = contextWindow1M
 	}
+	// the window is the row's own spelling's (the node looks a snapshot's up by its own ID, providerModel), and only then
+	// does a dated snapshot stand for its undated ID: a snapshot the provider declares no window for runs with Claude
+	// Code's own, so it does not join the undated ID's 1M row
+	if undated, ok := twins[base]; ok {
+		base = undated
+	}
 	return base + "\x00" + strconv.Itoa(w), true
 }
 
-// foldedRow is the one row for models[at...] (foldModels).
-func foldedRow(models []proto.AgentModel, at []int, concrete bool) proto.AgentModel {
+// foldedRow is the one row for models[at...] (foldModels). A dated snapshot gives way to its undated id when that is a
+// member too (datedTwins): the undated id names the model, the snapshot stays one of the row's aliases.
+func foldedRow(models []proto.AgentModel, at []int, concrete bool, twins map[string]string) proto.AgentModel {
 	row := models[at[0]]
 	row.Aliases = nil
 	id := row.ID
@@ -114,6 +155,18 @@ func foldedRow(models []proto.AgentModel, at []int, concrete bool) proto.AgentMo
 			}
 		}
 		id = cmp.Or(id, row.Resolved, row.ID)
+	}
+	if snapshot, marked := strings.CutSuffix(id, "[1m]"); twins[snapshot] != "" {
+		undated := twins[snapshot]
+		if marked {
+			undated += "[1m]"
+		}
+		for _, i := range at {
+			if models[i].ID == undated {
+				id = undated
+				break
+			}
+		}
 	}
 	row.ID = id
 	if row.Resolved == id {
@@ -177,8 +230,64 @@ func routeNames(models []proto.AgentModel, lang i18n.Lang) {
 	}
 }
 
-// oneRowPerModel is res's list folded (foldModels) and told apart (routeNames) for launcher name.
+// tierOnlyName is the name Claude Code gives a tier alias, which says only its tier: "Opus", "Opus (1M context)".
+var tierOnlyName = lazyre.New(`^([A-Za-z]+)(\s*\(1M context\))?$`)
+
+// claudeModelVersion is a Claude model id by family and version once its date is dropped ("claude-opus-5-5"), for
+// claudeModelName's name of a model the built-in catalog does not name.
+var claudeModelVersion = lazyre.New(`^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?$`)
+
+// claudeModelName is the name of Claude model id (a vendor prefix, "[1m]" and a date suffix aside): the built-in
+// catalog's own entry's, else one read from the id ("claude-fable-5-2": "Fable 5.2"); "" for another kind of model.
+func claudeModelName(id string) string {
+	key := catalogGenerationKey(id)
+	if !strings.HasPrefix(key, "claude-") {
+		return ""
+	}
+	if c, ok := catalogModel(key); ok && c.InheritedFrom == "" && c.Name != "" {
+		return c.Name
+	}
+	v := claudeModelVersion.FindStringSubmatch(key)
+	if v == nil {
+		return ""
+	}
+	name := strings.ToUpper(v[1][:1]) + v[1][1:] + " " + v[2]
+	if v[3] != "" {
+		name += "." + v[3]
+	}
+	return name
+}
+
+// tierNames names the rows of a Claude Code list whose name says only their tier ("Opus", "Opus (1M context)") by the
+// model they run (what the alias resolves to, else the row's ID): "Opus 5.5", and "Opus 5.5 (1M context)"
+// (assistant-models.model_1m_name) for one that runs with a 1M window. Claude Code names its tier aliases by tier, so
+// the newest model of a tier did not say which it was beside its older versions. Only where the model's name
+// (claudeModelName) starts with the row's tier: an alias the provider points at another kind of model keeps its own
+// name. The Default row, which sends no model, and a typed ID keep theirs.
+func tierNames(models []proto.AgentModel, lang i18n.Lang) {
+	for i, m := range models {
+		tier := tierOnlyName.FindStringSubmatch(strings.TrimSpace(m.Name))
+		if tier == nil || m.ID == "default" || m.Custom {
+			continue
+		}
+		runs := cmp.Or(m.Resolved, m.ID)
+		name := claudeModelName(runs)
+		if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(tier[1])+" ") {
+			continue
+		}
+		if tier[2] != "" || idHas1M(m.ID) || idHas1M(runs) {
+			name = mc(lang, "model_1m_name", i18n.Args{"name": name})
+		}
+		models[i].Name = name
+	}
+}
+
+// oneRowPerModel is res's list with Claude Code's tier aliases named by their model (tierNames), folded (foldModels)
+// and told apart (routeNames) for launcher name.
 func (s *Service) oneRowPerModel(ctx context.Context, name string, res proto.LauncherModels) proto.LauncherModels {
+	if res.Agent == "" || res.Agent == "claude" {
+		tierNames(res.Models, s.requestCtxLang(ctx))
+	}
 	if len(res.Models) < 2 {
 		return res
 	}

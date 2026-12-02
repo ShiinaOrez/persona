@@ -18,7 +18,7 @@ import (
 // Narrow deadlock-break exemption: when a pending_review investigation task has stale findings or unresolved findings
 // waiting on findingActionMet/done_when alignment, task_scope may update ONLY done_when (acceptance criteria) so the
 // supervisor can record finding dispositions and close the review. Any attempt to mutate expect_minutes/estimate_due
-// or any other field (work_mode, completion_mode, inbox_item) on this exemption path is hard-refused, preserving
+// or any other field (title, work_mode, completion_mode, inbox_item) on this exemption path is hard-refused, preserving
 // #12648 completely.
 //
 // It only fires once the review has sat past the same settle window the watch's card-less backstop uses
@@ -70,7 +70,7 @@ func (s *Service) cardlessOwnerWaitGuard(ctx context.Context, t Todo, req taskSc
 		}
 		if req.changesOtherFields || !req.hasDoneWhen {
 			return false, fmt.Errorf("task %s has been waiting for review for %d minutes since its work finished: "+
-				"only done_when criteria may be updated while stale or pending investigation findings block closure (no contract, inbox_item, or estimate changes). "+
+				"only done_when criteria may be updated while stale or pending investigation findings block closure (no title, contract, inbox_item, or estimate changes). "+
 				"Pass done_when alone to align acceptance criteria, or give task_review first",
 				t.ID, int(waited.Minutes()))
 		}

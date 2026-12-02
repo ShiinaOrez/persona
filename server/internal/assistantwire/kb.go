@@ -95,6 +95,8 @@ type ChangesResult struct {
 	Next       string                    `json:"next"`
 	More       bool                      `json:"more,omitempty"`
 	Generation string                    `json:"generation,omitempty"`
+	// ReadError marks a partial source read. Its batches and cursor still describe safe progress.
+	ReadError connectorwire.SyncReadCode `json:"read_error,omitempty"`
 }
 
 const ArchiveFenceV1 = 1

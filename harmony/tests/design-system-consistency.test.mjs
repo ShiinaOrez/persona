@@ -211,7 +211,7 @@ test('NormalizedPrimitives defines PersonaSheetHeader, PersonaStatusPill, and Pe
   assert.match(src, /export struct PersonaSectionLabel/);
   assert.match(src, /controlDiameter:\s*Tokens\.controlBar/);
   assert.match(src, /minWidth:\s*Tokens\.controlBar,\s*minHeight:\s*Tokens\.controlBar/);
-  assert.match(src, /ButtonStyles\.touchRegion\(Tokens\.controlBar\)/);
+  assert.match(src, /ButtonStyles\.barTouchRegion\(Tokens\.controlBar\)/);
   assert.match(src, /Tokens\.typeSize\('navTitle'/);
   assert.match(src, /Tokens\.typeSectionHeader/);
   assert.match(src, /Tokens\.typeLabel/);
@@ -233,8 +233,8 @@ test('InteractionDecisionForm prevents Plan header and Auto-Accept Edits dock tr
 
   const secondary = form.slice(form.indexOf('@Builder dockSecondary('), form.indexOf('@Builder beautifulPlanChoice('));
   assert.match(secondary, /constraintSize\(\{\s*minHeight:\s*Math\.max\(Tokens\.controlBar,\s*this\.dockActionSize\(false\)\)/);
-  assert.match(secondary, /fontSize\(Tokens\.typeSecondary\)/);
-  assert.match(secondary, /labelStyle\(\{\s*maxLines:\s*2,\s*minFontSize:\s*12,\s*maxFontSize:\s*Tokens\.typeSecondary,\s*overflow:\s*TextOverflow\.Ellipsis,\s*textAlign:\s*TextAlign\.Center\s*\}\)/);
+  assert.match(secondary, /fontSize\(Tokens\.typeSize\('buttonSecondary',\s*this\.headerEnvironment\.isCompactSlab\)\)/);
+  assert.match(secondary, /labelStyle\(\{\s*maxLines:\s*1,\s*minFontSize:\s*11\.5,\s*maxFontSize:\s*Tokens\.typeSize\('buttonSecondary',\s*this\.headerEnvironment\.isCompactSlab\),\s*overflow:\s*TextOverflow\.Ellipsis,\s*textAlign:\s*TextAlign\.Center\s*\}\)/);
   assert.match(form, /Colors\.pressOverlay/);
   assert.match(form, /Colors\.hairlineGlass/);
 });
@@ -465,7 +465,7 @@ test('Wave 14: slab-phone contrast, sheetCard over sheetBackground, groupedTrans
 
   const todo = readEts('components/TodoWorkspacePage.ets');
   assert.match(todo, /\[Colors\.groupedTransparent,\s*0\]/);
-  assert.match(todo, /\[Colors\.grouped,\s*0\.28\]/);
+  assert.match(todo, /\[Colors\.grouped,\s*0\.48\]/);
   assert.match(todo, /\[Colors\.grouped,\s*1\]/);
 
   const exportSheet = readEts('components/ChatExportSheet.ets');
@@ -1238,7 +1238,14 @@ test('Wave 22 hotfix guard: AttributeModifier implementations avoid SDK-unsuppor
   const selectModOpen = controlsSrc.indexOf('{', selectModStart);
   const selectModClose = findMatchingDelim(controlsSrc, selectModOpen, '{', '}');
   const selectModBody = controlsSrc.slice(selectModOpen, selectModClose + 1);
-  assert.match(selectModBody, /Tokens\.cappedFontVp\(\s*'bodyUi'\s*,\s*nativeEnvironment\.fontScale\s*,\s*nativeEnvironment\.isCompactSlab\s*\)/);
   assert.match(selectModBody, /\.font\(\{\s*size\b/);
   assert.match(selectModBody, /\.optionFont\(\{\s*size\b/);
+  assert.match(selectModBody, /\.selectedOptionFont\(\{\s*size\b/);
+  const selectStylesStart = controlsSrc.indexOf('export class SelectStyles');
+  assert.ok(selectStylesStart >= 0, 'Controls.ets must define SelectStyles');
+  const selectStylesOpen = controlsSrc.indexOf('{', selectStylesStart);
+  const selectStylesClose = findMatchingDelim(controlsSrc, selectStylesOpen, '{', '}');
+  const selectStylesBody = controlsSrc.slice(selectStylesOpen, selectStylesClose + 1);
+  assert.match(selectStylesBody, /Tokens\.cappedFontVp\(\s*'bodyUi'/);
+  assert.match(selectStylesBody, /SelectStyles\.inlineFor\(\s*nativeEnvironment\.fontScale\s*,\s*nativeEnvironment\.isCompactSlab\s*\)/);
 });

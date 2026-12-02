@@ -239,6 +239,10 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if err := s.applyModel(sctx, "agent.new", params); err != nil {
 		return "", fmt.Errorf("%w; nothing was started", err)
 	}
+	// never a bare "gemini" to the node, whether the tier or Model configuration named it (launcher_model_fit.go)
+	if err := s.holdFamilyModel(sctx, am, params); err != nil {
+		return "", err
+	}
 	if tracker != nil {
 		task := tracker.task
 		first := task.Events[0]

@@ -736,26 +736,28 @@ export struct SpacesSheet {
                     .fontSize('20vp')
                     .fontColor([Colors.link])
                 }
-                .width(Tokens.controlBar)
-                .height(Tokens.controlBar)
+                .width(Tokens.avatar)
+                .height(Tokens.avatar)
                 .borderRadius(Tokens.radiusControl)
                 .backgroundColor(Colors.needsWash)
                 .flexShrink(0)
 
-                Column({ space: Tokens.spaceXxs }) {
+                Column({ space: Tokens.spaceXs }) {
                   Text(trackDisplayName(track))
-                    .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-                    .minFontScale(Tokens.typeMinScale('bodyUi'))
-                    .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                    .fontWeight(FontWeight.Medium)
+                    .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                    .minFontScale(Tokens.typeMinScale('cardTitle'))
+                    .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                    .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.env.fontScale, this.env.isCompactSlab))
+                    .fontWeight(600)
                     .fontColor(Colors.ink)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   if (track.description) {
                     Text(track.description)
-                      .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                      .minFontScale(Tokens.typeMinScale('caption'))
-                      .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+                      .minFontScale(Tokens.typeMinScale('secondary'))
+                      .maxFontScale(Tokens.typeMaxScale('secondary'))
+                      .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
                       .fontColor(Colors.secondary)
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -767,12 +769,14 @@ export struct SpacesSheet {
                 if (track.default_categories.length > 0) {
                   PersonaStatusPill({
                     tone: 'teal',
-                    label: String(track.default_categories.length)
+                    label: String(track.default_categories.length),
+                    symbol: $r('sys.symbol.lock_fill')
                   })
                 }
                 SymbolGlyph(Symbols.expand)
                   .fontSize('12vp')
-                  .fontColor([Colors.tertiary])
+                  .fontColor([Colors.secondary])
+                  .opacity(0.65)
               }
               .width('100%')
               .constraintSize({ minHeight: Tokens.controlTouch })

@@ -117,7 +117,7 @@ describe("sidebar row hover details", () => {
     expect(metadata()).toMatchObject({
       [t("sidebar-row-hover.status")]: stateName("working"),
       [t("sidebar-row-hover.tool")]: expect.stringContaining("Design launcher"),
-      [t("sidebar-row-hover.model")]: "opus 5.5",
+      [t("sidebar-row-hover.model")]: "Opus 5.5",
       [t("sidebar-row-hover.active")]: `${t("lib-relative-time.days_ago", { count: 10 })} · 2026-11-15 10:15`,
       [t("sidebar-row-hover.computer")]: "Studio",
       [t("sidebar-row-hover.workspace")]: "/work/design/review",

@@ -1,5 +1,16 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Delivery receipts do not prove every client showed a question (#21083)
+
+A task-review receipt naming a delivery channel reports that channel's send, not the App's synchronization or the
+entry where the owner answered. Follow the persisted ask through the shared task projection and inspect the
+answer's recorded provenance before attributing an incident. A later decision proves that an answer was recorded;
+it does not identify the entry point without that provenance.
+
+When inferring a missing question from prose, a tool call alone is not successful card delivery. Test rejected
+calls, quotes, code and rhetorical questions. Treat background input separately from an owner reply, and never
+turn inferred wording into generated choices, a default decision or authority delegated to another agent.
+
 ## A socket blip must not drop a Claude pane the process still names (#20471)
 
 Orca's control socket can vanish while the claude process and its terminal keep running. A tolerant refresh that
@@ -1565,6 +1576,13 @@ The first readable transcript seeds the node's checkpoint cursor. Later refreshe
 replaying a checkpoint cannot arm recovery again. An accepted `/compact` already arms recovery, and its checkpoint can
 reach the export after a later input uses that recovery. Match it to the explicit command. Check the transcript under
 the typing lock before rendering input so delayed row updates cannot leave the next message on the old snapshot baseline.
+
+## Antigravity foreground completion and ACP worker recovery have different lifetimes (#21208)
+
+The foreground reply can finish while agy still owns a pending prompt and children in the same ACP process. A report
+can appear in the transcript before ACP streams more output. Keep checking background liveness after foreground
+settlement, and count each exported report once. A worker replacement stops every conversation on that process,
+so both the immediate recovery and the next request must check all loaded sessions before replacing it.
 
 ## Antigravity model directories and ACP acknowledgements (#3716)
 

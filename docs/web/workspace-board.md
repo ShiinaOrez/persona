@@ -133,3 +133,15 @@ A Session's optional `workspace_cwd` is the physical folder verified by the node
 ## Origins and boundaries
 
 The interaction model follows the workspace board in [the open-source Orca project](https://github.com/stablyai/orca): manual columns are separate from Agent status, and done is separate from archived. This implementation does not copy Orca's code or assets. Binding plain folders is Persona's adaptation. This phase does not manage creating, deleting, or merging worktrees, does not sync external task status, and includes no autonomous task execution engine.
+
+## Bounded explicit catalog refresh
+
+`GET /api/v1/workspaces` keeps its fast cached response and shared background discovery for callers without parameters.
+After an acknowledged workspace creation, rename or removal, and on a manual refresh, the web requests `?fresh=1`.
+This waits at most 1.5 seconds for discovery admitted after that request, draining any older in-flight poll first.
+Each node retains its one-second budget. On timeout or discovery failure the response keeps available snapshots and
+sets `stale: true`; a successful fresh read sets `stale: false`. No new parameter is required of older clients.
+The web catalog retains this stale marker rather than treating fallback as confirmed fresh data.
+
+A mutation acknowledged while the page is hidden records a pending fresh read; returning to the foreground performs it.
+Until a fresh result succeeds, later polls preserve the fresh requirement rather than replacing it with a cached read.

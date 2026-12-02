@@ -188,6 +188,13 @@ describe("New agent with any other launcher", () => {
     expect(q('[data-testid="new-agent-desktop-hint"]')).toBeNull();
     expect(q('[data-testid="start-host"]')).not.toBeNull();
     expect(listed).toEqual(["/Users/me"]);
+    // Without a remembered folder, CLI launchers default to a usable folder instead of a temporary session (#21299);
+    // clearing the folder still disables Start (unlike desktop temporary sessions).
+    expect(folderInput().value).not.toBe("");
+    expect(button("启动")!.disabled).toBe(false);
+    act(() => q<HTMLButtonElement>(`[aria-label="${t("newagent.clear_folder")}"]`)!.click());
+    await flush();
+    expect(temporary()).toBeNull();
     expect(button("启动")!.disabled).toBe(true);
   });
 });

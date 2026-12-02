@@ -43,7 +43,7 @@ export function MeetingsPage() {
   const live = rec && (rec.phase === "starting" || rec.phase === "recording" || rec.phase === "paused");
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center border-b border-line px-5">
+      <header className="flex h-14 shrink-0 items-center border-b border-line px-3 sm:px-4">
         <h1 className="text-card-title font-semibold text-ink">{t("recording.meet_meetings_title")}</h1>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">

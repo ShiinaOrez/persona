@@ -397,7 +397,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 // (neither supervised nor quiet) could not start, so the user is informed with next steps (#5081).
 // Muted conversations send nothing; health conversations omit the task title.
 func (s *Service) notifyTaskFailed(ctx context.Context, t Todo, machine, reason string) {
-	here := s.settings(ctx).MachineID
+	here := s.directionMachine(ctx, s.settings(ctx), t.Origin)
 	if here == "" {
 		here = machine
 	}

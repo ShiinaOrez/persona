@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,13 +134,34 @@ func (s *Service) ownConversations(ctx context.Context, archived bool) ([]proto.
 	if err != nil {
 		return nil, "", conversationsCallError(err)
 	}
+	seen := map[[2]string]bool{}
 	var out []proto.Session
-	for _, c := range all {
-		if !c.Assistant || c.IsDeleted() || c.Archived && !archived || s.isGuest(ctx, c.MachineID, c.SessionID) ||
-			s.extensionHidesConversation(ctx, c) {
+	addList := func(machine string, list []proto.Session) {
+		for _, c := range list {
+			mid := cmp.Or(c.MachineID, machine)
+			key := [2]string{s.canonical(mid), c.SessionID}
+			if seen[key] {
+				continue
+			}
+			if !c.Assistant || c.IsDeleted() || c.Archived && !archived || s.isGuest(ctx, mid, c.SessionID) ||
+				s.extensionHidesConversation(ctx, c) {
+				continue
+			}
+			c.MachineID = mid
+			seen[key] = true
+			out = append(out, c)
+		}
+	}
+	addList(here.MachineID, all)
+	primaryCanon := s.canonical(here.MachineID)
+	for _, mid := range s.assistantMachines(ctx, here) {
+		canon := s.canonical(mid)
+		if canon == "" || canon == primaryCanon {
 			continue
 		}
-		out = append(out, c)
+		if extra, err := s.sessions(ctx, mid); err == nil {
+			addList(mid, extra)
+		}
 	}
 	return out, here.Main, nil
 }
@@ -223,7 +245,7 @@ func ownTitle(c proto.Session) string {
 func (s *Service) extensionMessages(ctx context.Context, p assistantwire.AssistantMessagesParams) (assistantwire.AssistantMessagesResult, error) {
 	m := assistantwire.MethodAssistantMessages
 	out := assistantwire.AssistantMessagesResult{Messages: []assistantwire.AssistantMessage{}}
-	if row, ok, err := s.deletedConversation(ctx, s.settings(ctx).MachineID, p.ID); err != nil {
+	if row, ok, err := s.deletedConversation(ctx, s.directionMachine(ctx, s.settings(ctx), p.ID), p.ID); err != nil {
 		return out, err
 	} else if ok && row.Space == "" {
 		return out, s.conversationAvailable(ctx, row.Machine, row.ID)

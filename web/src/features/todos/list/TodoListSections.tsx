@@ -38,7 +38,7 @@ export function TodoListSections({
     globalNeedsYouTodos, jumpToNeedsYou,
     statusSectionOrder, displayTriaged, hasOlderClosed, boardStatus, views, goalFold, onRestore, closedHistory,
     listSort, directionSections, directionRest, directionUnlisted, completedCountByDirection, reviewDirectionCompleted,
-    projectGroups, sectionViews,
+    groupSections, sectionViews,
   } = model;
   const { serverBoard, fromView, tick, todosById, mergeTrainByTodo, sectionOf, foldChildren, directionLabel } = projection;
   const forceOpen = hasSearch || listFilter === "stale";
@@ -200,10 +200,11 @@ export function TodoListSections({
             />
           ))}
         </>
-      ) : projectGroups.map((g) => (
+      ) : groupSections.map((g) => (
         <TodoProjectSection
           key={g.key}
           group={g}
+          category={grouping === "category"}
           views={sectionViews.get(g.key)!}
           allTodosById={todosV2 ? todosById : undefined}
           sectionOf={todosV2 ? sectionOf : undefined}

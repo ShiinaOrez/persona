@@ -8,12 +8,148 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 )
+
+func TestOpenUsesLedgerInSecondSearchPathSchema(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rawURL := freshDatabase(t)
+	d, err := Open(ctx, rawURL, HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave an older ledger layout and one migration to record, while keeping app empty.
+	_, err = d.pool.Exec(ctx, `CREATE SCHEMA app;
+		DROP INDEX public.schema_migrations_version_part;
+		UPDATE public.schema_migrations SET version = 492, name = '0492_client_password.sql' WHERE version = 505;
+		DELETE FROM public.schema_migrations WHERE version = 31`)
+	d.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("search_path", "app,public")
+	parsed.RawQuery = query.Encode()
+	track := HubMigrationTrack()
+	policy := CurrentCompatibility(track)
+	policy.RequiredMigrations = []string{"0505_client_password.sql"}
+	d, err = Open(ctx, parsed.String(), HubSet, WithMigrationCompatibility(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var split, renumbered, reapplied, duplicate bool
+	err = d.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations_version_part') IS NOT NULL,
+		EXISTS (SELECT FROM public.schema_migrations WHERE version = 505 AND name = '0505_client_password.sql'),
+		EXISTS (SELECT FROM public.schema_migrations WHERE version = 31 AND name = '0031_device_tokens.sql' AND part = 'hub'),
+		to_regclass('app.schema_migrations') IS NOT NULL`).Scan(&split, &renumbered, &reapplied, &duplicate)
+	if err != nil || !split || !renumbered || !reapplied || duplicate {
+		t.Fatalf("public ledger split=%t renumbered=%t reapplied=%t, duplicate in app=%t, error=%v",
+			split, renumbered, reapplied, duplicate, err)
+	}
+	// A controlled transform can use a transaction-local path without changing where its receipt is written.
+	unit := ControlledMigration{
+		Track: track, ID: "search-path-example", FromGeneration: BaselineGeneration,
+		Transform: func(ctx context.Context, sql MigrationSQL) error {
+			_, err := sql.Exec(ctx, `SET LOCAL search_path = app; CREATE TABLE controlled_items (id int)`)
+			return err
+		},
+		Assert: func(ctx context.Context, sql MigrationSQL) error {
+			_, err := sql.Exec(ctx, `SELECT id FROM controlled_items LIMIT 1`)
+			return err
+		},
+	}
+	receipt, err := ApplyControlledMigration(ctx, d, unit)
+	if err != nil {
+		t.Fatalf("apply controlled migration: %v", err)
+	}
+	ledger, err := ReadMigrationLedger(ctx, d)
+	if recorded, ok := ledger.Receipt(track, unit.ID); err != nil || !ok || recorded != receipt {
+		t.Fatalf("public ledger receipt = %+v, found=%t, error=%v, want %+v", recorded, ok, err, receipt)
+	}
+	if _, err := d.pool.Exec(ctx, `CREATE TABLE app.schema_migrations (LIKE public.schema_migrations)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadMigrationLedger(ctx, d); err == nil || !strings.Contains(err.Error(), "multiple schema_migrations") {
+		t.Fatalf("reading an ambiguous ledger returned %v", err)
+	}
+}
+
+func TestOpenBootstrapsFreshDatabaseAtHighGeneration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rawURL := freshDatabase(t)
+	track := HubMigrationTrack()
+	policy := CurrentCompatibility(track)
+	policy.Read, policy.Write = GenerationRange{2, 2}, GenerationRange{2, 2}
+	policy.RequiredMigrations = []string{"0031_device_tokens.sql"}
+
+	for _, open := range []string{"initialize", "reopen"} {
+		t.Run(open, func(t *testing.T) {
+			d, err := Open(ctx, rawURL, HubSet, WithMigrationCompatibility(policy))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			ledger, err := ReadMigrationLedger(ctx, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ledger.Generation(track); got != 2 || !ledger.HasMigration(track, policy.RequiredMigrations[0]) {
+				t.Fatalf("generation=%d and device-tokens milestone present=%t", got, ledger.HasMigration(track, policy.RequiredMigrations[0]))
+			}
+			var tokensExist bool
+			if err := d.QueryRow(ctx, `SELECT to_regclass('public.device_tokens') IS NOT NULL`).Scan(&tokensExist); err != nil || !tokensExist {
+				t.Fatalf("device_tokens exists=%t, error=%v", tokensExist, err)
+			}
+		})
+	}
+	d, err := Open(ctx, rawURL, HubSet, WithMigrationCompatibility(CurrentCompatibility(track)))
+	if err == nil {
+		d.Close()
+	}
+	if !errors.Is(err, ErrUnsupportedGeneration) || !strings.Contains(err.Error(), "too_new") {
+		t.Fatalf("generation-1 open returned %v, want too_new", err)
+	}
+}
+
+func TestHighGenerationBootstrapRollsBackOnMigrationError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rawURL := freshDatabase(t)
+	track := HubMigrationTrack()
+	policy := CurrentCompatibility(track)
+	policy.Read, policy.Write = GenerationRange{2, 2}, GenerationRange{2, 2}
+	d, err := Attach(ctx, rawURL, HubSet, WithMigrationCompatibility(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	broken := fstest.MapFS{
+		"migrations/hub/0001_items.sql":  {Data: []byte("CREATE TABLE bootstrap_items (id int)")},
+		"migrations/hub/0002_broken.sql": {Data: []byte("SELECT 1 / 0")},
+	}
+	var pgErr *pgconn.PgError
+	if err := d.migrateFrom(ctx, broken); !errors.As(err, &pgErr) || pgErr.Code != "22012" {
+		t.Fatalf("bootstrap error = %v, want division by zero", err)
+	}
+	var clean bool
+	err = d.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations') IS NULL AND
+		to_regclass('public.bootstrap_items') IS NULL`).Scan(&clean)
+	if err != nil || !clean {
+		t.Fatalf("failed bootstrap left relations behind, clean=%t, error=%v", clean, err)
+	}
+}
 
 func TestStartupCompatibilityRefusesBeforeSchemaWrites(t *testing.T) {
 	t.Parallel()
@@ -122,6 +258,7 @@ func TestClassifyMigrationLedger(t *testing.T) {
 	}{
 		{"fresh", MigrationLedger{records: schemaRecords{}}, []migrationLedgerCheck{
 			{CurrentCompatibility(hub), "fresh", 1, 0, true, true, nil},
+			{CompatibilityPolicy{Track: hub, Read: GenerationRange{2, 2}, Write: GenerationRange{2, 2}}, "fresh", 2, 0, true, true, nil},
 		}},
 		{"NULL at and after the split", MigrationLedger{records: schemaRecords{
 			419: {{name: "0419_managers.sql"}},
@@ -270,8 +407,7 @@ func TestReadMigrationLedgerRequiresUsageOnTargetSchema(t *testing.T) {
 	if _, err := owner.Exec(ctx, `CREATE SCHEMA `+schema+`;
 		CREATE TABLE `+schema+`.schema_migrations (version bigint, name text, part text);
 		INSERT INTO `+schema+`.schema_migrations VALUES (421, '0421_hub_settings.sql', 'hub');
-		CREATE TABLE public.schema_migrations (version bigint, name text, part text);
-		GRANT SELECT ON `+schema+`.schema_migrations, public.schema_migrations TO `+pgx.Identifier{role}.Sanitize()); err != nil {
+		GRANT SELECT ON `+schema+`.schema_migrations TO `+pgx.Identifier{role}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
 	readerURL, err := url.Parse(ownerURL)
@@ -290,7 +426,7 @@ func TestReadMigrationLedgerRequiresUsageOnTargetSchema(t *testing.T) {
 		defer d.Close()
 		return ReadMigrationLedger(ctx, d)
 	}
-	if _, err := read(); err == nil || !strings.Contains(err.Error(), "USAGE on target schema") {
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "missing USAGE on schema") {
 		t.Fatalf("ledger read error = %v, want a schema USAGE error", err)
 	}
 	if _, err := owner.Exec(ctx, `GRANT USAGE ON SCHEMA `+schema+` TO `+pgx.Identifier{role}.Sanitize()); err != nil {
@@ -299,6 +435,14 @@ func TestReadMigrationLedgerRequiresUsageOnTargetSchema(t *testing.T) {
 	ledger, err := read()
 	if err != nil || !ledger.HasMigration(HubMigrationTrack(), "0421_hub_settings.sql") {
 		t.Fatalf("expected milestone in the configured schema, got %v", err)
+	}
+	if _, err := owner.Exec(ctx, `CREATE TABLE public.schema_migrations (version bigint, name text, part text);
+		GRANT SELECT ON public.schema_migrations TO `+pgx.Identifier{role}.Sanitize()+`;
+		REVOKE USAGE ON SCHEMA `+schema+` FROM `+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "missing USAGE on schema") {
+		t.Fatalf("visible public ledger concealed a ledger without schema USAGE: %v", err)
 	}
 }
 

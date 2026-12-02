@@ -314,6 +314,9 @@ func (s *Service) todoViewRoutes() {
 		case !found: // deleted meanwhile
 			apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", i18n.Err("assistant-todos.not_found"))
 		default:
+			if fullRole(r) {
+				s.decorateTodoCategory(r.Context(), &t.Todo)
+			}
 			raw, err := json.Marshal(t)
 			if err != nil {
 				apierr.Write(w, http.StatusInternalServerError, err)
