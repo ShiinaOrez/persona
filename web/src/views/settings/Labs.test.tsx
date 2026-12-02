@@ -11,7 +11,8 @@ import { t } from "../../i18n";
 import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
 import { resetTasksKernelStateForTest } from "../../lib/labs-tasks-kernel";
-import { chooseManager, MANAGER_HEADER } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
+import { resetRoster } from "../../lib/managers";
 import { resetTodosV2StateForTest } from "../../lib/labs-todos-v2";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
 import { LabsDialog, LabsSettings, type LabsModule } from "./Labs";
@@ -36,10 +37,20 @@ afterEach(() => {
   resetTodosV2StateForTest();
   resetTasksKernelStateForTest();
   resetStore();
+  resetRoster();
+  resetManagerChoice();
   resetModulesForTest();
   forgetModuleSwitches();
   localStorage.clear();
 });
+
+const EXAMPLE_ROSTER = {
+  default: "assistant",
+  managers: [
+    { id: "assistant", name: "Personal", online: true },
+    { id: "example", name: "Example", online: true },
+  ],
+};
 
 const settle = async () => {
   for (let i = 0; i < 4; i++) await act(async () => {});
@@ -160,6 +171,7 @@ describe("Settings › Labs", () => {
     const writes: unknown[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as { todos_v2: boolean };
@@ -202,6 +214,7 @@ describe("Settings › Labs", () => {
   it("shows Unified Integrations & Extensions on by default and saves an opt-out for the chosen manager", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         if (init?.method === "PUT") {
           const body = JSON.parse(String(init.body ?? "{}")) as { integrations_v2?: boolean };
@@ -246,6 +259,7 @@ describe("Settings › Labs", () => {
   it("keeps unified integrations and other assistant trials read-only when an older manager omits their flags", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         return new Response(JSON.stringify({ manager: "example" }), {
           status: 200,
@@ -280,6 +294,7 @@ describe("Settings › Labs", () => {
     const writes: unknown[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body ?? "{}")) as { timeline_highlights?: boolean };
@@ -323,6 +338,7 @@ describe("Settings › Labs", () => {
     const writes: unknown[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)) as { agents_highlights: boolean };
@@ -356,6 +372,7 @@ describe("Settings › Labs", () => {
   it("hides todos_v2 attention preferences when todos_v2 is false and expands them on toggle", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         if (init?.method === "PUT") {
           const body = JSON.parse(String(init.body ?? "{}")) as { todos_v2?: boolean };
@@ -414,6 +431,7 @@ describe("Settings › Labs", () => {
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         if (init?.method === "PUT") {
           const body = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
@@ -489,6 +507,7 @@ describe("Settings › Labs", () => {
   it("shows an error alert and preserves the previous preference value when saving fails", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         if (init?.method === "PUT") {
           return new Response(JSON.stringify({ error: "hub unavailable" }), {
@@ -535,6 +554,7 @@ describe("Settings › Labs", () => {
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body ?? "{}")) as { tasks_kernel?: boolean };
@@ -600,6 +620,7 @@ describe("Settings › Labs", () => {
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body ?? "{}")) as { tasks_kernel?: boolean };
@@ -654,6 +675,7 @@ describe("Settings › Labs", () => {
   it("converges TodosV2AttentionPrefs into a Task Workspace link when tasks_kernel and task-workspace are ON, and restores inline controls when OFF", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/api/v1/managers")) return Response.json(EXAMPLE_ROSTER);
       if (url.endsWith("/api/v1/assistant")) {
         return Response.json({
           manager: "example",
