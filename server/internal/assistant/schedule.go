@@ -3032,6 +3032,7 @@ func (s *Service) startScheduledRunTracked(run ScheduleRun, t Task, m *Device, d
 
 func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...scheduledRunWatch) {
 	defer s.takeTaskStateDraft(t.stateRunKey)
+	defer s.endRound(m.ID, run.SessionID, t.ID)
 	s.registerFailureNoticeRun(t, run) // a directly watched run (tests, an older path) is ordered too
 	var watch scheduledRunWatch
 	if len(opts) > 0 {
@@ -3054,8 +3055,6 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		}
 	}
 	ended, ran := s.waitTurnEndTracked(ctx, m.ID, run.SessionID, nil, watch.rebuilt)
-	// Its turn ended (or is no longer followed): a later turn there is not its round, and a retry below notes its own.
-	s.endRound(m.ID, run.SessionID, t.ID)
 	if !ended {
 		if baseCtx.Err() != nil {
 			return // manager is shutting down: keep the watching record in delayed_waits for the next manager
@@ -3087,7 +3086,7 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 			s.briefReached(run.SessionID) // the briefing is in its conversation, whether or not a push follows
 		}
 		if t.stateRunKey != "" && hasSession {
-			s.finishTaskStateRun(ctx, t, run, m.ID, failedSession) // may wait for the run's background work
+			failedSession = s.finishTaskStateRun(ctx, t, run, m.ID, failedSession) // may wait for background work or a merged continuation
 		}
 		s.finishScheduledTodo(ctx, t, run)
 		if hasSession {
@@ -3106,6 +3105,8 @@ func (s *Service) watchScheduledRun(run ScheduleRun, t Task, m Device, opts ...s
 		finishWatch()
 		return
 	}
+	// Its turn failed: end the live round before any retry delay, so a later turn is not taken for this round.
+	s.endRound(m.ID, run.SessionID, t.ID)
 	full := text
 	text = clip(oneLine(text), 300)
 	s.logf("task %s run %s failed: %s", t.ID, run.ID, text)
@@ -3463,12 +3464,14 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 			}
 			continue
 		}
-		if rebuilt && c.Starting {
+		if c.Starting {
 			idle = 0
 			continue
 		}
 		if !ran {
-			if id, ok := s.lastItemID(ctx, machine, sid); ok && beforeOK && id != before {
+			// A newly landed user item (the scheduled prompt itself or an absorbed message) means the turn is starting,
+			// not finished; only an assistant/system item or a TurnError proves it ended before the first working poll.
+			if it, ok := s.lastItem(ctx, machine, sid); ok && beforeOK && it.ID != before && (c.TurnError != "" || it.Role != "user") {
 				return true, false
 			}
 			if rebuilt {
@@ -3484,20 +3487,26 @@ func (s *Service) waitTurnEndTracked(ctx context.Context, machine, sid string, o
 	}
 }
 
-// lastItemID is the newest item's id ("" when there is none); ok is false when the node could not be asked.
-func (s *Service) lastItemID(ctx context.Context, machine, sid string) (string, bool) {
+// lastItem is the newest item in sid (zero when there is none); ok is false when the node could not be asked.
+func (s *Service) lastItem(ctx context.Context, machine, sid string) (proto.Item, bool) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var res struct {
 		Items []proto.Item `json:"items"`
 	}
 	if err := s.call(cctx, machine, DeviceSessionItems, map[string]any{"session_id": sid, "limit": 1, "lazy_images": true}, &res); err != nil {
-		return "", false
+		return proto.Item{}, false
 	}
 	if len(res.Items) == 0 {
-		return "", true
+		return proto.Item{}, true
 	}
-	return res.Items[len(res.Items)-1].ID, true
+	return res.Items[len(res.Items)-1], true
+}
+
+// lastItemID is the newest item's id ("" when there is none); ok is false when the node could not be asked.
+func (s *Service) lastItemID(ctx context.Context, machine, sid string) (string, bool) {
+	it, ok := s.lastItem(ctx, machine, sid)
+	return it.ID, ok
 }
 
 // stillEnded: the turn read as items is still where the conversation stands, idle with the same last item. Asked

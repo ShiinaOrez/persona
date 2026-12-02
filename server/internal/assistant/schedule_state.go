@@ -123,9 +123,10 @@ const (
 )
 
 type taskStateDraft struct {
-	machine string
-	session string
-	text    string
+	machine  string
+	session  string
+	text     string
+	openedAt time.Time
 }
 
 func (s *Service) openTaskStateDraft() string {
@@ -135,7 +136,7 @@ func (s *Service) openTaskStateDraft() string {
 	if s.sched.stateDrafts == nil {
 		s.sched.stateDrafts = make(map[string]taskStateDraft)
 	}
-	s.sched.stateDrafts[key] = taskStateDraft{}
+	s.sched.stateDrafts[key] = taskStateDraft{openedAt: time.Now()}
 	return key
 }
 
@@ -170,10 +171,13 @@ func (s *Service) toolScheduleStateSet(ctx context.Context, machine, session str
 	}
 	s.sched.mu.Lock()
 	defer s.sched.mu.Unlock()
-	if _, ok := s.sched.stateDrafts[input.RunKey]; !ok {
+	draft, ok := s.sched.stateDrafts[input.RunKey]
+	if !ok || (!draft.openedAt.IsZero() && time.Since(draft.openedAt) > runWatchTimeout) {
+		delete(s.sched.stateDrafts, input.RunKey)
 		return "", fmt.Errorf("this scheduled run is no longer accepting state")
 	}
-	s.sched.stateDrafts[input.RunKey] = taskStateDraft{machine: machine, session: session, text: *input.Text}
+	draft.machine, draft.session, draft.text = machine, session, *input.Text
+	s.sched.stateDrafts[input.RunKey] = draft
 	return "State staged, but not yet saved. The hub attempts to save it after confirming that this run succeeded.", nil
 }
 
@@ -255,29 +259,72 @@ func currentTaskStateRun(items []proto.Item, key string) bool {
 // has background work that has not reported back, the draft stays open until it has and the conversation is idle, or
 // the run's watch (ctx) ends. A run that staged its state already, or sent nothing to the background, is saved at its
 // first stop as before. sess is the conversation as its turn ended.
-func (s *Service) finishTaskStateRun(ctx context.Context, t Task, run ScheduleRun, machine string, sess proto.Session) {
+func (s *Service) finishTaskStateRun(ctx context.Context, t Task, run ScheduleRun, machine string, sess proto.Session) proto.Session {
 	if sess.State == proto.StateNeedsYou || sess.Starting {
-		return
+		return sess
 	}
 	items, ok := s.taskStateItems(ctx, machine, run.SessionID)
 	if !ok {
-		return
+		return sess
 	}
-	if !s.taskStateStaged(t.stateRunKey) && runBackground(items, t.stateRunKey) > 0 {
-		if items, ok = s.waitRunBackground(ctx, machine, run.SessionID, t.stateRunKey); !ok {
-			return
+	if s.shouldWaitTaskStateRun(ctx, machine, run.SessionID, t.stateRunKey, items) {
+		var settled proto.Session
+		items, settled, ok = s.waitRunBackground(ctx, machine, run.SessionID, t.stateRunKey)
+		if !ok {
+			return sess
 		}
+		sess = settled
 	}
 	if s.stillEnded(ctx, machine, run.SessionID, items) && currentTaskStateRun(items, t.stateRunKey) {
 		s.finishTaskState(ctx, t, run)
 	}
+	return sess
+}
+
+// shouldWaitTaskStateRun reports whether the run watcher should wait past the first stop before committing or
+// discarding its state draft: unfinished background work, a prompt that has not received an assistant reply yet,
+// or a conversation that became active again right at the stop (for example, a merged or queued message).
+func (s *Service) shouldWaitTaskStateRun(ctx context.Context, machine, sid, key string, items []proto.Item) bool {
+	if idx, current := latestRunPrompt(items); idx >= 0 && current != key {
+		return false // a newer scheduled run already superseded this run
+	}
+	staged := s.taskStateStaged(key)
+	if !staged && runBackground(items, key) > 0 {
+		return true
+	}
+	if !staged && currentTaskStateRun(items, key) && !runPromptAnswered(items, key) {
+		return true
+	}
+	if c, ok := s.session(ctx, machine, sid); ok && (c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.Starting) {
+		return true
+	}
+	if len(items) > 0 {
+		if id, ok := s.lastItemID(ctx, machine, sid); ok && id != items[len(items)-1].ID {
+			return true
+		}
+	}
+	return false
+}
+
+// runPromptAnswered reports whether the latest scheduled prompt for key already has an assistant item or turn end after it.
+func runPromptAnswered(items []proto.Item, key string) bool {
+	start, current := latestRunPrompt(items)
+	if start < 0 || current != key {
+		return false
+	}
+	for _, it := range items[start+1:] {
+		if it.Role == "assistant" || it.TurnDuration != nil || it.Kind == turnDurationKind {
+			return true
+		}
+	}
+	return false
 }
 
 // waitRunBackground waits, after the run's first stop, until the conversation is idle (read so twice in a row, as
 // waitTurnEnd) and the run has staged its state or has no background work left; items are the conversation's latest
 // turns then. ok is false when the run is not to be saved: the watch ended first, the conversation waits on the user,
 // the next run's prompt came, or the turn that carried the run on failed.
-func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key string) (items []proto.Item, ok bool) {
+func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key string) (items []proto.Item, sess proto.Session, ok bool) {
 	poll := turnPollInterval
 	if s.turnPoll > 0 {
 		poll = s.turnPoll
@@ -286,7 +333,7 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, proto.Session{}, false
 		case <-time.After(poll):
 		}
 		c, read := s.session(ctx, machine, sid)
@@ -294,7 +341,7 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 			continue
 		}
 		if c.State == proto.StateNeedsYou {
-			return nil, false
+			return nil, proto.Session{}, false
 		}
 		if c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.Starting {
 			quiet = 0
@@ -312,13 +359,16 @@ func (s *Service) waitRunBackground(ctx context.Context, machine, sid, key strin
 		}
 		looked = last
 		if !currentTaskStateRun(items, key) {
-			return nil, false
+			return nil, proto.Session{}, false
+		}
+		if !s.taskStateStaged(key) && !runPromptAnswered(items, key) {
+			continue
 		}
 		if s.taskStateStaged(key) || runBackground(items, key) == 0 {
 			if c.TurnError != "" || s.lastTurnAPIError(ctx, machine, sid) != "" {
-				return nil, false
+				return nil, proto.Session{}, false
 			}
-			return items, true
+			return items, c, true
 		}
 	}
 }
