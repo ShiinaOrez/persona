@@ -182,8 +182,8 @@ func TestProjectReviewRelayFailureKeepsSendReceipt(t *testing.T) {
 		"target":{"machine_id":"box","session_id":"review"},"app_inputs":true,"projects":["project-one"]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dialAssistantWithStore(t, h, server.URL, false, manager, func(o *assistant.BusOptions) { o.ConfigFile, o.Outbox = config, manager })
 	h.store = relayDownStore{store}
+	dialAssistantWithStore(t, h, server.URL, false, manager, func(o *assistant.BusOptions) { o.ConfigFile, o.Outbox = config, manager })
 	const token = "relay-down-device-token"
 	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: "relay-down-device", Name: "Test app", Role: roleFull}, hashToken(token)); err != nil {
 		t.Fatal(err)

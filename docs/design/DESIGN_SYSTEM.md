@@ -576,11 +576,13 @@ on-demand model panel, not the everyday Assistant home (#6887).
   `ShellComposerBar`, queued messages (`ComposerQueuedTop`) and task routing (`ComposerRouteTop`) sit in the
   composer's `top` slot (`ComposerTopSlot`), fused into the top edge of `ComposerSurface` above a `Theme.Size.hairline`
   divider (`Theme.Shell.composerStroke`), while floating answer cards (`QuestionDock`) stay above the status bar. The
-  collapsed queue is one concise row (clock icon, `N queued`, first-message preview, expand chevron, and one-tap
-  **Send Now** when the session steers queued messages; stacking **Send Now** onto a second line via `ViewThatFits` at
-  `Theme.interfaceLargestTypeSize` so button text never wraps). Tapping the header expands the scrollable list (up to
-  three visible rows) inside the same top edge with edit/reorder/copy/delete menus, folded relayed messages, and
-  in-flight sending rows. Agent chats (`.dev`) keep the standalone `QueueStrip`.
+  collapsed queue gives the first-message preview its own line below the clock, `N queued` and expand chevron (#20412).
+  The header has larger insets from the rounded corners, and spacing below the divider separates the queue from the
+  input. The one-tap **Send Now** action uses a secondary themed button when the session steers queued messages.
+  At `Theme.interfaceLargestTypeSize` it stacks below the summary so its label stays on one line. Both controls use
+  the standard minimum touch height. Tapping the summary expands the scrollable list (up to three visible rows)
+  inside the same top edge with edit/reorder/copy/delete menus, folded relayed messages, and in-flight sending rows.
+  Agent chats (`.dev`) keep the standalone `QueueStrip`.
 - Single-slot advisory banner arbitration (iOS Assistant conversations, #16165, `ComposerBannerCoordinator`): secondary
   advisories above the Assistant composer (`ModelFallbackCard`, `UltracodeLostNote`, `CompactionSlot`,
   `PushHealthNotice`, ended voice call line, and `SuggestionPill`) share a single slot in priority order. Critical
@@ -1839,7 +1841,11 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   Rows have two lines led by the Agent's mark (16 px, the launcher summaries too; the right side holds only effort and
   Fast) with hover-revealed Favorite and Customize; the model that runs has a static selected fill, no
   check. One row per model: a model listed once per thinking level (Antigravity) is one row named without the level,
-  its level at the right side and the levels on the effort control (#12315). A name has a tooltip only when cut
+  its level at the right side and the levels on the effort control (#12315). A provider's Default row (New Agent's, and
+  Claude Code's `default` entry in an Agent's and a Persona chat's panel on the web) reads **Follow launcher default**
+  (**Follow Agents setting** in New Agent, **Follow Model settings** in a Persona chat, where Model configuration names
+  the model it runs) with that model as its second line, which stays in the columns' one-line rows (#18970); Apple and
+  Android still list Claude Code's entry as "Default (recommended)". A name has a tooltip only when cut
   short. Four independent dimensions(four-dimension picker, `web/src/lib/route-axes.ts`): every picker opens on **model + effort**
   with the engine and channel matched for you and said in one line on top ("Auto: engine · channel · model · effort");
   **Engine & channel** unfolds them. At 768 px and wider that view is four columns (#12315,

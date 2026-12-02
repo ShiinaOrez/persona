@@ -5790,7 +5790,7 @@
     },
     {
       "name": "settings_agent_options_title",
-      "value": "Agent"
+      "value": "智能体"
     },
     {
       "name": "settings_language_options_title",
@@ -6190,7 +6190,7 @@
     },
     {
       "name": "settings_assistant_named",
-      "value": "{name}的设置"
+      "value": "{name} 的设置"
     },
     {
       "name": "machine_net_down",
@@ -10626,7 +10626,7 @@
     },
     {
       "name": "push_intercepts_title",
-      "value": "推送拦截 (/ln-mode)"
+      "value": "推送拦截"
     },
     {
       "name": "push_intercepts_unsupported_title",
@@ -11881,8 +11881,12 @@
       "value": "桌面服务卡片"
     },
     {
+      "name": "xiaoyi_widget_card_title",
+      "value": "Fleet Pulse 智能体卡片"
+    },
+    {
       "name": "xiaoyi_pin_widget_action",
-      "value": "添加 Fleet Pulse 卡片到桌面"
+      "value": "添加到桌面"
     },
     {
       "name": "xiaoyi_pin_widget_note",

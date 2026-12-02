@@ -45,7 +45,8 @@ export function LevelColumn({ row, disabled, onLevel, all, showPrice }: {
       <div role="group" aria-label={t("ui-modelpanel.effort")} className="flex flex-col gap-px">
         <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
           <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
-          {model && <span className="ml-auto min-w-0 truncate">{model.name}</span>}
+          {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
+          {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
         </div>
         {model && levels.length > 0 &&
           levels.map((e) => {

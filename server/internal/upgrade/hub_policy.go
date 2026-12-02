@@ -15,10 +15,11 @@ import (
 //go:embed hub-preflight.json
 var publishedHubPolicy []byte
 
-// PublishedHubPolicy is the release's explicit requirements. An empty declaration is omitted from the manifest.
+// PublishedHubPolicy is the release's explicit requirements. A format-only declaration also opts in to
+// proving write compatibility after a database cutover without declaring another migration.
 func PublishedHubPolicy() (json.RawMessage, error) {
 	p, err := ParseHubPolicy(publishedHubPolicy)
-	if err != nil || p.Empty() {
+	if err != nil || !p.Declared() {
 		return nil, err
 	}
 	if err := p.checkMigrations(HubMigrationRegistry()); err != nil {
@@ -96,6 +97,9 @@ func ParseHubPolicy(raw []byte) (HubPolicy, error) {
 	}
 	return p, nil
 }
+
+// Declared reports whether the release opted in to the candidate preflight protocol.
+func (p HubPolicy) Declared() bool { return p.rules.Format == preflightFormat }
 
 func (p HubPolicy) Empty() bool {
 	return p.rules.HubFrom == 0 && p.rules.ManagerFrom == 0 && !p.ReadsExtensions() && !p.ReadsClients() && len(p.rules.Retired) == 0 && len(p.rules.Config) == 0

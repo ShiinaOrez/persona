@@ -154,6 +154,8 @@ type Node struct {
 	externalStarts externalStarts
 	// startOps tracks in-flight and completed op_ids for new-Agent starts (start_op.go, #10674).
 	startOps startOpLog
+	// workspaceStarts serializes concurrent exclusive task starts per normalized workspace directory (#21106).
+	workspaceStarts workspaceStartGuard
 
 	hosts    *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
 	eng      engineState    // which engine, and its change stream (engine.go)
@@ -1026,6 +1028,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		CreationID              string             `json:"creation_id"`
 		Incarnation             string             `json:"incarnation"`
 		OpID                    string             `json:"op_id"`
+		ExclusiveWorkspace      bool               `json:"exclusive_workspace"`
 		CodexEffortFallback     string             `json:"codex_effort_fallback"`
 		TaskTerminalToken       string             `json:"task_terminal_token"`
 		Cwd                     string             `json:"cwd"`
@@ -1982,6 +1985,18 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				}
 				finishOp(sess)
 			}()
+		}
+		if p.ResumeSessionID == "" && (p.ExclusiveWorkspace || backendLaunchFrom(ctx) != nil) && strings.TrimSpace(p.Cwd) != "" {
+			releaseWS, ok := n.beginWorkspaceStart(p.Cwd)
+			if !ok {
+				return nil, refusal(proto.CodeWorkspaceStartInFlight, "Another task session is already starting in this workspace.", map[string]any{"retryable": true})
+			}
+			defer releaseWS()
+			if p.ExclusiveWorkspace {
+				if existing, active := n.liveSessionInWorkspace(p.Cwd); active {
+					return nil, refusal(proto.CodeWorkspaceSessionActive, "A live session is already running in this workspace.", map[string]any{"session_id": existing.SessionID})
+				}
+			}
 		}
 		if subagentStart {
 			parentSID := strings.TrimSpace(p.ParentSessionID)

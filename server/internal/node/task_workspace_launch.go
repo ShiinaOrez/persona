@@ -110,6 +110,9 @@ func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.
 			if saveErr := e.save(); saveErr != nil {
 				return nil, saveErr
 			}
+			if isPreservedStartRefusal(err) {
+				return nil, err
+			}
 			return problem("engine_start_failed")
 		}
 		if j.Launch != nil {
@@ -169,7 +172,22 @@ func (e *workspaceExecutor) rejectLaunch(id string, closed bool) error {
 	return nil
 }
 
+// isPreservedStartRefusal reports coded start refusals whose user-facing reason
+// should reach the hub card intact instead of being replaced with generic engine_start_failed (#21106).
+func isPreservedStartRefusal(err error) bool {
+	switch rpcCode(err) {
+	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible,
+		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Reconcile the exact identity named before dispatch or returned by the engine.
+// When an engine assigns its own session ID after dispatch (for example, Antigravity
+// ACP) and the start RPC timed out before returning it, a unique live runtime session
+// running in this dedicated task workspace root is reconciled to the launch receipt (#21106).
 func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 	l := e.journal.Launch
 	id := l.SessionID
@@ -177,6 +195,32 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 		id = l.ExpectedSessionID
 	}
 	if id == "" {
+		if !l.TaskDispatch {
+			return nil
+		}
+		var match *proto.Session
+		for _, row := range e.n.sessionList(ctx, true) {
+			if row.Assistant || row.Starting || row.Archived || row.StartError != "" || row.Cwd != e.journal.Plan.RootPath {
+				continue
+			}
+			if row.SourceKind != proto.SourceRuntime && !row.StartedByPersona {
+				continue
+			}
+			switch row.Status {
+			case proto.StatusWorking, proto.StatusIdle, proto.StatusBlocked, proto.StatusDone:
+				if match != nil {
+					return nil // ambiguous: stay fail-closed
+				}
+				cp := row
+				match = &cp
+			}
+		}
+		if match != nil && match.SessionID != "" {
+			if e.recordLaunchSession(match.SessionID) != nil {
+				return nil
+			}
+			return match
+		}
 		return nil
 	}
 	for _, row := range e.n.sessionList(ctx, true) {

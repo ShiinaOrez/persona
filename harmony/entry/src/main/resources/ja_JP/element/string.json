@@ -11881,8 +11881,12 @@
       "value": "ホーム画面ウィジェット"
     },
     {
+      "name": "xiaoyi_widget_card_title",
+      "value": "Fleet Pulse ウィジェット"
+    },
+    {
       "name": "xiaoyi_pin_widget_action",
-      "value": "Fleet Pulse ウィジェットを追加"
+      "value": "ホーム画面に追加"
     },
     {
       "name": "xiaoyi_pin_widget_note",

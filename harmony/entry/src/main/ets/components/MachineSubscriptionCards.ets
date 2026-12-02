@@ -193,10 +193,21 @@ export struct MachineSubscriptionCards {
       .accessibilityText([a.name,w.label,w.model,words('used',String(Math.round(w.percent))+'%'),Number.isFinite(w.protection) ? words('protect',String(Math.round(w.protection))) : '',
         this.state(w,a) ? words(this.state(w,a)) : '',resetLabel(w.reset,this.now,this.locale())].filter((v:string)=>!!v).join(', '))
   }
-  @Builder account(a:SubscriptionAccount) {
+  private accountCountLabel(count:number):string {
+    const raw=words('account_count',String(count));
+    if (count===1 && /\b1\s+accounts\b/i.test(raw)) return raw.replace(/\b1\s+accounts\b/i,'1 account');
+    return raw;
+  }
+  private matchesProviderName(a:SubscriptionAccount,providerTitle:string):boolean {
+    return a.name.trim().toLowerCase()===providerTitle.trim().toLowerCase();
+  }
+  private hasAccountMeta(a:SubscriptionAccount,showNameRow:boolean):boolean {
+    return showNameRow || !!this.note(a) || ['error','failed','unreachable','rejected'].includes(a.problem);
+  }
+  @Builder account(a:SubscriptionAccount,showNameRow:boolean=true) {
     Column({space:8}) {
-      Column({space:2}) {
-        Row({space:8}) {Text(a.name).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.ink).fontWeight(600).maxLines(1).layoutWeight(1);this.small(this.age(a),Colors.secondary)}.width('100%')
+      if (this.hasAccountMeta(a,showNameRow)) Column({space:2}) {
+        if (showNameRow) Row({space:8}) {Text(a.name).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.ink).fontWeight(600).maxLines(1).layoutWeight(1);this.small(this.age(a),Colors.secondary)}.width('100%')
         if (this.note(a)) Text(this.note(a)).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.secondary).maxLines(1)
           .accessibilityText(!this.sources(a) ? this.note(a) : a.plan ? words('source_plan',a.plan,this.sources(a,'、')) : words('source_named',this.sources(a,'、')))
         if (['error','failed','unreachable','rejected'].includes(a.problem)) Text(words(a.problem)).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontColor(Colors.working)
@@ -208,11 +219,12 @@ export struct MachineSubscriptionCards {
     Column({space:12}) {
       Row({space:8}) {
         Text(usageProviderTitle(g.provider,words('other'))).fontSize(Tokens.typeSize('sectionHeader', this.isCompact)).minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader')).fontWeight(600).fontColor(Colors.ink).maxLines(1)
-        this.small(words('account_count',String(g.accounts.length)),Colors.secondary);Blank().layoutWeight(1);this.small(sampleAge(g.sampled,this.now),Colors.tertiary)
+        this.small(this.accountCountLabel(g.accounts.length),Colors.secondary);Blank().layoutWeight(1)
+        this.small(g.accounts.length===1 && this.matchesProviderName(g.accounts[0],usageProviderTitle(g.provider,words('other'))) && g.accounts[0].outdated(this.now) ? this.age(g.accounts[0]) : sampleAge(g.sampled,this.now),Colors.tertiary)
       }.width('100%').accessibilityGroup(true)
       ForEach(g.accounts,(a:SubscriptionAccount,index:number)=>{
         if (index>0) Divider().color(Colors.divider).strokeWidth(0.5)
-        this.account(a)
+        this.account(a,!(g.accounts.length===1 && this.matchesProviderName(a,usageProviderTitle(g.provider,words('other')))))
       },(a:SubscriptionAccount)=>a.id)
       if (g.accounts.some((a:SubscriptionAccount)=>Number.isFinite(a.planReset(300,this.now)) || Number.isFinite(a.planReset(10080,this.now)))) {
         Divider().color(Colors.divider).strokeWidth(0.5)

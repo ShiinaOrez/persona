@@ -168,6 +168,8 @@ type Service struct {
 	leaderStarts atomic.Int64
 	// mcpChanges wakes tool discovery when task membership or leader rights change.
 	mcpChanges mcpToolChanges
+	// toolNodeWait overrides default per-method tool node timeouts in tests (tool_node_wait.go).
+	toolNodeWait map[string]time.Duration
 	// ext is the extensions' tools in this process (extensions.go SetExtensions); nil: none (tests).
 	ext ExtensionTools
 	// trackKindsExt supplies declarative domain-space kinds from enabled extensions.
@@ -259,7 +261,7 @@ type Service struct {
 	backlogHintNow func() time.Time
 	backlogHints   backlogHintBook
 	// driftCheckNow is the clock stage drift checks read (supervise_drift.go; nil: time.Now, tests set it).
-	driftCheckNow   func() time.Time
+	driftCheckNow    func() time.Time
 	driftCheckModel  driftChatModel // nil: resolves direct-API inbox.triage via purpose circuit; tests can override.
 	driftChecks      driftCheckBook
 	toneAdaptModel   outboundToneChatModel // nil: resolves direct-API inbox.triage via purpose circuit; tests can override.
@@ -1021,7 +1023,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			}
 		}
 	}
-	cctx, cancel, bounded := toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
+	cctx, cancel, bounded := s.toolNodeContext(ctx, method) // a model's tool waits for a silent node only so long (tool_node_wait.go)
 	res, err := s.callDevice(cctx, p)
 	if bounded && err != nil && ctx.Err() == nil && errors.Is(context.Cause(cctx), errNodeSilent) {
 		err = s.nodeSilent(device, method, err)

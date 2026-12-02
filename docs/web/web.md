@@ -2996,7 +2996,8 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   Follow model configuration stays first where supported. Below it are up to three distinct saved setups, favorites
   first then recent, labeled with launcher and model and preserving their saved effort/speed; a pick is one action.
   Every launcher has a disclosure row in one scrollable list: full name, Agent kind, known default model, model count
-  (catalog entries except the synthetic New Agent Default row, a model's thinking levels counted once), Current/configured
+  (catalog entries except a provider's Default row, New Agent's or Claude Code's `default` entry, a model's thinking
+  levels counted once), Current/configured
   Default, known weekly quota and supplied health or unavailable reason. The launcher the chat runs on keeps its name,
   "Current", quota and reason, but not the "Agent kind · model · N models" line: its model is already on the pill, in the
   header and lit in its list (#12315). A row's name has a tooltip only when it is cut short. Only the current launcher starts expanded; with no current launcher all start
@@ -3058,6 +3059,26 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   no versioned line has two rows; series headers activate once at least two series appear or a versioned line has older
   versions. Why: grouping by series avoids header clutter across gateways and Antigravity while still keeping older
   versions one tap away under "More models" / "Earlier versions" (2026-11-17, updated #16792).
+- **Claude Code's default entry says what it runs** (`lib/model-panel.ts` `followDefaultRow`, `lib/session-models.ts`
+  `defaultRunsName`): in an Agent's and a Persona chat's panels, the `default` entry Claude Code's /model menu calls
+  "Default (recommended)" reads as New Agent's Default row (#18970): **Follow launcher default**, its second line the
+  model a start with no model runs ("Opus 5.5", the list's name for it, else a short form of the ID such as
+  `opus 5.5`), then the list's description while the entry itself is what runs, without naming that model twice; the
+  line shows in the columns too, and the effort column's header names the model. Where a launcher's own settings fix
+  a model, the node marks that model's row default and the entry keeps only what it resolves to: the line names the
+  model the settings fix, which the node says a start with no model override runs (`/model default` in a running
+  Agent is Claude Code's to resolve), and leaves out the entry's own description. A launcher that fixes its own
+  `--model` names that model. In a Persona chat whose default (the Model configuration purpose the chat runs on, the
+  one its pill follows) names a model on that launcher, a pick of its entry sends no model and the hub runs that one
+  (`lib/assistant-models.ts` `followedModel`): the entry reads **Follow Model settings** with that model on its second
+  line. The row is no model of its own: no ID line, its own engine alone in its flyout, left out of a launcher's model
+  count; the launcher's summary names the same model. The default view's "Auto:" line names the model it runs rather
+  than the label, and so does a Persona chat's strip while the chat follows a default (as its pill does); a pick of the
+  entry reads "Picked for this chat · Claude Code · Follow launcher default". The pills name that model too wherever
+  the list says it, rather than "Default (recommended)": an Agent's before its model is reported and while a switch to
+  another launcher with no model picked waits, a Persona chat's after a pick of the entry. Web only: Apple and Android
+  still list the entry as "Default (recommended)". Why: "Default (recommended)" said nothing about the model it
+  starts, and in the columns not even its description showed.
 - **Context below the composer** (#5056): `ContextMeter` sits in the right-aligned usage row below the composer card.
   The visible label and fill show the used share at every width (#9155). The popover still shows the remaining share and
   token counts. Unknown context mounts no meter.
@@ -3403,7 +3424,9 @@ and Android follow in #5117.
   is on.
 - **Providers** (`lib/new-agent-panel.ts`): the chosen computer's launchers in the hub's order (`GET
   /machines/{mid}/launchers`), by display name, the startup ID small and monospace beside the group's name and in the
-  rail cell's tooltip (#5029). Each group begins with **Default** ("Default: Opus 5.5"), which sends no
+  rail cell's tooltip (#5029). Each group begins with its Default row, **Follow launcher default** (**Follow Agents
+  setting** where Model settings' model runs on it, #18970) with the model it runs on its second line ("Opus 5.5"; where
+  the launcher's own settings fix a model, that model, never Claude Code's "Default (recommended)"), which sends no
   model (Model settings' model on their launcher, else the launcher's own), then the models its agent lists (`GET
   …/launchers/{name}/models`, kept for the page's life with the chat's lists in `lib/session-models.ts`: the one that runs
   is read again once per opening of the sheet, every other one when the panel opens, at most three at a time; a launcher

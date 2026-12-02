@@ -119,6 +119,7 @@ export struct MarkdownText {
   @Param profileReading: boolean = false;
   @Param dockPlan: boolean = false;
   @Param paragraphLineSpacingEm: number = 0.26;
+  @Param maxReadingScale: number = 3.0;
   @Param forceTheme: 'auto' | 'light' | 'dark' = 'auto';
   @Event onLink: (url: string) => void = (_url: string) => {};
   @Event onSelectionChange: (selected: boolean) => void = (_selected: boolean) => {};
@@ -245,7 +246,8 @@ export struct MarkdownText {
   }
 
   private readingPoints(size: number): number {
-    const scale = nativeEnvironment.fontScale;
+    const rawScale = nativeEnvironment.fontScale;
+    const scale = this.dockPlan ? Math.min(1.65, rawScale) : rawScale;
     // MarkdownUI uses a metric relative to body: 17 points at standard type and 48 at AX5.
     const readingScale = scale <= 1 ? scale : 1 + (scale - 1) * (48 / 17 - 1) / (3.2 - 1);
     return size * readingScale;
@@ -357,9 +359,9 @@ export struct MarkdownText {
   }
   private effectiveInlineCodeBg(): ResourceColor {
     if (this.recapProse) return Color.Transparent;
-    if (this.forceTheme === 'light') return Colors.exportCardLightBorder;
-    if (this.forceTheme === 'dark') return Colors.exportCardDarkBorder;
-    return this.chatReply ? Colors.hairlineGlass : this.codeFill;
+    if (this.forceTheme === 'light') return Colors.exportCardLightPress;
+    if (this.forceTheme === 'dark') return Colors.exportCardDarkPress;
+    return this.chatReply ? Colors.pressOverlay : this.codeFill;
   }
 
   private headingSize(level: number): number {
@@ -397,7 +399,8 @@ export struct MarkdownText {
     if (this.recapReading) return this.readingFont(base);
     const raw = this.environment.fontScale;
     const scale = Number.isFinite(raw) && raw > 0 ? raw : 1;
-    const clamped = Math.max(Tokens.typeMinScale('inlineCode'), Math.min(Tokens.typeMaxScale('inlineCode'), scale));
+    const maxScale = Math.min(Tokens.typeMaxScale('inlineCode'), this.textRoleMaxScale(0, false));
+    const clamped = Math.max(Tokens.typeMinScale('inlineCode'), Math.min(maxScale, scale));
     return String(Math.round(base * clamped * 10) / 10) + 'vp';
   }
 
@@ -432,20 +435,23 @@ export struct MarkdownText {
 
   private textRoleMaxScale(headingLevel: number, isTableCell: boolean): number {
     if (this.recapReading || this.fixedType) return 1;
+    const readingCap = (typeof this.maxReadingScale === 'number' && Number.isFinite(this.maxReadingScale) && this.maxReadingScale > 0)
+      ? Math.min(Tokens.typeMaxScale('bodyReading'), this.maxReadingScale)
+      : Tokens.typeMaxScale('bodyReading');
     if (headingLevel > 0) {
       if (this.chatReply || this.compactHeadings) {
-        if (headingLevel <= 1) return Tokens.typeMaxScale('pageTitle');
-        if (headingLevel === 2) return 1.30;
-        if (headingLevel === 3) return Tokens.typeMaxScale('cardTitle');
-        return 1.35;
+        if (headingLevel <= 1) return Math.min(readingCap, 2.65);
+        if (headingLevel === 2) return Math.min(readingCap, 2.75);
+        if (headingLevel === 3) return Math.min(readingCap, 3.00);
+        return Math.min(readingCap, 2.60);
       }
-      if (headingLevel <= 1) return Tokens.typeMaxScale('largeTitle');
-      if (headingLevel === 2) return Tokens.typeMaxScale('display');
-      if (headingLevel === 3) return Tokens.typeMaxScale('pageTitle');
-      return Tokens.typeMaxScale('cardTitle');
+      if (headingLevel <= 1) return Math.min(readingCap, 2.65);
+      if (headingLevel === 2) return Math.min(readingCap, 2.75);
+      if (headingLevel === 3) return Math.min(readingCap, 2.85);
+      return Math.min(readingCap, 2.60);
     }
-    if (isTableCell) return Tokens.typeMaxScale('secondary');
-    return Tokens.typeMaxScale('bodyReading');
+    if (isTableCell) return Math.min(readingCap, 1.85);
+    return readingCap;
   }
 
   private textRoleLineHeight(size: number, readingBody: boolean, spacingEm: number, nodes: MarkdownInline[], promptBody: boolean,
@@ -457,26 +463,28 @@ export struct MarkdownText {
       return this.inlineLineHeight(size, readingBody, spacingEm, nodes, promptBody);
     }
     const compact = this.environment.isCompactSlab;
-    const scale = this.environment.fontScale;
     if (this.fixedType) {
       if (headingLevel > 0) return String(Math.round(this.headingSize(headingLevel) * 1.28 * 10) / 10) + 'vp';
       if (isTableCell) return '19vp';
       return Tokens.typeLineHeightVp('secondary', 1, false);
     }
     if (headingLevel > 0) {
-      if (this.chatReply || this.compactHeadings) {
-        if (headingLevel <= 1) return Tokens.typeLineHeightVp('pageTitle', scale, compact);
-        if (headingLevel === 2) return this.scaledLineHeightVp(compact ? 17.5 : 19, 1.28, 0.88, 1.30);
-        if (headingLevel === 3) return Tokens.typeLineHeightVp('cardTitle', scale, compact);
-        return this.scaledLineHeightVp(compact ? 15 : 15.5, 1.35, 0.90, 1.35);
-      }
       const hSize = this.headingSize(headingLevel);
-      return this.scaledLineHeightVp(hSize, 1.24, Tokens.typeMinScaleFor(hSize), this.textRoleMaxScale(headingLevel, false));
+      const minS = (this.chatReply || this.compactHeadings)
+        ? (headingLevel <= 1 ? Tokens.typeMinScale('pageTitle') : headingLevel === 2 ? 0.88 : headingLevel === 3 ? Tokens.typeMinScale('cardTitle') : 0.90)
+        : Tokens.typeMinScaleFor(hSize);
+      const maxS = this.textRoleMaxScale(headingLevel, false);
+      const ratio = (this.chatReply || this.compactHeadings)
+        ? (headingLevel <= 1 ? 1.26 : headingLevel === 2 ? 1.28 : headingLevel === 3 ? 1.32 : 1.35)
+        : 1.24;
+      return this.scaledLineHeightVp(hSize, ratio, minS, maxS);
     }
     if (isTableCell) {
-      return this.scaledLineHeightVp(compact ? 14 : 14.5, 1.38, Tokens.typeMinScale('secondary'), Tokens.typeMaxScale('secondary'));
+      return this.scaledLineHeightVp(compact ? 14 : 14.5, 1.38, Tokens.typeMinScale('secondary'), this.textRoleMaxScale(0, true));
     }
-    return this.chatReply ? Tokens.typeLineHeightVp('bodyReading', scale, compact) : undefined;
+    return this.chatReply
+      ? this.scaledLineHeightVp(Tokens.typeSize('bodyReading', compact), Tokens.typeLineHeightRatio('bodyReading'), Tokens.typeMinScale('bodyReading'), this.textRoleMaxScale(0, false))
+      : undefined;
   }
 
   private isCodeWrapped(key: string): boolean {
@@ -527,7 +535,7 @@ export struct MarkdownText {
     if (this.fixedType) return base;
     const raw = this.environment.fontScale;
     const scale = Number.isFinite(raw) && raw > 0 ? raw : 1;
-    return base * Math.max(Tokens.typeMinScale('secondary'), Math.min(Tokens.typeMaxScale('secondary'), scale));
+    return base * Math.max(Tokens.typeMinScale('secondary'), Math.min(this.textRoleMaxScale(0, true), scale));
   }
 
   private tableFit(table: MarkdownBlock): TableFitPlan {
@@ -653,6 +661,7 @@ export struct MarkdownText {
       .fontColor(quiet ? this.effectiveSecondary() : this.effectiveInk()).fontWeight(weight)
       .lineHeight(this.textRoleLineHeight(size, readingBody, lineSpacingEm, nodes, promptBody, headingLevel, isTableCell))
       .lineSpacing(LengthMetrics.vp(this.inlineSpacing(size, lineSpacingEm, readingBody)), { onlyBetweenLines: true })
+      .fontFeature(isTableCell ? Tokens.tabularNumerals : Tokens.proportionalNumerals)
       .textAlign(alignment).wordBreak(breakAll ? WordBreak.BREAK_ALL : WordBreak.BREAK_WORD)
       .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
       .onTextSelectionChange((start: number, end: number) => {
@@ -694,12 +703,13 @@ export struct MarkdownText {
 
   @Builder rightEdgeFade(fadeStart: ResourceColor, fadeEnd: ResourceColor) {
     Row()
-      .width(16)
+      .width(28)
       .height('100%')
       .linearGradient({
         direction: GradientDirection.Right,
         colors: [
           [fadeStart, 0],
+          [fadeEnd, 0.82],
           [fadeEnd, 1]
         ]
       })
@@ -719,15 +729,11 @@ export struct MarkdownText {
           .fontSize(this.fixedType ? Tokens.cappedFontVp('badge', 1, false) : Tokens.typeSize('badge', this.environment.isCompactSlab))
           .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('badge'))
           .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('badge'))
-          .fontWeight(FontWeight.Bold)
+          .fontWeight(FontWeight.Medium)
           .letterSpacing(0.6)
-          .fontColor(this.effectiveLink())
+          .fontColor(this.effectiveSecondary())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 7, right: 7, top: 2.5, bottom: 2.5 })
-          .backgroundColor(this.effectivePressOverlay())
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: this.effectiveCardBorder(), radius: Tokens.radiusBadge })
-          .borderRadius(Tokens.radiusBadge)
         if (metrics.lineCount > 0) {
           Text(formatCodeLineCount(metrics.lineCount))
             .fontFamily('monospace')
@@ -757,10 +763,10 @@ export struct MarkdownText {
           .padding({ left: 9, right: 9, top: 4, bottom: 4 })
           .backgroundColor(this.isCodeWrapped(blockKey)
             ? this.effectiveSelection()
-            : this.effectivePressOverlay())
+            : Color.Transparent)
           .border({
-            width: PhoneStyle.surfaceEdgeWidth(0.5),
-            color: this.isCodeWrapped(blockKey) ? this.effectiveLink() : this.effectiveCardBorder(),
+            width: this.isCodeWrapped(blockKey) ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
+            color: this.isCodeWrapped(blockKey) ? this.effectiveLink() : Color.Transparent,
             radius: Tokens.radiusCapsule
           })
           .responseRegion({ x: -4, y: -9, width: 68, height: Tokens.controlBar })
@@ -787,12 +793,12 @@ export struct MarkdownText {
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           .backgroundColor(this.copiedCodeKey === blockKey
             ? this.effectiveUnreadWash()
-            : this.effectivePressOverlay())
+            : Color.Transparent)
           .border({
-            width: this.copiedCodeKey === blockKey ? 0.5 : PhoneStyle.surfaceEdgeWidth(0.5),
+            width: this.copiedCodeKey === blockKey ? 0.5 : 0,
             color: this.copiedCodeKey === blockKey
               ? this.effectivePositive()
-              : this.effectiveCardBorder(),
+              : Color.Transparent,
             radius: Tokens.radiusCapsule
           })
           .responseRegion({ x: -6, y: -9, width: 76, height: Tokens.controlBar })
@@ -877,15 +883,15 @@ export struct MarkdownText {
           (this.chatReply || this.compactHeadings) ? (block.level <= 2 ? FontWeight.Bold : 600) : FontWeight.Bold,
           TextAlign.Start, false, quoted || ((this.chatReply || this.compactHeadings) && block.level >= 4), false, false, quoted, block.level)
       }.alignItems(HorizontalAlign.Start).width(this.fitContent ? undefined : '100%')
-        .padding({ top: (this.chatReply || this.compactHeadings) && !first ? (block.level === 1 ? 8 : 4) : 0 })
+        .padding({ top: (this.chatReply || this.compactHeadings) && !first ? (block.level <= 1 ? 14 : block.level === 2 ? 12 : 10) : 0 })
     } else if (block.kind === 'code') {
       this.codeBlockCard(block, blockKey || 'code')
     } else if (block.kind === 'raw') {
       Text(block.text)
         .fontSize(this.fixedType ? Tokens.cappedFontVp('secondary', 1, false) : Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
         .minFontScale(this.fixedType ? 1 : Tokens.typeMinScale('bodyReading'))
-        .maxFontScale(this.fixedType ? 1 : Tokens.typeMaxScale('bodyReading'))
-        .lineHeight(this.fixedType ? Tokens.typeLineHeightVp('secondary', 1, false) : Tokens.typeLineHeightVp('bodyReading', this.environment.fontScale, this.environment.isCompactSlab))
+        .maxFontScale(this.fixedType ? 1 : this.textRoleMaxScale(0, false))
+        .lineHeight(this.fixedType ? Tokens.typeLineHeightVp('secondary', 1, false) : this.textRoleLineHeight(Tokens.body, false, 0.26, [], false, 0, false))
         .fontColor(quoted ? this.effectiveSecondary() : this.effectiveInk()).wordBreak(WordBreak.BREAK_WORD)
         .fontStyle(quoted ? FontStyle.Italic : FontStyle.Normal)
         .copyOption(this.nativeTextSelection && !this.usesSelectionContainer() ? CopyOptions.LocalDevice : CopyOptions.None)
@@ -960,7 +966,7 @@ export struct MarkdownText {
       Text(item.marker)
         .fontSize(this.dockPlan ? this.readingFont(Tokens.body) : this.fixedType ? Tokens.cappedFontVp('secondary', 1, false) : Tokens.typeSize('bodyReading', this.environment.isCompactSlab))
         .minFontScale(this.dockPlan || this.fixedType ? 1 : Tokens.typeMinScale('bodyReading'))
-        .maxFontScale(this.dockPlan || this.fixedType ? 1 : Tokens.typeMaxScale('bodyReading'))
+        .maxFontScale(this.dockPlan || this.fixedType ? 1 : this.textRoleMaxScale(0, false))
         .fontFeature(Tokens.tabularNumerals)
         .fontColor(this.effectiveSecondary())
       Column({ space: Tokens.gap }) {
@@ -977,11 +983,10 @@ export struct MarkdownText {
           .strokeWidth(rowIndex === 1 ? 0.75 : Tokens.divider)
           .color(this.effectiveDivider())
       }
-      Row() {
+      Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
         ForEach(row.cells, (cell: MarkdownInline[], index: number) => this.tableCell(cell, table, index, row.header),
           (cell: MarkdownInline[], index: number) => 'cell.' + String(index) + '.' + markdownTableCellKey(cell))
       }
-        .alignItems(VerticalAlign.Top)
         .backgroundColor(row.header
           ? this.effectiveTableHeader()
           : rowIndex % 2 === 0
@@ -998,6 +1003,7 @@ export struct MarkdownText {
         false, false, false, false, 0, true)
     }
       .width(this.tableCellWidth(table, index))
+      .flexShrink(0)
       .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: 9, bottom: 9 })
       .alignItems(HorizontalAlign.Start)
       .border(index > 0 ? { width: { left: Tokens.divider }, color: this.effectiveDivider() } : { width: 0 })

@@ -760,7 +760,7 @@ func TestRestoredReceiptRecheckRejectsStaleBinding(t *testing.T) {
 }
 
 func TestRestoredReceiptRecheckKeepsDeadline(t *testing.T) {
-	at := time.Now().Add(500 * time.Millisecond)
+	at := time.Now().Add(5 * time.Second)
 	first, f, st, _ := newReceiptWaitFixture(t, at)
 	second := newServiceOn(t, f, st)
 	copyReceiptFixtureTasks(first, second)

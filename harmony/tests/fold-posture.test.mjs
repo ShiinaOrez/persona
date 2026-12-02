@@ -425,7 +425,9 @@ test('wide XiaoYi settings, SettingsDirectory tint, module.json5 window modes, a
 
   assert.match(index, /@Monitor\('environment\.foldStatus',\s*'environment\.foldDisplayMode',\s*'environment\.windowWidthPx',\s*'environment\.windowHeightPx'\)/);
   assert.match(index, /wasTriFold\s*!==\s*isNowTriFold/);
-  assert.match(index, /constraintSize\(\{\s*maxWidth:\s*440\s*\}\)/);
+  const firstRun = readFileSync(new URL('../entry/src/main/ets/components/PhoneFirstRun.ets', import.meta.url), 'utf8');
+  assert.match(index, /if \(!this\.model\.profile\.id\) \{[\s\S]*PhoneFirstRun\(/);
+  assert.match(firstRun, /constraintSize\(\{\s*maxWidth:\s*this\.viewportWidth\s*>=\s*600\s*\?\s*380\s*:\s*360\s*\}\)/);
   assert.match(index, /if \(!this\.wide\(\) \|\| !this\.model\.profile\.id\)[\s\S]*phone_xiaoyi/);
   assert.match(index, /bindSheet\(!this\.model\.profile\.id && this\.phoneSettingsShown/);
 

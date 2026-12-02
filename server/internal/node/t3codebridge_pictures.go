@@ -105,13 +105,18 @@ type t3codeLaunched struct {
 }
 
 // launchPictures starts a thread in project p whose first message is text (may be empty) with pics, as `t3 thread
-// start` would: the project's default model and mode, the message's first line as its title.
-func (b *t3codeBridge) launchPictures(ctx context.Context, p t3codeProject, text string, pics []t3codePicture) (t3codeLaunched, error) {
+// start` would: the provider and model sel (nil: the project's default model), the project's default mode, the
+// message's first line as its title.
+func (b *t3codeBridge) launchPictures(ctx context.Context, p t3codeProject, text string, pics []t3codePicture,
+	sel *t3codeModelSelection) (t3codeLaunched, error) {
 	var launched t3codeLaunched
 	err := b.withPictures(ctx, pics, func(m *t3codeMCP, attachments []map[string]any) error {
 		args := map[string]any{"projectId": p.ID, "title": t3codeLaunchTitle(text), "attachments": attachments}
 		if strings.TrimSpace(text) != "" {
 			args["message"] = text
+		}
+		if sel != nil {
+			args["modelSelection"] = map[string]any{"instanceId": sel.InstanceID, "model": sel.Model}
 		}
 		return m.call(ctx, "t3_thread_launch", args, &launched)
 	})

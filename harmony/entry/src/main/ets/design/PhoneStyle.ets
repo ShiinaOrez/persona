@@ -136,9 +136,15 @@ export struct PhoneIconButton {
 export struct PhoneSectionTitle {
   @Require @Param text: string;
   @Param trailing: string = '';
+  @Local private env: NativeEnvironment = nativeEnvironment;
   build() {
     Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center}) {
-      Text(this.text).fontSize(Tokens.typeSecondary).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeSecondary)).fontWeight(FontWeight.Medium)
+      Text(this.text)
+        .fontSize(Tokens.typeSize('sectionHeader', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.env.fontScale, this.env.isCompactSlab))
+        .fontWeight(600)
         .fontColor(Colors.secondary).flexGrow(1).margin({right:6})
       if (this.trailing) Text(this.trailing).fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
     }.width('100%').padding({ left: 6, right: 6, top: 14, bottom: 7 })
@@ -171,7 +177,11 @@ export struct PhoneSettingsRow {
             .width(40*this.symbolScale).height(28*this.symbolScale).accessibilityLevel('no')
         }
         Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center}) {
-          Text(this.label).fontSize(Tokens.body).minFontScale(Tokens.typeMinScaleFor(Tokens.body)).maxFontScale(Tokens.interfaceFontMaxScale).fontColor(this.insetGrouped ? PhoneStyle.settingsLabel : Colors.ink)
+          Text(this.label)
+            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontColor(this.insetGrouped ? PhoneStyle.settingsLabel : Colors.ink)
             .flexGrow(1).margin({right:4})
           if (this.detail) Text(this.detail).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
         }.layoutWeight(1)

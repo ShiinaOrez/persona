@@ -330,8 +330,10 @@ func TestInboxVisibilityRecheckAfterReservationSave(t *testing.T) {
 
 func TestInboxVisibilityFinalSendUsesFreshConfig(t *testing.T) {
 	h, lark, it := handledHub(t)
+	h.inbox.mu.Lock()
 	it.Source = "lark"
 	it.Lark.FeedID = "synthetic-private"
+	h.inbox.mu.Unlock()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic reply before the final visibility gate"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -358,8 +360,10 @@ func TestInboxVisibilityFinalSendUsesFreshConfig(t *testing.T) {
 
 func TestInboxVisibilityQuarantineKeepsSentAuditWithoutResending(t *testing.T) {
 	h, lark, it := handledHub(t)
+	h.inbox.mu.Lock()
 	it.Source = "lark"
 	it.Lark.FeedID = "synthetic-private"
+	h.inbox.mu.Unlock()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic already-sent reply"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -387,8 +391,10 @@ func TestInboxVisibilityQuarantineKeepsSentAuditWithoutResending(t *testing.T) {
 func TestInboxVisibilityHandedSuggestionUsesFreshConfig(t *testing.T) {
 	h, _, it := handoffHub(t)
 	handOff(t, h, it)
+	h.inbox.mu.Lock()
 	it.Source = "lark"
 	it.Lark.FeedID = "synthetic-private"
+	h.inbox.mu.Unlock()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
 	h.inbox.cfgMu.Lock()
 	h.inbox.cfg = assistantwire.InboxConfig{}

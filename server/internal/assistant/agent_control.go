@@ -57,8 +57,49 @@ func (s *Service) externalSessionRefusal(ctx context.Context, self string, am De
 		(t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t)) {
 		return nil
 	}
+	if self != "" && s.sessionInOwnedTaskWorkspace(ctx, self, am.ID, c) {
+		return nil
+	}
 	return fmt.Errorf("%s on %s is an external runtime session (source_kind=%s) that was not started by Persona and is not assigned to an open task of this conversation. Use agent_read instead",
 		agentLabel(c), am.Name, c.SourceKind)
+}
+
+// sessionInOwnedTaskWorkspace reports whether an unlinked runtime session c is
+// running inside a dedicated task workspace allocated for an open or failed-start
+// to-do owned or supervised by self (#21106). Shared/existing directories never
+// qualify so external user sessions outside Persona-allocated task checkouts
+// stay strictly read-only.
+func (s *Service) sessionInOwnedTaskWorkspace(ctx context.Context, self, machineID string, c proto.Session) bool {
+	if self == "" || c.Assistant || strings.TrimSpace(c.Cwd) == "" {
+		return false
+	}
+	effMachine := s.effectiveBoardMachine(machineID)
+	dirKey := s.taskDirKey(ctx, machineID)
+	wantCwd := dirKey(c.Cwd)
+	if wantCwd == "" {
+		return false
+	}
+	history := s.planHistoryOnce()
+	for _, t := range s.todosOf(ctx, "*") {
+		if t.DoneAt != nil && !t.failedStart() {
+			continue
+		}
+		if t.Origin != self && supervisorOf(t) != self && !s.backgroundSupervises(ctx, self, t) {
+			continue
+		}
+		p, idx, err := s.currentPlanAssignmentIn(ctx, t, history)
+		if err != nil {
+			continue
+		}
+		pt := p.Tasks[idx]
+		if !pt.hasDedicatedTaskWorkspace() || strings.TrimSpace(pt.Cwd) == "" {
+			continue
+		}
+		if s.effectiveBoardMachine(pt.Machine) == effMachine && dirKey(pt.Cwd) == wantCwd {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- agent_interrupt ----

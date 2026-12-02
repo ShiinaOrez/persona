@@ -794,10 +794,40 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// Remember the sessions already there, so a start whose answer never comes back can adopt only the session it
 	// created (the same reconciliation agent_start gets, tools.go): a slow link can leave the node building the tab
-	// after the hub's wait ends (#6540). Its own short bound keeps a slow list out of the start's wait.
-	lctx, lcancel := context.WithTimeout(ctx, agentStartListTimeout)
-	knownIDs := s.knownSessionIDs(lctx, m.ID)
-	lcancel()
+	// after the hub's wait ends (#6540). Capture once per start lifecycle so automatic retries still recognize a late
+	// session created by the first timed-out attempt (#21106). Its own short bound keeps a slow list out of the wait.
+	if t.startAttemptAt.IsZero() {
+		t.startAttemptAt = time.Now().UTC()
+	}
+	knownIDs := t.preStartSessionIDs
+	if knownIDs == nil {
+		lctx, lcancel := context.WithTimeout(ctx, agentStartListTimeout)
+		knownIDs = s.knownSessionIDs(lctx, m.ID)
+		lcancel()
+		t.preStartSessionIDs = knownIDs
+	}
+	// Assign a durable op_id before dispatching session.start so retries and manual task_retry can reconcile via
+	// start.status(op_id) and node-side beginStartOp deduplication (#21106).
+	if _, hasOp := params["op_id"]; !hasOp && t.TodoID != "" {
+		if t.StartOpID == "" {
+			t.StartOpID = "op_" + randomHex(12)
+			if t.planID != "" {
+				pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+				if saveErr := s.patchPlanTask(pctx, t.planID, t.planIndex, func(pt *PlanTask) {
+					if pt.TodoID == t.TodoID && pt.StartOpID == "" {
+						pt.StartOpID = t.StartOpID
+					}
+				}); saveErr != nil {
+					s.logf("task %s: save start_op_id: %v", t.TodoID, saveErr)
+				}
+				pcancel()
+			}
+		}
+		params["op_id"] = t.StartOpID
+	}
+	if t.TodoID != "" && t.hasDedicatedTaskWorkspace() {
+		params["exclusive_workspace"] = true
+	}
 	// Name the session ourselves for a Claude start, so an unanswered start is reconciled by this exact id: two
 	// workspace-none tasks share a directory and would otherwise be able to adopt each other's sessions. Agents that
 	// pick their own ids keep the heuristic fallback with its open-todo exclusion (session_adopt.go).
@@ -895,6 +925,45 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
+		if refusedWith(err, proto.CodeWorkspaceSessionActive) && t.hasDedicatedTaskWorkspace() {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
+			rm, rsid, found, _, _ := s.startedMeanwhile(rctx, *t)
+			rcancel()
+			if found && rsid != "" {
+				s.logf("task %s: workspace already holds late session %s/%s; adopting instead of failing", t.TodoID, rm, rsid)
+				sess, _ := s.session(context.WithoutCancel(ctx), rm, rsid)
+				t.startedAgent = cmp.Or(sess.Agent, fit.snapshot)
+				noteDeferredStart(sess)
+				s.nameAgentTabLater(agentTabNameStart(rm, sess, params["tab_name"].(string), t.Title))
+				return rm, rsid, nil
+			}
+		}
+		if startResultUnknown(err) {
+			if opID := cmp.Or(t.StartOpID, t.HandoffID); opID != "" {
+				qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
+				st, ok := s.queryStartOpStatus(qctx, m.ID, opID)
+				qcancel()
+				if ok {
+					switch st.State {
+					case proto.StartStatusStarted:
+						if rsid := strings.TrimSpace(st.SessionID.String()); rsid != "" {
+							if linked, lok := s.openTodoSessionIDs(context.WithoutCancel(ctx), m.ID); lok && !linked[rsid] {
+								s.logf("task %s: start.status(%s) confirmed session %s/%s; adopting", t.TodoID, opID, m.ID, rsid)
+								sess, _ := s.session(context.WithoutCancel(ctx), m.ID, rsid)
+								t.startedAgent = cmp.Or(sess.Agent, fit.snapshot)
+								noteDeferredStart(sess)
+								s.nameAgentTabLater(agentTabNameStart(m.ID, sess, params["tab_name"].(string), t.Title))
+								return m.ID, rsid, nil
+							}
+						}
+					case proto.StartStatusPending:
+						// The node confirmed the original start is still running; hand back to auto-retry's
+						// start.status wait rather than polling or launching another start (#21106).
+						return "", "", err
+					}
+				}
+			}
+		}
 		if !t.usesPreparedWorkspace() && startResultUnknown(err) {
 			if t.startWithoutReplay() {
 				if expectID != "" {

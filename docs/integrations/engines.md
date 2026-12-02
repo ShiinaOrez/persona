@@ -560,7 +560,23 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
 - **Writing**: a message is `t3 thread send` and a new thread `t3 thread start` (the message on standard input; pictures below), which run with the machine
   owner's authority as T3 Code's own clients do. A session the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which
   would refuse sending to threads in T3 Code's default full-access mode. A new thread goes to the T3 project whose folder is the deepest one holding
-  the chosen directory, with that project's default model and mode; a directory outside every T3 project is refused.
+  the chosen directory, in that project's default mode; a directory outside every T3 project is refused.
+- **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
+  its project's default model, and refuses a start in a project that has none ("Pass modelSelection: the project has no default model").
+  A project made with `t3 project`, the MCP tools or a folder opened in the desktop app has none until the user sets one, so the bridge
+  passes the provider and model itself (`t3 thread start --provider --model`, `t3_thread_launch`'s `modelSelection`), from the launcher,
+  its kind of agent (the node passes `agent_type` to T3 Code's bridge) and the model the start asked for, and from what
+  `orchestrator_capabilities` lists:
+  - the provider is T3 Code's provider instance named as the launcher; else, among the usable ones (enabled, installed, signed in: no
+    constraint listed) of the launcher's kind (Claude Code `claudeAgent`, Codex `codex`, Antigravity `antigravity`, Cursor `cursor`, Pi `pi`,
+    OpenCode `opencode`), the project's default model's instance, else the one named after the driver, else the first listed;
+  - the model is the one picked when that provider offers it (a model it does not offer is logged and left out); else the project's default
+    model when it is that provider's; else the first model T3 Code lists for it, the top of its model picker in the user's order;
+  - a start that names neither a launcher nor a model in a project with a default model leaves both to T3 Code.
+
+  A launcher of a kind T3 Code has no usable provider of (Antigravity turned off, TRAE CLI) is refused with `launcher_kind_missing` (409),
+  naming the providers it can use: at the start, and again at a waiting session's first message, as T3 Code's providers may change
+  between them. Nothing is sent. The thinking effort and the permission mode picked in New Agent are not passed on.
 - **Starting without a first message**: T3 Code starts a thread only with its first message, while the apps' New Agent starts a
   Claude Code session with none and sends what was typed as an ordinary message once the session is there. Such a start opens a
   waiting session of the bridge's own (`t3code-new-<uuid>`, idle and empty, in the project that holds the directory;
@@ -584,7 +600,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
 - **Interrupting and closing**: Stop is `t3_thread_interrupt`, which the session's ceiling allows only for threads at approval-required; a
   thread above it is refused with a line saying to stop it in T3 Code. Closing archives the thread.
 - **Not supported**: answering approvals (T3 Code's MCP tools cannot) and questions in threads above approval-required (both show as Needs
-  you and are answered in T3 Code), changing modes, choosing the model, worktrees, rewinding. The tests run a synthetic MCP server and
+  you and are answered in T3 Code), changing modes, changing a thread's model after it started, worktrees, rewinding. The tests run a synthetic MCP server and
   command line; starts and pictures were also checked against a throwaway T3 Code 0.1.11 server.
 
 ## tmux (approvals only)

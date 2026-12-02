@@ -171,7 +171,7 @@ export struct RuleSuggestionBar {
         }) {
           Button(tr('rule_suggestion_not_now'), { type: ButtonType.Capsule })
             .constraintSize({ minHeight: 34 })
-            .responseRegion(ButtonStyles.touchRegion(34))
+            .responseRegion(ButtonStyles.barTouchRegion(34))
             .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
@@ -188,7 +188,7 @@ export struct RuleSuggestionBar {
 
           Button(tr('rule_suggestion_always'), { type: ButtonType.Capsule })
             .constraintSize({ minHeight: 34 })
-            .responseRegion(ButtonStyles.touchRegion(34))
+            .responseRegion(ButtonStyles.barTouchRegion(34))
             .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))

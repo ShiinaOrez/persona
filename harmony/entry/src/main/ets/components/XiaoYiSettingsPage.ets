@@ -24,24 +24,28 @@ struct XiaoYiInfoRow {
   @Local private env: NativeEnvironment = nativeEnvironment;
 
   build() {
-    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
-      Text(this.label)
-        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('bodyUi'))
-        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-        .fontColor(Colors.ink)
-        .margin({ right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-      Text(this.value)
-        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontFeature(Tokens.tabularNumerals)
-        .fontColor(this.accent || Colors.secondary)
-        .margin({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    Column() {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
+        Text(this.label)
+          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi'))
+          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontColor(Colors.ink)
+          .margin({ right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+        Text(this.value)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontColor(this.accent || Colors.secondary)
+          .margin({ top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+      }
+      .width('100%')
     }
     .width('100%')
+    .justifyContent(FlexAlign.Center)
     .constraintSize({ minHeight: Tokens.controlTouch })
-    .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+    .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceM, bottom: Tokens.spaceM })
     .accessibilityGroup(true)
   }
 }
@@ -341,10 +345,12 @@ export struct XiaoYiSettingsPage {
                       .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
                       .minFontScale(Tokens.typeMinScale('caption'))
                       .maxFontScale(Tokens.typeMaxScale('caption'))
+                      .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
                       .fontColor(Colors.secondary)
                       .width('100%')
                   }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                   Toggle({ type: ToggleType.Switch, isOn: this.suggestionsEnabled })
+                    .selectedColor(Colors.positive)
                     .enabled(!this.savingToggle)
                     .onChange((isOn: boolean) => {
                       if (isOn !== this.suggestionsEnabled) {
@@ -362,6 +368,7 @@ export struct XiaoYiSettingsPage {
                   .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
                   .minFontScale(Tokens.typeMinScale('caption'))
                   .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
                   .fontColor(Colors.secondary)
                   .width('100%')
                   .padding({ left: Tokens.page, right: Tokens.page, bottom: Tokens.inset })
@@ -409,7 +416,7 @@ export struct XiaoYiSettingsPage {
                     .id('settings.xiaoyi.widget.preview')
 
                     Column({ space: Tokens.spaceXxs }) {
-                      Text(tr('xiaoyi_pin_widget_action'))
+                      Text(tr('xiaoyi_widget_card_title'))
                         .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
                         .minFontScale(Tokens.typeMinScale('bodyUi'))
                         .maxFontScale(Tokens.typeMaxScale('bodyUi'))
@@ -419,6 +426,7 @@ export struct XiaoYiSettingsPage {
                         .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
                         .minFontScale(Tokens.typeMinScale('caption'))
                         .maxFontScale(Tokens.typeMaxScale('caption'))
+                        .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
                         .fontColor(Colors.secondary)
                     }
                     .layoutWeight(1)

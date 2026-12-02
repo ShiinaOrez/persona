@@ -1039,6 +1039,7 @@ export struct AssistantCards {
     const below = this.actionBarHeight + Tokens.page + 2 * Tokens.fine;
     const free = Math.max(44,this.mainDockSpace-below-Tokens.gap-(Tokens.gap+1));
     if (this.dockRoom < 680) {
+      if (this.environment && this.environment.fontScale >= 1.30) return free;
       return Math.min(free, Math.min(Math.round(this.dockRoom * 0.44), Math.max(180, free - 156)));
     }
     return Math.min(free,Math.max(this.dockRoom/2,free-72));
@@ -1049,7 +1050,7 @@ export struct AssistantCards {
     const rest=Math.max(0,this.composerHeight)+this.actionBarHeight+20+Tokens.gap*3;
     const free=Math.max(44,this.dockRoom-rest-Tokens.gap-1);
     const compactCap = this.dockRoom < 680
-      ? Math.min(Math.round(this.dockRoom * 0.44), Math.max(180, free - 156))
+      ? ((this.environment && this.environment.fontScale >= 1.30) ? free : Math.min(Math.round(this.dockRoom * 0.44), Math.max(180, free - 156)))
       : Math.max(this.dockRoom / 2, free - 72);
     const fallback=this.environment.keyboardHeightPx>0 ? free : Math.min(free,compactCap);
     if (this.environment.keyboardHeightPx>0) return fallback;
