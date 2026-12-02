@@ -1,14 +1,16 @@
 // The review meeting's call page (#19127; docs/assistant/weekly-review.md "On the web"): the presenter on the page
 // Persona is on, turning with it, and under it the call's bar: its name and clock, the last line said, Mute and Hang Up.
 // A tap on the arrows or dots turns the page, cutting what is being said; the walk goes on from there. The call ends
-// when the walk does, on Hang Up, on leaving the page, or at its time (Persona says so first), and the hub hears how it
-// went (`POST …/calls/{id}/state` `ended` with its seconds and transcript). Then the review shows as it is.
+// when the walk does, on Hang Up, on leaving the page, at its time (Persona says so first), or when another of the
+// owner's devices ends it (the live_calls message names it, #21320), and the hub hears how it went
+// (`POST …/calls/{id}/state` `ended` with its seconds and transcript). Then the review shows as it is.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { api } from "../../lib/api";
 import { navigate } from "../../lib/router";
+import { onHubEvent } from "../../lib/store";
 import type { WeeklyReview } from "../../lib/weekly-review-wire";
-import { cx, useNow } from "../../ui/atoms";
+import { cx, toast, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { reviewPath } from "./api";
 import { forgetReviewCall, type ReviewCall as Call } from "./call";
@@ -85,6 +87,18 @@ export function ReviewCall({ review, call, onToggleSidebar }: { review: WeeklyRe
       navigate(reviewPath(review.id));
     });
   }, [timeUp, walk, voice, review.id]);
+
+  // another of the owner's devices asked this call to end (the calls going on now, #21320): it hangs up at once
+  useEffect(
+    () =>
+      onHubEvent("live_calls", (m) => {
+        if (!Array.isArray(m.end) || !m.end.includes(call.id) || over.current) return;
+        endCall.current();
+        toast(t("weekly-review.call_ended_elsewhere"));
+        navigate(reviewPath(review.id));
+      }),
+    [call.id, review.id],
+  );
 
   const hangUp = () => {
     endCall.current();

@@ -103,7 +103,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			(sess.Status != prev || sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt)) &&
 			s.takeTaskAnswerRetry(machine, sess.SessionID):
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
-			s.inOrder(func() { s.afterSettle(context.Background(), s.taskTurnSettled, ref.MachineID, ref.SessionID) })
+			s.inOrder(func() { s.scheduleTaskTurnSettle(context.Background(), ref.MachineID, ref.SessionID) })
 		}
 		// Register inline persona-view blocks when an assistant session advances without a normal turn-end settle:
 		//   - stopped -> stopped (for example an unexported runtime turn flushing final persisted item ids), or

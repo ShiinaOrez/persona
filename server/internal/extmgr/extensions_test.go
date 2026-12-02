@@ -120,6 +120,10 @@ func TestMain(m *testing.M) {
 		serveOffloadExtensionForTest()
 		return
 	}
+	if os.Getenv("PERSONA_TEST_PLUGIN") == "codeintel" { // code_intelligence_test.go
+		serveCodeIntelExtensionForTest()
+		return
+	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "cloud" { // extension_cloud_test.go
 		serveCloudExtensionForTest()
 		return

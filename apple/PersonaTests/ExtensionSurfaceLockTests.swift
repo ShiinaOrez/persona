@@ -82,7 +82,7 @@ struct ExtensionSurfaceLockTests {
             return { events.withLock { $0.append(watchIntakeLockIsFree(root) ? "end,unlocked" : "end,LOCKED") } }
         })
 
-        try store.transaction { _ in
+        try store.withIntakeFile { _ in
             events.withLock { $0.append(watchIntakeLockIsFree(root) ? "tx,UNLOCKED" : "tx,locked") }
         }
         #expect(events.withLock { $0 } == ["begin,unlocked", "tx,locked", "end,unlocked"])
@@ -91,7 +91,7 @@ struct ExtensionSurfaceLockTests {
         let before = try Data(contentsOf: snapshotURL)
         let denied = WatchIntakeStore(root: root, lease: { nil })
         #expect(throws: CancellationError.self) {
-            try denied.transaction { values in
+            try denied.withIntakeFile { values in
                 values["unexpected"] = WatchIntakeRecord(generation: UUID(), requestedAt: .now)
             }
         }

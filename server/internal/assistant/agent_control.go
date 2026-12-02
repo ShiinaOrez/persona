@@ -1457,11 +1457,12 @@ func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind,
 		s.signal(g)
 	}
 	progress := TaskProgress{Kind: effectiveKind, Step: step, Steps: steps, Text: clip(oneLine(text), 200), At: now.UTC(),
-		machine: machine, session: session}
+		machine: s.canonical(machine), session: session}
 	if text != progress.Text {
 		progress.Detail = text
 	}
-	if s.noteProgress(ctx, t.ID, progress) {
+	noted := s.noteProgress(ctx, t.ID, progress)
+	if noted {
 		s.goReportLine(t, progress.At, effectiveKind, text) // off the tool call: it answers right away
 	}
 	if !current.hasTaskRuntime() {
@@ -1478,6 +1479,9 @@ func (s *Service) reportNow(ctx context.Context, t Todo, machine, session, kind,
 	s.logf("task %s: %s reports %s", t.ID, short(session), effectiveKind)
 	if done {
 		s.goRecordWorkerReport(ctx, t, machine, session, text, evidence, now)
+		if noted {
+			s.acceleratePendingTaskSettle(ctx, machine, session)
+		}
 	}
 	if subagentDone {
 		return "Noted as subagent progress for your supervisor (the primary agent is still active on this task).", nil

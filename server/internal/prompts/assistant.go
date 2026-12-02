@@ -366,6 +366,8 @@ type SnapshotTier struct {
 
 // Snapshot is the live context a starting assistant gets in its system prompt.
 type Snapshot struct {
+	SourceSyncHeading  string
+	SourceSync         []string
 	ModelProfile       *SnapshotProfile // nil: none in use; always refreshed outside the cached sources
 	DefaultCodingAgent string           // resolved Coding (agent.new) launcher/provider summary for main chat dispatch
 	Now                time.Time        // in the user's zone

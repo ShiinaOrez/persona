@@ -266,9 +266,53 @@ func (f *fakeTodos) DeferredSupervision(context.Context, time.Time) []modapi.Bri
 }
 func (f *fakeTodos) SupervisionBriefed(context.Context, []string, time.Time) {}
 
-type fakeInbox struct{ signals []modapi.BriefInboxSignal }
+type fakeInbox struct {
+	signals    []modapi.BriefInboxSignal
+	sourceSync []string
+}
 
 func (f *fakeInbox) FollowingSignals(context.Context) []modapi.BriefInboxSignal { return f.signals }
+
+func (f *fakeInbox) SourceSyncFacts(context.Context, time.Time, string) []string { return f.sourceSync }
+
+func TestSourceSyncFactsSurviveModelFailure(t *testing.T) {
+	ctx := t.Context()
+	h := newFakeHost(t)
+	const line = "Mail is behind. Open Settings › Inbox Sources."
+	h.inbox.sourceSync = []string{line}
+	if err := (Module{}).Register(h); err != nil {
+		t.Fatal(err)
+	}
+	r := h.facts.Runner
+	now := time.Now().UTC()
+	task := modapi.BriefTaskInfo{ID: "daily", Label: "Daily", Report: true}
+	r.StartReport(ctx, task, now)
+	r.NotStarted(ctx, task, modapi.BriefScheduleRun{RefID: task.ID, Due: now}, false)
+	var notice string
+	for _, item := range h.feed.items {
+		if item.kind == "notice" {
+			raw, err := json.Marshal(item.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body struct{ Text string }
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatal(err)
+			}
+			notice = body.Text
+		}
+	}
+	if !strings.Contains(notice, line) {
+		t.Errorf("existing notice renderer has no fixed facts: %q", notice)
+	}
+	if len(h.delivery.fallbacks) != 1 {
+		t.Fatalf("fallback deliveries = %d, want 1", len(h.delivery.fallbacks))
+	}
+	_, plain, _ := r.RenderCards(h.delivery.fallbacks[0].Facts, "Daily", "", "Model unavailable", "", "")
+	if !strings.Contains(plain, line) {
+		t.Errorf("fallback card omitted fixed facts: %q", plain)
+	}
+}
 
 type fakeLater struct {
 	rows  []modapi.BriefBoardRow

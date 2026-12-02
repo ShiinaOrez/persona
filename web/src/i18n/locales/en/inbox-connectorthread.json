@@ -41,5 +41,8 @@
   "reply_unknown": "Specific message preview unavailable",
   "unknown_sender": "Unknown sender",
   "message_unavailable": "Message unavailable",
-  "no_collected_content": "No collected content is available."
+  "no_collected_content": "No collected content is available.",
+  "image_failed": "Image unavailable",
+  "retry_image": "Retry image",
+  "image_loading": "Loading image…"
 }

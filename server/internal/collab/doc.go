@@ -1,11 +1,18 @@
-// Package collab implements Phase 1 of Persona's two-dimensional multi-agent collaboration architecture (#18605):
+// Package collab implements Persona's two-dimensional multi-agent collaboration architecture (#18605):
 //
 //  1. Virtual collaboration groups projected into the first-class Messages surface (#18109, contributes.messaging
-//     source "collab"), orchestrated per run by Run.policy (linear handoff and chaired roundtable in Phase 1, with
-//     extensible policy kernel hooks for review_panel, debate, and pipeline).
+//     source "collab"), orchestrated per run by Run.policy: linear handoff and chaired roundtable (Phase 1) and the
+//     parallel heterogeneous review panel (Phase 2, Engine.RunReviewPanel with an injected ReviewRunner). debate and
+//     pipeline remain policy kernel stubs.
 //  2. An independent formal organizational and OKR graph (OrgNode, ReportingEdge, Objective, KeyResult) enforcing
 //     single-administrative-parent acyclicity per cycle and linked many-to-many with Groups, assistant.leaders, and
 //     executable todos without implicit chat visibility or automatic task acceptance.
+//
+// The organization / OKR graph (organization, department, direction, team and position nodes, reporting edges,
+// objectives and key results; org.go) is EXPERIMENTAL and FROZEN as of Phase 2: it keeps its Phase 1 behaviour and
+// tests, gains no new kinds or features, and is not part of default work dispatch. Run scheduling, review seats and
+// task routing never read it (org_freeze_test.go holds that), so it cannot turn into a role-splitting layer in front of
+// the Agents that do the work. Unfreezing it needs its own issue and design.
 //
 //persona:layer application
 package collab

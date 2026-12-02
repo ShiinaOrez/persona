@@ -56,7 +56,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			}
 			return s.contextResult(ctx, p, text, "", false)
 		}
-		snapshot = s.contextSnapshot(ctx, s.snapshotScope(ctx, p.SessionID), background, func() string {
+		snapshot = s.contextSnapshotWithSourceSync(ctx, s.snapshotScope(ctx, p.SessionID), background, s.isMain(ctx, p.SessionID), func() string {
 			return s.tierLookup(ctx, p.MachineID, p.SessionID, background)
 		})
 		// The memory extension's standing entries this conversation may use, a section of its own (memory_extension_source.go).
@@ -103,6 +103,9 @@ func (s *Service) directionClearSnapshot(ctx context.Context, machine, session s
 	open, total := s.snapshotOpenTodos(ctx, web)
 	snapshot := prompts.Snapshot{Now: time.Now().In(loc), Zone: loc.String(), NoPhone: true,
 		Tasks: s.snapshotTasksIncludingRecent(ctx, web, false), OpenTodos: open, OpenTodosTotal: total, OpenTodosLoaded: open != nil}
+	if s.isMain(ctx, session) {
+		s.addSourceSyncToSnapshot(ctx, &snapshot)
+	}
 	text := fitSnapshot(scopeSnapshot(snapshot, session))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
 	text = appendSnapshotSection(text, s.leaderRulebooksSection(ctx, machine, session))
@@ -151,6 +154,10 @@ type contextState struct {
 // which tool this one reads the profile's tiers with (tierLookup; asked only when the profile in use has tiers, and
 // nil or "" keeps what each tier is for in the snapshot).
 func (s *Service) contextSnapshot(ctx context.Context, scope string, background bool, lookup func() string) string {
+	return s.contextSnapshotWithSourceSync(ctx, scope, background, false, lookup)
+}
+
+func (s *Service) contextSnapshotWithSourceSync(ctx context.Context, scope string, background, main bool, lookup func() string) string {
 	cs := &s.live
 	cs.mu.Lock()
 	snap, at, took := cs.snap, cs.at, cs.took
@@ -187,6 +194,9 @@ func (s *Service) contextSnapshot(ctx context.Context, scope string, background 
 	}
 	out := *snap
 	out.Now = time.Now().In(s.location(ctx))
+	if main && !background {
+		s.addSourceSyncToSnapshot(ctx, &out)
+	}
 	if out.ModelProfile = s.modelProfileContext(ctx); out.ModelProfile != nil && len(out.ModelProfile.Tiers) > 0 && lookup != nil {
 		out.ModelProfile.Lookup = lookup()
 	}

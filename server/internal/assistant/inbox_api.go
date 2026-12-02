@@ -100,7 +100,7 @@ func (s *Service) inboxRoutes() {
 			if lang == "" {
 				lang = i18n.FromRequest(r)
 			}
-			handoff = s.inboxHandoffOffers(lang)
+			handoff = s.inboxHandoffOffers(r.Context(), &c, lang, r.URL.Query().Get("handoff_conversations") == "all")
 		}
 		apierr.WriteJSON(w, struct {
 			InboxItem

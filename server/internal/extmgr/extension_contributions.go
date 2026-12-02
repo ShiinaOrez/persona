@@ -127,6 +127,9 @@ func (h *Manager) contributionRoutes(api *http.ServeMux) {
 		if point == "text_lookup" {
 			h.textLookupChanged()
 		}
+		if point == codeIntelPoint {
+			h.codeIntelChanged()
+		}
 		d, ok := ps.detailSnapshot(r.Context(), p.Record.ID)
 		if !ok {
 			writeErrCode(w, http.StatusNotFound, "not_found", errors.New("no such extension"))

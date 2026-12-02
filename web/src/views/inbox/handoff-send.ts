@@ -5,11 +5,11 @@
 import { api, ApiError, errorText } from "../../lib/api";
 import { startConversation } from "../../lib/assistant-start";
 import { baseName, sessionTitle, uuid } from "../../lib/format";
-import { agentTarget, handOffSourceKey, recallHandOff, rememberHandOff } from "../../lib/handoff-memory";
-import { handOffToMain, itemKey, itemPath, itemRequest, type InboxItem } from "../../lib/inbox";
-import { HandOffQueue, setTypedAsk, startTarget, typedAsk, type AgentChoice, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
+import { handOffSourceKey, recallHandOff, rememberHandOff, storedConversationPath } from "../../lib/handoff-memory";
+import { handOffToMain, itemKey, itemPath, itemRequest, setDone, type InboxItem } from "../../lib/inbox";
+import { conversationChoices, HandOffQueue, sessionTargetPath, setTypedAsk, startTarget, storedHandOffTarget, typedAsk, type AgentChoice, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
 import { handOffContext, handOffMessage, recordHandOff } from "../../lib/inbox-page";
-import { ownerHeaders } from "../../lib/manager-choice";
+import { otherManager, ownerHeaders } from "../../lib/manager-choice";
 import { machineWithHub } from "../../lib/mesh";
 import { openNewAgent } from "../../lib/new-agent";
 import { isTransient } from "../../lib/ops";
@@ -19,11 +19,13 @@ import { navigate } from "../../lib/router";
 import { getState, refreshAssistant } from "../../lib/store";
 import { t } from "../../i18n";
 import { handOffAgents } from "./HandOffTargets";
+import { readHandoffConversations } from "./handoff-conversations";
+import { readItemPage } from "./item-page";
 
 type Place = { machine_id: string; session_id: string };
 
 /** Per hand-off: the main chat's text and client id kept while a try may have gone (the same hand-off again, never a
- *  second one), an Agent's outbox entry to retry, and where it went (View). */
+ *  second one), an existing session's outbox entry to retry, and where it went (View). */
 const attempts = new Map<number, { text: string; id: string }>();
 const outboxIds = new Map<number, string>();
 const places = new Map<number, Place>();
@@ -33,33 +35,61 @@ const mayHaveGone = (e: unknown) => isTransient(e) || (e instanceof ApiError && 
 
 /** The item as it is now with the ask after it; a chip's ask in its manager's words when the item's page has them. */
 async function message(job: HandOffJob<InboxItem>): Promise<string> {
-  const item = job.item;
-  const full = await api<InboxItem>(itemPath(item.id), { headers: itemRequest(item) });
+  const { item, target } = job;
+  // A previously selected conversation may have gone away or moved to another manager while Undo was still offered.
+  const full = await readItemPage(item, target.kind === "conversation");
+  if (target.kind === "conversation" && !conversationChoices(full?.handoff).some((c) => sessionTargetPath(c) === sessionTargetPath(target))) {
+    throw new Error(t("inbox-quick.conversation_unavailable"));
+  }
   const ask = (job.preset && full?.handoff?.presets?.find((p) => p.id === job.preset)?.ask) || job.ask;
   return handOffMessage({ ...item, ...full }, ask);
 }
 
+function sourceKey(item: InboxItem) {
+  return handOffSourceKey(item.source, item.mutes, otherManager(item.manager));
+}
+
+export function recallInboxHandOff(item: InboxItem) {
+  const key = sourceKey(item);
+  return key && recallHandOff(key);
+}
+
 /** This source goes there next time (#2121). */
-function remember(item: InboxItem, target: HandOffTarget) {
-  const key = handOffSourceKey(item.source, item.mutes);
-  if (key) rememberHandOff(key, target.kind === "agent" ? agentTarget(target.machine_id, target.session_id) : target.kind);
+export function rememberInboxHandOff(item: InboxItem, target: string) {
+  const key = sourceKey(item);
+  if (key) rememberHandOff(key, target);
 }
 
 async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
   const { item, target } = job;
-  if (target.kind === "agent") {
-    // the Agent's outbox keeps it: a Retry is that entry again, not a second message
+  if (target.kind === "agent" || target.kind === "conversation") {
+    // An existing destination's outbox keeps the message and operation ID through a Retry.
     const prior = outboxIds.get(job.id);
-    const entry = prior ? retryOutboxEntry(target.machine_id, target.session_id, prior) : queueToSession(target.machine_id, target.session_id, { text: await message(job) });
-    outboxIds.set(job.id, entry.id);
-    if (!(await entry.sent)) {
-      const failed = outboxEntry(target.machine_id, target.session_id, entry.id);
-      throw new Error((failed && entryReason(failed)) || t("inbox-quick.not_sent"));
+    if (!prior || outboxEntry(target.machine_id, target.session_id, prior)?.state !== "sent") {
+      let entry;
+      if (prior) {
+        entry = retryOutboxEntry(target.machine_id, target.session_id, prior);
+      } else {
+        const text = await message(job);
+        if (target.kind === "conversation") adoptConversation(item.manager, target.session_id, target.machine_id);
+        entry = queueToSession(target.machine_id, target.session_id, { text });
+      }
+      outboxIds.set(job.id, entry.id);
+      if (!(await entry.sent)) {
+        const failed = outboxEntry(target.machine_id, target.session_id, entry.id);
+        throw new Error((failed && entryReason(failed)) || t("inbox-quick.not_sent"));
+      }
     }
     outboxIds.delete(job.id);
     places.set(job.id, target);
-    void recordHandOff(item, target, "agent", target.title || item.title);
-    remember(item, target);
+    if (target.kind === "conversation") {
+      await recordHandOff(item, target, "conversation", target.title);
+      void refreshAssistant().catch(() => {});
+    } else {
+      void recordHandOff(item, target, "agent", target.title || item.title);
+    }
+    rememberInboxHandOff(item, storedHandOffTarget(target));
+    if (job.markDone) void setDone(item, true);
     return;
   }
   if (target.kind === "main") {
@@ -76,7 +106,7 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
         // AI always did there; nothing to write back to. A failure after it opens shows there with Retry.
         attempts.delete(job.id);
         await askPersonaOf(item.manager, text);
-        remember(item, target);
+        rememberInboxHandOff(item, target.kind);
         return;
       }
       if (!mayHaveGone(e)) attempts.delete(job.id);
@@ -88,7 +118,7 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
     noteSent(to.machine_id, to.session_id, { text, inboxItemId: item.id });
     void refreshAssistant().catch(() => {});
     places.set(job.id, to);
-    remember(item, target);
+    rememberInboxHandOff(item, target.kind);
     return;
   }
   // a new conversation of the item's own manager, whatever assistant is current
@@ -99,14 +129,16 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
   noteSent(r.session.machine_id, r.session.session_id, { text });
   void refreshAssistant().catch(() => {});
   places.set(job.id, r.session);
-  remember(item, target);
+  rememberInboxHandOff(item, target.kind);
 }
 
 function open(job: HandOffJob<InboxItem>) {
   const to = places.get(job.id);
   if (!to) return;
   places.delete(job.id);
-  navigate(job.target.kind === "agent" ? { name: "session", mid: to.machine_id, sid: to.session_id } : conversationPage(to.session_id, to.machine_id, job.item.manager));
+  navigate(job.target.kind === "agent"
+    ? { name: "session", mid: to.machine_id, sid: to.session_id }
+    : conversationPage(to.session_id, to.machine_id, job.item.manager, undefined, job.target.kind === "conversation"));
 }
 
 /** The Inbox's hand-offs, as the toasts show them. */
@@ -120,7 +152,7 @@ handOffs.restore = (key, text) => {
 export function targetName(target: HandOffTarget): string {
   if (target.kind === "main") return t("inbox-quick.target_main");
   if (target.kind === "new") return t("inbox-quick.target_new");
-  return target.title || t("inbox-quick.agent");
+  return target.title || t(target.kind === "conversation" ? "inbox-quick.untitled_conversation" : "inbox-quick.agent");
 }
 
 /** The Agents this client lists as able to take a hand-off, newest first (HandOffTargets' rule), read when asked rather
@@ -132,7 +164,7 @@ export function ownAgents(): AgentChoice[] {
 
 /** Holds `ask` for the Undo window, then hands `item` to `target`. A chip's ask names its preset, so it goes in the
  *  manager's words; a typed one is put back into the field by Undo. */
-export function queueHandOff(item: InboxItem, target: HandOffTarget, ask: { preset: HandOffPreset } | { text: string }): number {
+export function queueHandOff(item: InboxItem, target: HandOffTarget, ask: { preset: HandOffPreset } | { text: string }, options?: { sendNow: boolean; markDone: boolean }): number {
   const typed = "text" in ask;
   return handOffs.queue({
     key: itemKey(item),
@@ -142,13 +174,15 @@ export function queueHandOff(item: InboxItem, target: HandOffTarget, ask: { pres
     ask: typed ? ask.text : ask.preset.ask,
     preset: typed ? undefined : ask.preset.id,
     typed,
-  });
+    markDone: options?.markDone,
+  }, options?.sendNow);
 }
 
 /** A row's one tap (Look into it in the list): where this item's source went last time, else the main chat. */
-export function rowTarget(item: InboxItem): HandOffTarget {
-  const key = handOffSourceKey(item.source, item.mutes);
-  return startTarget(key ? recallHandOff(key) : null, ownAgents()).target;
+export async function queueRowHandOff(item: InboxItem, preset: HandOffPreset): Promise<void> {
+  const stored = recallInboxHandOff(item);
+  const conversations = storedConversationPath(stored) ? await readHandoffConversations(item) : [];
+  queueHandOff(item, startTarget(stored, ownAgents(), conversations).target, { preset });
 }
 
 /** New Agent… (#5933): New agent with the item as the card over the first message and `ask` as the message; nothing is
@@ -161,7 +195,7 @@ export async function handOffToNewAgent(item: InboxItem, ask: string, onStarted?
     onStarted: (s) => {
       const title = s.title?.trim() || baseName(s.cwd);
       const target: HandOffTarget = { kind: "agent", machine_id: s.machine_id, session_id: s.session_id, title, machine: machineWithHub(s.machine_id, getState().machines) };
-      remember(item, target);
+      rememberInboxHandOff(item, storedHandOffTarget(target));
       void recordHandOff(item, s, "agent", title);
       onStarted?.(target);
     },

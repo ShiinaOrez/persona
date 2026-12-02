@@ -256,6 +256,17 @@ an outage from its first failed scheduled run. Confirmed credential rejection re
 A complete read clears the active failure and leaves notification cooldown timestamps available for future incidents.
 A disabled feed is excluded from active outages and a failed body read is an informational degradation.
 
+The main Assistant conversation reads active sustained outages on each turn. Daily briefings include outages that have
+lasted an hour and sources that need reconnection. The fixed facts appear beside the brief in the existing chat notice
+format, and the model-failure fallback uses the same section. The copy contains only a localized source category and
+the repair entry in Settings.
+
+An outage can issue one P1 after an hour. An enabled Inbox entry that is blocked can issue one P0 after 24 hours of
+blockage or immediately on confirmed credential rejection. A daily source's outage starts at the first failed scheduled
+read, with a failed early manual read counting from its next slot. The notification policy is independent of the briefing
+schedule. Each effective level has a 12-hour cooldown across incidents. The manager commits each receipt with its outbox
+item and checks the live outage again before handing the push to the hub.
+
 When a mail archive page fails, the archive commits any healthy batches and their safe cursor before returning the
 failure. The unread folder or gap remains eligible on the next scheduled read.
 

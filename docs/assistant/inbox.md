@@ -1293,7 +1293,7 @@ serves: everyone reading the Inbox on the Assistant side; it adds no setting and
 ## Item actions (`Persona/Views/Inbox/InboxActions.swift`)
 
 - **What an item offers is the manager's** (#19151): every listed item carries `can_reply` and `can_draft`, its suggestion
-  `actions`, and the item's page `handoff` (presets and targets). The rules are `server/internal/assistant/inboxoffer` (a
+  `actions`, and the item's page `handoff` (presets and eligible destinations). The rules are `server/internal/assistant/inboxoffer` (a
   domain core) with its adapter `inboxofferadapt`, called from `assistant/inbox_offers.go`; the wire shapes are
   `schema/wire/inbox-offers.schema.json` and the shared cases `spec/fixtures/inbox-offers`. Fields are in
   `docs/protocol/protocol.md` ("Item offers"). Decisions where the clients disagreed:
@@ -1365,6 +1365,12 @@ serves: everyone reading the Inbox on the Assistant side; it adds no setting and
   Targets: **Persona (main chat)**, the default (#1194, every client): the item's own manager's main conversation (another manager's item goes to that manager's,
   found by asking it; with none yet, the message starts it), which then opens; **Persona (new chat)** starts a new conversation with the item's manager (iOS / Mac switch to the
   Persona tab); an Agent (latest 8) receives it in its session (navigate there). Only live, writable Agents on online computers are offered. The web, iOS, Mac and Android leave the item open by default for every target after the message arrives.
+  **Existing Persona conversations** (#20431, web) come from the item's manager. The bar menu and dialog show up to two
+  conversation choices and keep the rest under **More conversations…**. The bar uses its Undo window, and the dialog
+  sends on confirmation. Both keep the same outbox entry through uncertain delivery, record the conversation for
+  write-back, and offer **View** on the result without leaving the Inbox. A remembered conversation is selected while
+  it is offered, including in overflow. If it becomes unavailable, the picker explains the fallback to Main chat.
+  Web remembers destinations per source and manager.
   Apple sends an Agent hand-off as one pending outbox message: a wait for the connection keeps the same message and operation id through the outbox's retries, not a new send; the item is filed only at the terminal sent state, and a refusal keeps the sheet open with its reason (#1846). The filing intent and whether it was initiated are restored with the outbox, so delivery after an app relaunch still files the item once.
   On iPhone, iPad and the Mac, after a new chat or Agent (including New Agent) accepts the hand-off, the client records the session with `POST /api/v1/inbox/{id}/handoff` and body `{session: {machine_id, session_id}, kind: "conversation" | "agent", title, client_id}`, with no `text`. This only records and links the session; it sends no second message. A new chat uses the item's title; an Agent uses its session title when listed, with the item's title as the fallback. The main chat's original request already records itself and is not repeated. Any record failure, including an older hub's 400 / 404 / 405, is ignored without changing the successful hand-off or its UI.
   For this record-only form, the manager requires both session ids and `kind` `agent` or `conversation`, and rejects `text`. It appends the same `handoffs` receipt (the latest five; idempotent by `client_id`, otherwise derived from the item, session and kind) and one chain entry per kind and session: `agent` or `handling`, linked to that session with `via: user` and manager-written localized text (the title clipped to 40 characters, generic without one). It changes no processing state, files nothing and wakes no conversation. The recorded conversation can write back with `inbox_suggest` `item`; only `agent` entries participate in Agent-stopped reporting.

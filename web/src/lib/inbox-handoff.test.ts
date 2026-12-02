@@ -3,7 +3,7 @@
 // goes back to its field), View sends it at once, a failure waits for Retry, and the pointer on the toast holds the time.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
-import { agentChoices, handOffPresets, HandOffQueue, startTarget, type AgentChoice, type HandOffJob } from "./inbox-handoff";
+import { agentChoices, conversationChoices, conversationChoicesInMenu, handOffPresets, HandOffQueue, startTarget, type AgentChoice, type HandOffJob } from "./inbox-handoff";
 import type { InboxHandoffOffers } from "./inbox-offers-wire";
 import { machineID, sessionID } from "./ids-wire";
 import { canDraft } from "./inbox-page";
@@ -46,6 +46,20 @@ describe("what an item offers", () => {
     const gone = startTarget("agent:m1/s9", agents);
     expect(gone.target).toEqual({ kind: "main" });
     expect(gone.resolved?.gone).toBe(true);
+  });
+
+  it("uses only the offered conversations and keeps a remembered overflow choice visible", () => {
+    const offered = [3, 2, 1].map((n) => {
+      const { machine_id, session_id, active_at } = hubAgent(n);
+      return { machine_id, session_id, active_at, title: `Conversation ${n}` };
+    });
+    const conversations = conversationChoices({ presets: [], targets: [], more: 0, conversations: offered });
+    const previous = startTarget("conversation:m1/s1", [], conversations);
+    expect(previous.resolved?.lastTime).toBe(true);
+    expect(previous.target).toEqual({ kind: "conversation", ...conversations[2] });
+    expect(conversationChoicesInMenu(conversations, previous.target).map((c) => c.session_id)).toEqual(["s1", "s3"]);
+    expect(conversationChoices()).toEqual([]);
+    expect(startTarget("conversation:m1/s1", [agent(1)])).toEqual({ target: { kind: "main" }, resolved: { target: "main", lastTime: false, gone: true } });
   });
 
   it("offers Draft reply as the manager says, else by this client's rule", () => {

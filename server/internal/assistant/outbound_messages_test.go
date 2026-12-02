@@ -228,10 +228,8 @@ func TestOutboundPromptsFitExistingBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := 0
-	for key, size := range baseline {
-		if !strings.HasPrefix(key, fixedPrefixKey) { // sums of the other pieces
-			limit += size
-		}
+	for _, size := range baseline {
+		limit += size
 	}
 
 	sizes := promptSizePieces(t)
@@ -245,7 +243,7 @@ func TestOutboundPromptsFitExistingBudget(t *testing.T) {
 	s.kb.dir = "<hub>/data"
 	total := len(s.claudeMD(context.Background(), "server", true))
 	for key, size := range sizes {
-		if !strings.HasPrefix(key, "assistant_claude_md.lark_cli#") && !strings.HasPrefix(key, fixedPrefixKey) {
+		if !strings.HasPrefix(key, "assistant_claude_md.lark_cli#") {
 			total += size
 		}
 	}

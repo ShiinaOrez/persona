@@ -163,23 +163,31 @@ func (h *Handoff) Computer(name string, online bool, sessions []proto.Session) {
 	}
 }
 
-// Offers is how the item can be handed off: the one-tap asks in lang (a supported code; any other reads as the default
-// language) and the Agents that can take it.
-func (h *Handoff) Offers(lang string) assistantwire.InboxHandoffOffers {
+// Offers is how the item can be handed off: the one-tap asks in lang, the Agents and the conversations that can take
+// it. allConversations includes the conversations normally counted as overflow.
+func (h *Handoff) Offers(lang string, allConversations bool) assistantwire.InboxHandoffOffers {
 	p := presetWriter{lang: i18n.Lang(lang)}
 	inboxoffer.NewMenu().Accept(&p)
 	records := slices.Clone(h.records)
 	slices.SortStableFunc(records, func(a, b target) int {
 		return cmp.Or(cmp.Compare(a.session.MachineID, b.session.MachineID), cmp.Compare(a.session.SessionID, b.session.SessionID))
 	})
-	candidates := make([]inboxoffer.Candidate, len(records))
+	list := make([]inboxoffer.Candidate, len(records))
 	for i := range records {
 		r := &records[i]
-		candidates[i] = inboxoffer.NewCandidate(slot.NewSlot(i), r.reach(), r.standing(), activeOf(r.session.UpdatedAt))
+		list[i] = inboxoffer.NewCandidate(slot.NewSlot(i), r.reach(), r.standing(), activeOf(r.session.UpdatedAt))
 	}
+	candidates := inboxoffer.NewCandidates(list)
 	t := targetWriter{records: records, targets: []assistantwire.InboxHandoffAgent{}}
-	inboxoffer.Pick(inboxoffer.NewCandidates(candidates)).Accept(&t)
-	return assistantwire.InboxHandoffOffers{Presets: p.presets, Targets: t.targets, More: t.more}
+	inboxoffer.Pick(candidates).Accept(&t)
+	c := conversationWriter{records: records, all: allConversations}
+	inboxoffer.PickConversations(candidates).Accept(&c)
+	out := assistantwire.InboxHandoffOffers{Presets: p.presets, Targets: t.targets, More: t.more, Conversations: c.conversations}
+	if len(c.conversations) != 0 {
+		more := c.more
+		out.MoreConversations = &more
+	}
+	return out
 }
 
 // reach: a session the manager has no unified state for yet reads its node's status.
@@ -201,10 +209,10 @@ func (r *target) standing() inboxoffer.Standing {
 	switch {
 	case s.Archived || s.IsDeleted():
 		return inboxoffer.StandingArchived()
-	case s.Assistant:
-		return inboxoffer.StandingConversation()
 	case s.Capabilities != nil && !s.Capabilities.Send, s.Capabilities == nil && s.SourceKind != "":
 		return inboxoffer.StandingReadOnly()
+	case s.Assistant:
+		return inboxoffer.StandingConversation()
 	}
 	return inboxoffer.StandingAgent()
 }
@@ -262,3 +270,26 @@ func (w *targetWriter) VisitTarget(at slot.Slot) {
 }
 
 func (w *targetWriter) VisitMore(slot.Slot) { w.more++ }
+
+type conversationWriter struct {
+	records       []target
+	conversations []assistantwire.InboxHandoffConversation
+	more          int
+	all           bool
+}
+
+func (w *conversationWriter) VisitTarget(at slot.Slot) {
+	s := &w.records[at.Wire()].session
+	w.conversations = append(w.conversations, assistantwire.InboxHandoffConversation{
+		MachineID: wireids.MachineID(s.MachineID), SessionID: wireids.SessionID(s.SessionID),
+		Title: strings.TrimSpace(s.Title), ActiveAt: s.UpdatedAt.UTC(),
+	})
+}
+
+func (w *conversationWriter) VisitMore(at slot.Slot) {
+	if w.all {
+		w.VisitTarget(at)
+		return
+	}
+	w.more++
+}

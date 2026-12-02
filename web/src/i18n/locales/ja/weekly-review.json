@@ -79,5 +79,6 @@
   "call_time_up": "時間になりましたので、ここまでにします。失礼します。",
   "call_mute": "ミュート",
   "call_unmute": "ミュート解除",
-  "call_hang_up": "切る"
+  "call_hang_up": "切る",
+  "call_ended_elsewhere": "この通話は、あなたの別のデバイスから終了されました。"
 }

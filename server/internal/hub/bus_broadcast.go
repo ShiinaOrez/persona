@@ -51,7 +51,8 @@ var managerMessageTypes = map[string]bool{
 	"agents": true, "agents.prefs": true, "inbox": true, "mail_accounts": true, "messaging": true,
 	"extension_auth": true, "extension_operation": true, "extension_ui": true, "plugin_ui": true,
 	"extension_upgrade": true, "plugin_upgrade": true, "subscription": true,
-	"text_lookup_changed": true,
+	"text_lookup_changed":       true,
+	"code_intelligence_changed": true,
 	// its devices
 	"file_transfer":          true,
 	"held_start":             true,

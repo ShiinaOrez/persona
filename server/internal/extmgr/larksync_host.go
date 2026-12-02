@@ -2,8 +2,11 @@ package extmgr
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -123,4 +126,11 @@ func (h *Manager) larkSyncPrimaryTier(ctx context.Context) string {
 		return svc.PrimaryTier(ctx)
 	}
 	return larksyncwire.TierDocs
+}
+
+func (a larkSyncHost) UpdateSettingWithPushes(ctx context.Context, key string, at time.Time, edit func(json.RawMessage) (json.RawMessage, []assistantwire.Notification, error)) error {
+	if store, ok := a.h.store.(sourceSyncNoticeStore); ok {
+		return store.UpdateSettingWithPushes(ctx, key, at, edit)
+	}
+	return nil
 }

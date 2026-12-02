@@ -149,6 +149,7 @@ type Engine struct {
 	messagingSinks   []MessagingChangedSink
 	pendingEvents    []collabwire.CollabEvent
 	pendingMessaging []wire.MessagingChanged
+	reviewRunner     ReviewRunner
 }
 
 // NewEngine constructs an Engine backed by store, seeding its ID sequence from any persisted state in store.

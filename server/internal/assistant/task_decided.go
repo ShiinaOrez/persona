@@ -37,6 +37,7 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 		TodoID    string `json:"todo_id"`
 		Option    string `json:"option"`
 		Said      string `json:"said"`
+		Quote     string `json:"quote"`
 		ToldAgent bool   `json:"told_agent"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
@@ -60,6 +61,20 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 	// The main conversation (where the owner talks), or the task's supervisor, as for task_scope.
 	if supervisor != self && !s.isMain(ctx, self) && !s.backgroundSupervises(ctx, self, t) {
 		return "", fmt.Errorf("task %s is supervised by another conversation: record the owner's answer from the main conversation or its supervisor", t.ID)
+	}
+	ctx = context.WithValue(ctx, ownerChatDecisionContextKey{}, db.TodoDecisionRow{Reason: decisionText(a.Said)})
+	if strings.TrimSpace(a.Quote) != "" {
+		quote, err := s.resolveQuote(ctx, self, a.Quote)
+		if err != nil {
+			return "", err
+		}
+		if quote == nil || quoteExcerpt(quote.Text, oneLine(a.Said)) == "" {
+			return "", errors.New("said must quote the owner's verified message")
+		}
+		s.keepQuote(ctx, self, *quote)
+		ctx = context.WithValue(ctx, ownerChatDecisionContextKey{}, db.TodoDecisionRow{
+			Reason: decisionText(a.Said), SourceMessage: ownerChatDecisionPrefix + quote.reference(),
+		})
 	}
 	// The decision it answers: a recurring check's goes to the supervisor, not the Agent (checkDecided), and the reply
 	// says so, so neither conversation takes the choice for one the Agent has. An open personal verification (user_check)
@@ -138,7 +153,7 @@ func (s *Service) toolTaskDecidedUserCheck(ctx context.Context, machine, self, i
 		question := cmp.Or(verdictText(l, &asked, currentDelivery(t)), i18n.T(l, "assistant-reports.verdict_verify"))
 		if inserted, err := s.insertDecision(ctx, st, db.TodoDecisionRow{
 			ID: dec, TodoID: id, Question: question, Choice: decisionText(option), Reason: decisionText(said),
-			Source: db.DecisionManual, SourceMachine: machine, SourceSession: self, CreatedAt: at,
+			Source: db.DecisionManual, SourceMachine: machine, SourceSession: self, SourceMessage: ownerChatDecisionProof(ctx).SourceMessage, CreatedAt: at,
 		}); err != nil {
 			s.logf("task %s: record oral user_check pass decision: %v", id, err)
 		} else if inserted {
@@ -204,7 +219,7 @@ func (s *Service) recordToldDecision(ctx context.Context, id string, a *acceptAs
 		at, dec := decisionNow(), "dec_"+randomHex(8)
 		if ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: dec, TodoID: id,
 			Question: cmp.Or(a.Reason, i18n.T(s.botLang(ctx), "assistant-reports.verdict_decide")), Choice: decisionText(label),
-			Reason: decisionText(said), Source: db.DecisionManual, SourceMachine: machine, SourceSession: session,
+			Reason: decisionText(said), Source: db.DecisionManual, SourceMachine: machine, SourceSession: session, SourceMessage: ownerChatDecisionProof(ctx).SourceMessage,
 			CreatedAt: at}); err != nil {
 			return err
 		} else if ok {

@@ -72,12 +72,18 @@ func (h *Manager) readMail(ctx context.Context) (*assistantwire.InboxMailRead, c
 	var health map[string]string // the accounts' status after the round (mail settings'), read once one failed
 	checked := false
 	now := time.Now()
+	round.inboxBlockedSince = make(map[connectorwire.SyncSubject]time.Time, len(accounts))
 	for i, acc := range read {
 		a := accounts[i]
 		if acc != nil {
 			out.Accounts = append(out.Accounts, *acc)
 		}
 		result := results[i]
+		var blockedSince time.Time
+		if result.inboxBlocked {
+			blockedSince = round.at
+		}
+		round.inboxBlockedSince[connectorwire.SyncSubject(a.ID)] = blockedSince
 		err := result.firstError()
 		code := confirmedMailReadError(err)
 		if err != nil && code != connectorwire.SyncReadTimeout && code != connectorwire.SyncReadLoginRefused {
@@ -116,6 +122,7 @@ func (h *Manager) readMail(ctx context.Context) (*assistantwire.InboxMailRead, c
 }
 
 type mailAccountRead struct {
+	inboxBlocked       bool
 	folders, summaries error
 	readPages          bool
 }
@@ -141,6 +148,7 @@ func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (
 		if err != nil {
 			if box == "INBOX" {
 				acc.InboxUnavailable = true
+				result.inboxBlocked = true
 			}
 			if result.summaries == nil || errors.Is(err, mailwire.ErrLoginRefused) {
 				result.summaries = err

@@ -1352,6 +1352,20 @@ has no investigation report of its own. This is abandonment, never completion ev
 records are saved before cancellation: a later close failure leaves an auditable record and an open, retryable task.
 Ordinary tasks keep their existing workflow.
 
+### Verified owner chat cancellation
+
+`task_decided` accepts an optional `quote` selecting an owner message ID or exact words from the recording
+conversation, including a verified owner quote it received. The hub verifies the source, requires `said` to match
+the owner's words, and retains both words and source through record-only and relay paths. For a received
+investigation follow-up, its latest effective decision may authorize `owner_cancel_decision_id` only when recorded
+by the main conversation or its current supervisor and backed by that verified owner input. Source findings retain
+owner abandonment rather than invented completion.
+
+An older conversation-recorded manual decision can qualify only if its saved words can still be independently
+verified against an actual owner message. Agent notes and unsupported manual reasons remain insufficient. Reopened
+tasks, newer/superseding decisions, revoked quotes, unrelated conversations and input predating the task or findings
+are refused. Missing old words cannot be reconstructed from an Agent's claim.
+
 ## Parked tasks
 
 **External PR events (#9775, #18954).** Set `evidence.pr_event: "merged"` on an `external_event` or
@@ -2738,6 +2752,7 @@ When a coding Agent cannot continue a to-do on its current provider or launcher 
   - `GET /api/v1/todos/{id}` includes an optional `handoff` field (the latest handoff record; omitted for extensions and ignored safely by legacy clients).
   - `GET /api/v1/todos/{id}/handoffs` returns all recorded handoff artifacts for the to-do, newest first.
   - `POST /api/v1/todos/{id}/handoff` lets the owner preview (`preview: true`), defer on missing sources (`defer_on_missing_sources: true`), or execute an auditable continuation onto an eligible target without requiring a response from the previous model.
+
 
 ## Structured criterion evidence
 

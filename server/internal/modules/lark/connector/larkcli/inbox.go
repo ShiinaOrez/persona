@@ -159,6 +159,22 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 		c.inboxMu.Unlock()
 		return false, err
 	}
+	// Older saved things have the source image placeholder but predate typed media.
+	// Rebuild only that exact projection locally: no history replay or CLI read.
+	previewMoved := false
+	for thread, thing := range c.inboxThings {
+		if len(thing.PreviewMedia) != 0 {
+			continue
+		}
+		raw, _ := json.Marshal(thing.Preview)
+		media := messageImage(adapter.Message{MessageID: thing.Last, MsgType: "image", Content: raw})
+		if len(media) == 0 {
+			continue
+		}
+		thing.PreviewMedia = media
+		c.inboxThings[thread] = thing
+		previewMoved = true
+	}
 	state := c.inboxState
 	pageLimit := c.inboxPageLimit
 	if pageLimit <= 0 {
@@ -179,6 +195,7 @@ func (c *Connector) pollChat(ctx context.Context) (bool, error) {
 	c.inboxMu.Unlock()
 
 	promisesMoved, promiseErr := c.pollOwnerPromises(ctx, auth, c.currentTime())
+	promisesMoved = promisesMoved || previewMoved
 
 	visibilityEnabled := c.replyVisibilityEnabled()
 	if !seeded && !visibilityEnabled {
@@ -920,6 +937,7 @@ func (c *Connector) thingForGroup(ctx context.Context, group *inboxGroup, auth a
 		Title:         title,
 		Sender:        latest.Sender.Name,
 		Preview:       firstLine(inboxMessageText(latest, lang)),
+		PreviewMedia:  messageImage(latest),
 		Context:       contextFor(currentMessages, history, me),
 		At:            messageTime(latest),
 		Last:          latest.MessageID,

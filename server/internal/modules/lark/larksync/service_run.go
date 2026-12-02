@@ -1400,7 +1400,11 @@ func (s *Service) finishRun(ctx context.Context, key, mode string, res larksyncw
 			if imOnly {
 				b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, code)
 			} else {
+				first := !b.FullSync.ActiveFailure()
 				b.FullSync = b.FullSync.Observe(now, 0, code)
+				if code != "" && code != connectorwire.SyncReadLoginRefused && first && b.NextRunAt.After(now) {
+					b.FullSync.FailureSince = b.NextRunAt // a manual failure cannot make the daily slot overdue early
+				}
 				if code == "" && st.effectiveTier(*b) == larksyncwire.TierFull && b.IncrementalSync.State != "" {
 					b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, "")
 				}

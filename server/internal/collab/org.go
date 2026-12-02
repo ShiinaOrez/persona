@@ -1,3 +1,7 @@
+// The organization / OKR graph in this file is experimental and frozen (see the package doc): it is kept for its
+// Phase 1 callers and tests, gets no new features, and nothing in run scheduling, review panels or work dispatch reads
+// it. org_freeze_test.go fails when a dispatch file or a package outside collab starts to depend on it.
+
 package collab
 
 import (

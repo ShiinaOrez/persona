@@ -26,5 +26,6 @@
   "target_new_agent": "New agent…",
   "target_new_agent_sub": "Pick a computer, folder and model",
   "last_time": "Last time",
-  "last_gone": "The agent this went to last time has ended, so it goes to the main conversation."
+  "last_gone": "The agent this went to last time has ended, so it goes to the main conversation.",
+  "last_conversation_gone": "The conversation you chose last time is unavailable. Main chat is selected."
 }

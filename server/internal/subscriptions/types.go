@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 // Recipe is a pull recipe as the connector protocol defines it (#2037).
@@ -120,6 +121,7 @@ type Subscription struct {
 	LeaseUntil                 *time.Time    `json:"-"`
 	ShapeMisses                int           `json:"-"` // runs in a row that pulled items without a title or id
 	SnapshotHash               string        `json:"-"` // the last snapshot's content hash
+	syncFailure                connectorwire.SyncHealth
 	syncReconnectSince         time.Time
 	lastSyncP0At, lastSyncP1At time.Time // notification cooldown survives recovery and recipe changes
 	RunState                   string    `json:"-"` // the state as runs left it; State is StateOff over it while both switches are off

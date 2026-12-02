@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -38,7 +38,7 @@ const (
 )
 
 // liveCallIDPattern is a call id as a reporter may name one.
-var liveCallIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var liveCallIDPattern = lazyre.New(`^[A-Za-z0-9_-]{1,64}$`)
 
 type liveCall struct {
 	call  assistantwire.LiveCall

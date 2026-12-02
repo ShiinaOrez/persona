@@ -288,6 +288,9 @@ func (h *Manager) switchExtensionCore(ctx context.Context, id string, on, cascad
 		if cur.Full != nil && len(cur.Full.Items("text_lookup")) > 0 {
 			h.textLookupChanged()
 		}
+		if cur.Full != nil && len(cur.Full.Items(codeIntelPoint)) > 0 {
+			h.codeIntelChanged()
+		}
 		return nil, nil
 	}
 	if on {

@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
+import { handOffSourceKey, rememberHandOff } from "../../lib/handoff-memory";
 import type { InboxItem } from "../../lib/inbox";
 import { resetTypedAsksForTests } from "../../lib/inbox-handoff";
 import { resetManagerChoice, settleRosterDefault } from "../../lib/manager-choice";
@@ -24,6 +25,7 @@ vi.mock("./ConnectorThread", async (original) => ({ ...(await original<typeof im
 const item: InboxItem = {
   id: "gh:o/r#7", source: "github", kind: "mention", account: "gh", account_name: "GitHub", title: "Release notes", preview: "Can you check the dates?",
   count: 1, tier: "action", connector: { thread: "o/r#7", can_reply: true },
+  mutes: [{ tag: "repo", value: "example/release", name: "Release" }],
 };
 const handoff = {
   presets: [
@@ -38,6 +40,7 @@ const handoff = {
 let host: HTMLDivElement;
 let root: Root;
 let page: Record<string, unknown>;
+let overflowPage: Record<string, unknown> | undefined;
 let posts: { path: string; body: Record<string, unknown> }[];
 let handoffResponse: Promise<void> | undefined;
 
@@ -68,10 +71,12 @@ beforeEach(async () => {
   localStorage.clear();
   setToken("synthetic-owner-a");
   page = { ...item, context: "Can you check the dates?", handoff };
+  overflowPage = undefined;
   posts = [];
   handoffResponse = undefined;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    const path = decodeURIComponent(new URL(url, "http://hub").pathname.replace(/^\/api\/v1/, ""));
+    const address = new URL(url, "http://hub");
+    const path = decodeURIComponent(address.pathname.replace(/^\/api\/v1/, ""));
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     if (init?.method === "POST") {
       posts.push({ path, body: JSON.parse(String(init.body ?? "{}")) });
@@ -81,7 +86,7 @@ beforeEach(async () => {
       }
       return json({});
     }
-    if (path === `/inbox/${item.id}`) return json(page);
+    if (path === `/inbox/${item.id}`) return json(address.searchParams.has("handoff_conversations") ? overflowPage ?? page : page);
     return json({});
   }));
   history.replaceState(null, "", "/inbox/gh:o%2Fr%237");
@@ -192,6 +197,27 @@ describe("the item's hand-off bar", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     await flush();
     expect(String(handOffPosts()[0]?.body.text).trim().endsWith(t("lib-inbox-page.handoff_research"))).toBe(true);
+  });
+
+  it("preselects the last conversation even when it is outside the manager's preview", async () => {
+    const remembered = { machine_id: "studio", session_id: "notes", title: "Project notes", active_at: "2026-11-30T00:00:00Z" };
+    const conversations = [3, 2, 1].map((n) => ({ ...remembered, session_id: `project-${n}`, title: `Project ${n}` }));
+    page = { ...item, handoff: { ...handoff, conversations, more_conversations: 1 } };
+    overflowPage = { ...item, handoff: { ...handoff, conversations: [...conversations, remembered], more_conversations: 0 } };
+    rememberHandOff(handOffSourceKey(item.source, item.mutes)!, "conversation:studio/notes");
+    await draw();
+    const target = host.querySelector("[data-handoff-target]");
+    expect(target?.getAttribute("aria-label")).toBe("Hand to: Project notes");
+    expect(target?.textContent).toContain("Last time");
+    expect(chip("background")?.disabled).toBe(false);
+    expect(host.querySelector('[data-testid="handoff-last-gone"]')).toBeNull();
+  });
+
+  it("explains the Main chat fallback when the manager omits a remembered conversation", async () => {
+    rememberHandOff(handOffSourceKey(item.source, item.mutes)!, "conversation:studio/gone");
+    await draw();
+    expect(host.querySelector("[data-handoff-target]")?.getAttribute("aria-label")).toBe("Hand to: Main chat");
+    expect(host.querySelector('[data-testid="handoff-last-gone"]')?.textContent).toBe(t("inbox-inboxdialogs.last_conversation_gone"));
   });
 
   it("offers Draft reply as the manager says", async () => {
