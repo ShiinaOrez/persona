@@ -930,13 +930,15 @@ session still receives its own workspace directory, and a fresh `persona-agy-*/n
 node's usage probe. The launch path is released with the worker. Session creation, shared Agent workers, Inbox and
 Guest workers, and launches that cannot safely reserve the stable path use a fresh temporary launch directory.
 
-Before any cold ACP start, or native CLI model discovery, the companion waits for other recently started active turns,
-permissions and native RUNNING conversations in its data directory to settle, polling every 250 ms for at most
-3 seconds by default (`PERSONA_AGY_COLD_START_GATE_MS` / `coldStartGateMs` overrides the window; 0 disables it, maximum
-15 seconds). Turns already running longer than the courtesy window do not delay new starts, concurrent cold starts
-coalesce onto one deadline, and after a busy stretch hits the courtesy timeout, further cold starts skip the wait until
-activity goes idle again. Concurrent requests to one worker share its startup; stopping or `rpc.cancel` aborts the
-wait without spawning. Existing turn receipt and working-state publication continue before execution; structured
+Before any cold ACP start, or native CLI model discovery, the companion waits for other recently started active turns
+and native RUNNING conversations in its data directory to settle (idle pending permission prompts never block cold
+starts), polling every 250 ms for at most 3 seconds by default (`PERSONA_AGY_COLD_START_GATE_MS` / `coldStartGateMs`
+overrides the window; 0 disables it, maximum 15 seconds). Turns already running longer than the courtesy window do not
+delay new starts, concurrent cold starts coalesce onto one deadline, and after a busy stretch hits the courtesy timeout,
+further cold starts skip the wait until activity goes idle again. Concurrent requests to one worker share its startup
+with caller refcounting; stopping, `rpc.cancel`, or `timeout_ms` expiry aborts only once the last caller leaves without
+spawning, and any undelivered session created during a cancel race window is cancelled, closed without cold-spawning,
+persisted closed, and retired if its shared worker is otherwise idle. Existing turn receipt and working-state publication continue before execution; structured
 `agy_cold_start_gate` logs distinguish waiting, idle release, timeout and `skipped_sustained`. At timeout the start
 proceeds even if work remains: this reduces agy restart-revival collisions but cannot guarantee mutual exclusion.
 External CLI starts and other companions still require an upstream live-process lock. Shared Agent workers retain their

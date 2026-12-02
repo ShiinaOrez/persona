@@ -21,9 +21,9 @@ export interface ConversationSwitchRequest {
   effort?: string;
   permission_mode?: string;
 }
-const path = (session: Pick<Session, "machine_id" | "session_id">) => `/assistant/conversations/${encodeURIComponent(session.session_id)}`;
-export interface ConversationSwitchState { enabled: boolean; epoch: number; supervision_required?: boolean }
-export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">): Promise<ConversationSwitchState> => api(`${path(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`);
+export const conversationAPIPath = (session: Pick<Session, "session_id">) => `/assistant/conversations/${encodeURIComponent(session.session_id)}`;
+export interface ConversationSwitchState { enabled: boolean; epoch: number; supervision_required?: boolean; direction_clear?: boolean }
+export const conversationSwitchState = (session: Pick<Session, "machine_id" | "session_id">, signal?: AbortSignal): Promise<ConversationSwitchState> => api(`${conversationAPIPath(session)}/segments?machine_id=${encodeURIComponent(session.machine_id)}`, signal ? { signal, dedupe: false } : undefined);
 export async function prepareConversationSwitch(session: Session, pick: ModelPick): Promise<ConversationSwitchRequest> {
   const state = await conversationSwitchState(session);
   if (!state.enabled || !Number.isSafeInteger(state.epoch) || state.epoch < 1) throw new Error(t("chat-modelpanel.switch_unavailable"));
@@ -41,7 +41,7 @@ export async function prepareConversationSwitch(session: Session, pick: ModelPic
   return request;
 }
 export async function submitConversationSwitch(session: Session, request: ConversationSwitchRequest): Promise<void> {
-  await api(`${path(session)}/switch`, { method: "POST", json: request });
+  await api(`${conversationAPIPath(session)}/switch`, { method: "POST", json: request });
 }
 
 /** Explicit-switch check for both concrete launchers and spec/passthrough picks where `pick.launcher` is empty. */

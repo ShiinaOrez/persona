@@ -455,7 +455,7 @@ func TestChatSaveMigratesAliasesInheritedFromCandidateFallback(t *testing.T) {
 	st.reads[launchersManagedKey] = 0
 	st.onRead = func(st *settingsFaultStore, key string, n int) {
 		if key == launchersManagedKey && n > 2 {
-			st.failRead = key
+			st.setFailRead(key)
 		}
 	}
 	st.mu.Unlock()
@@ -532,7 +532,7 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 		setup func(*Service, *settingsFaultStore)
 	}{
 		{name: "prefix", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.failPrefix = errors.New("prefix unavailable")
+			st.setFailPrefix(errors.New("prefix unavailable"))
 		}},
 		{name: "hidden launchers", key: modelRecordKey("kb"), bind: ModelBinding{Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
 			st.failKey(launchersHiddenKey, errors.New("hidden unavailable"))
@@ -556,7 +556,7 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 		}},
 		{name: "unknown inherited purpose", key: modelKey("unknown.inherited"), bind: ModelBinding{Model: "sonnet"}},
 		{name: "batch", key: modelRecordKey("kb"), bind: ModelBinding{Provider: "launcher.chat", Model: "sonnet"}, setup: func(_ *Service, st *settingsFaultStore) {
-			st.failSecondPut = true
+			st.setFailSecondPut(true)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -580,11 +580,11 @@ func TestChatSaveTierAliasFailuresWriteNothing(t *testing.T) {
 func TestChatSaveTierAliasUsesOneManagedSnapshot(t *testing.T) {
 	s, _, st := chatAliasFixture(t)
 	putAliasRecord(t, st, modelRecordKey("kb"), 1, ModelBinding{Model: "sonnet"})
-	st.onRead = func(st *settingsFaultStore, key string, n int) {
+	st.setOnRead(func(st *settingsFaultStore, key string, n int) {
 		if key == launchersManagedKey && n > 2 {
-			st.failRead = key
+			st.setFailRead(key)
 		}
-	}
+	})
 	if code, body := clearChatAliasTiers(t, s); code != 200 {
 		t.Fatalf("save: %d %s", code, body)
 	}

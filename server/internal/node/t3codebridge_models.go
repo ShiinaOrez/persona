@@ -1,0 +1,230 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+)
+
+// The provider and model a thread Persona starts in T3 Code runs with (docs/integrations/engines.md "T3 Code"). T3
+// Code starts a thread with the model its caller passes, else its project's default model, and refuses a start in a
+// project that has none ("Pass modelSelection: the project has no default model"). A project made with `t3 project`,
+// the MCP tools or a folder opened in the desktop app has none until the user sets one, so the bridge picks the provider
+// and the model itself and passes them (`t3 thread start --provider --model`, t3_thread_launch's modelSelection), from
+// the launcher and model the start asked for and what T3 Code offers (orchestrator_capabilities):
+//
+//   - The provider: T3 Code's provider instance named as the launcher; else the usable ones of the kind of agent the
+//     launcher starts (t3codeDrivers): the project's default model's instance when it is one of them, else the one
+//     named after the driver (the instance T3 Code makes by default), else the first T3 Code lists. Usable is enabled,
+//     installed and signed in: no constraint listed.
+//   - The model: the one picked for the start when that provider offers it; else the project's default model when it
+//     is that provider's; else the first model T3 Code lists for it, the top of its model picker (the user's order).
+//   - A start that names neither a launcher nor a model in a project with a default model leaves both to T3 Code.
+//
+// A launcher of a kind T3 Code has no usable provider of is refused (launcher_kind_missing) before anything is sent.
+
+// t3codeDrivers is the T3 Code driver of each kind of Persona agent it runs.
+var t3codeDrivers = map[string]string{
+	"claude":   "claudeAgent",
+	"codex":    "codex",
+	agyAgent:   "antigravity",
+	"cursor":   "cursor",
+	"pi":       "pi",
+	"opencode": "opencode",
+}
+
+// t3codeAsked is what a start asked a new thread to run with: its launcher, the kind of agent that launcher starts
+// (the node's agent_type) and the model picked; all may be "".
+type t3codeAsked struct {
+	launcher, kind, model string
+}
+
+// t3codeModelSelection is T3 Code's ModelSelection: a provider instance and a model. A project's default may name the
+// instance as provider (an older form T3 Code still reads).
+type t3codeModelSelection struct {
+	InstanceID string `json:"instanceId"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+}
+
+func (s *t3codeModelSelection) instance() string {
+	if s == nil {
+		return ""
+	}
+	return firstOf(strings.TrimSpace(s.InstanceID), strings.TrimSpace(s.Provider))
+}
+
+// t3codeProvider is a provider instance as orchestrator_capabilities lists it (the fields the bridge reads).
+type t3codeProvider struct {
+	ID          string  `json:"providerInstanceId"`
+	Driver      string  `json:"driverKind"`
+	DisplayName *string `json:"displayName"`
+	Models      []struct {
+		ID string `json:"id"`
+	} `json:"models"`
+	OmittedModels int      `json:"omittedModels"`
+	Constraints   []string `json:"constraints"`
+}
+
+func (p t3codeProvider) name() string {
+	if p.DisplayName != nil && strings.TrimSpace(*p.DisplayName) != "" {
+		return strings.TrimSpace(*p.DisplayName)
+	}
+	return p.ID
+}
+
+func (p t3codeProvider) lists(model string) bool {
+	return slices.ContainsFunc(p.Models, func(m struct {
+		ID string `json:"id"`
+	}) bool {
+		return m.ID == model
+	})
+}
+
+// providers lists T3 Code's provider instances and their models; search narrows the models to those matching it.
+func (b *t3codeBridge) providers(ctx context.Context, search string) ([]t3codeProvider, error) {
+	args := map[string]any{}
+	if search != "" {
+		args["search"] = search
+	}
+	var res struct {
+		Providers []t3codeProvider `json:"providers"`
+	}
+	if err := b.mcp.call(ctx, "orchestrator_capabilities", args, &res); err != nil {
+		return nil, err
+	}
+	return res.Providers, nil
+}
+
+// modelFor is the provider and model a new thread in project p starts with for what its start asked; nil when T3 Code
+// is to use the project's default model (t3codebridge_models.go's rules above).
+func (b *t3codeBridge) modelFor(ctx context.Context, p t3codeProject, asked t3codeAsked) (*t3codeModelSelection, error) {
+	def := p.DefaultModelSelection
+	if def.instance() == "" || strings.TrimSpace(def.Model) == "" {
+		def = nil
+	}
+	if asked.launcher == "" && asked.model == "" && def != nil {
+		return nil, nil
+	}
+	all, err := b.providers(ctx, "")
+	if err != nil {
+		if def != nil { // T3 Code would not say what it offers (an older server): its project's default still starts
+			if b.logf != nil {
+				b.logf("t3code bridge: listing T3 Code's providers: %v; starting with the project's default model", err)
+			}
+			return nil, nil
+		}
+		return nil, err
+	}
+	var usable []t3codeProvider
+	for _, pr := range all {
+		if len(pr.Constraints) == 0 && pr.ID != "" {
+			usable = append(usable, pr)
+		}
+	}
+	prov, found := t3codeProviderFor(usable, asked, def)
+	if !found {
+		return nil, errT3CodeNoProvider(asked, usable)
+	}
+	model := ""
+	switch {
+	case asked.model != "" && b.offers(ctx, prov, asked.model):
+		model = asked.model
+	case def != nil && def.instance() == prov.ID:
+		model = strings.TrimSpace(def.Model)
+	case len(prov.Models) > 0:
+		model = prov.Models[0].ID
+	default:
+		return nil, &rpc.Error{Code: proto.CodeLauncherKindMissing,
+			Message: "T3 Code 的 " + prov.name() + " 没有列出可用的模型，没有启动。在 T3 Code 里给它配一个模型，或给这个项目设默认模型。"}
+	}
+	if asked.model != "" && model != asked.model && b.logf != nil {
+		b.logf("t3code bridge: T3 Code's %s does not offer model %q; starting with %q", prov.ID, asked.model, model)
+	}
+	return &t3codeModelSelection{InstanceID: prov.ID, Model: model}, nil
+}
+
+// t3codeProviderFor picks the provider of a new thread among the usable ones (modelFor).
+func t3codeProviderFor(usable []t3codeProvider, asked t3codeAsked, def *t3codeModelSelection) (t3codeProvider, bool) {
+	if asked.launcher != "" {
+		if i := slices.IndexFunc(usable, func(p t3codeProvider) bool { return p.ID == asked.launcher }); i >= 0 {
+			return usable[i], true
+		}
+	}
+	driver := ""
+	switch {
+	case asked.launcher != "" || asked.kind != "":
+		driver = t3codeDrivers[firstOf(asked.kind, launcherAgentType(asked.launcher))]
+	case def != nil: // a model picked with no launcher: the project's default provider
+		if i := slices.IndexFunc(usable, func(p t3codeProvider) bool { return p.ID == def.instance() }); i >= 0 {
+			return usable[i], true
+		}
+		driver = "codex"
+	default:
+		driver = "codex" // T3 Code's default provider
+	}
+	if driver == "" {
+		return t3codeProvider{}, false
+	}
+	var kind []t3codeProvider
+	for _, p := range usable {
+		if p.Driver == driver {
+			kind = append(kind, p)
+		}
+	}
+	if len(kind) == 0 {
+		return t3codeProvider{}, false
+	}
+	for _, want := range []string{def.instance(), driver} {
+		if want == "" {
+			continue
+		}
+		if i := slices.IndexFunc(kind, func(p t3codeProvider) bool { return p.ID == want }); i >= 0 {
+			return kind[i], true
+		}
+	}
+	return kind[0], true
+}
+
+// offers reports whether provider p offers model: among the models T3 Code listed for it, or, when it left some out,
+// among those matching the model's id.
+func (b *t3codeBridge) offers(ctx context.Context, p t3codeProvider, model string) bool {
+	if p.lists(model) {
+		return true
+	}
+	if p.OmittedModels == 0 {
+		return false
+	}
+	found, err := b.providers(ctx, model)
+	if err != nil {
+		return false
+	}
+	i := slices.IndexFunc(found, func(f t3codeProvider) bool { return f.ID == p.ID })
+	return i >= 0 && found[i].lists(model)
+}
+
+// errT3CodeNoProvider refuses a start whose launcher T3 Code has no usable provider for, naming those it has.
+func errT3CodeNoProvider(asked t3codeAsked, usable []t3codeProvider) error {
+	what := firstOf(asked.launcher, asked.kind, "codex")
+	names := make([]string, 0, len(usable))
+	for _, p := range usable {
+		names = append(names, p.name())
+	}
+	msg := "T3 Code 里没有能跑 " + what + " 的可用 provider（没开、没装或没登录），这条消息没有发出。"
+	if len(names) > 0 {
+		msg += "它现在能用的：" + strings.Join(names, "、") + "。换一个启动器，或在 T3 Code 的设置里打开对应的 provider。"
+	} else {
+		msg += "在 T3 Code 的设置里打开一个 provider 后再试。"
+	}
+	return &rpc.Error{Code: proto.CodeLauncherKindMissing, Message: msg}
+}
+
+// isT3CodeRefusal reports whether err is a refusal the bridge made itself (an rpc.Error), not a failure to ask T3 Code.
+func isT3CodeRefusal(err error) bool {
+	var re *rpc.Error
+	return errors.As(err, &re)
+}

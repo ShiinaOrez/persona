@@ -4,7 +4,7 @@
 // kind builds them from its own sources (an Agent: its computer's launchers; a Persona chat: the assistant's list).
 import { t } from "../i18n";
 import { formatTokens } from "./tokens";
-import { effortVariantBase, matches } from "./launcher-models";
+import { effortVariantBase, LAUNCHER_DEFAULT_MODEL_ID, matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
 import { isCurrentModel } from "./model-switch";
 import { familyBlocks, type PanelBlock } from "./model-families";
@@ -59,9 +59,13 @@ export interface PanelModel {
    *  (`<base>-<level>`, named "<Name> (<Level>)"). The row stands for one of them (`id`, its level `defaultEffort`) and
    *  its effort control picks another level's ID; `efforts` are the levels. */
   variants?: EffortVariants;
-  /** It stands for whatever its provider runs when no model is given (New Agent's "Default" row), not a model of its
-   *  own: no other provider's row is the same model. */
+  /** It stands for whatever its provider runs when no model is given (New Agent's "Default" row, Claude Code's `default`
+   *  entry: followDefaultRow), not a model of its own: no other provider's row is the same model. */
   providerDefault?: boolean;
+  /** A `providerDefault` row: the model it runs, by name ("Opus 5.5"; lib/session-models.ts defaultRunsName). A one-line
+   *  summary of what runs (the default view's "Auto:" line, the effort column's header, a Persona chat's strip while it
+   *  follows a default) says it, not the row's name. */
+  runs?: string;
   /** A concrete catalog model currently advertised as the launcher's default: picking it pins its concrete ID. */
   currentDefault?: boolean;
 }
@@ -221,6 +225,26 @@ export function resetOverride(all: PanelOverrides, provider: string, model: stri
   if (!(k in all)) return all;
   const out = { ...all };
   delete out[k];
+  return out;
+}
+
+// ── a provider's Default row ──────────────────────────────────────────────────
+
+/** Claude Code's own "no model given" entry (`default`, "Default (recommended)" in its /model menu) in an Agent's or a
+ *  Persona chat's panel, as New Agent's Default row reads (#18970): "Follow launcher default" ("Follow Model settings"
+ *  where they name the model it runs, `setting`), the model it runs (`runs`, lib/session-models.ts defaultRunsName)
+ *  first on its second line, then the list's own description only while the entry itself is what runs (`own`: the
+ *  row its list marks default, no setting naming another model), without the model it names first again. Not a model
+ *  of its own. Every other row stays as it is. */
+export function followDefaultRow(m: PanelModel, runs: string, o: { own?: boolean; setting?: boolean } = {}): PanelModel {
+  if (m.id !== LAUNCHER_DEFAULT_MODEL_ID || m.custom) return m;
+  const { description, ...row } = m;
+  const out: PanelModel = { ...row, name: t(o.setting ? "newagent.follow_row" : "lib-new-agent-panel.follow_launcher"), providerDefault: true };
+  let note = o.own ? description : undefined;
+  if (note && runs && (note === runs || note.startsWith(`${runs} · `))) note = note.slice(runs.length + 3);
+  const detail = [runs, note].filter(Boolean).join(" · ");
+  if (detail) out.description = detail;
+  if (runs) out.runs = runs;
   return out;
 }
 

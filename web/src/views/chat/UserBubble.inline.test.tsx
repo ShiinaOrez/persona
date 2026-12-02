@@ -58,7 +58,10 @@ describe("inline references in sent bubbles", () => {
       const button = buttons[i];
       expect(button.type).toBe("button");
       expect(button.tabIndex).toBe(0);
-      expect(button.querySelector("svg")?.getAttribute("width")).toBe("14");
+      expect(button.classList.contains("inline-reference")).toBe(true);
+      const icon = button.querySelector("svg");
+      expect(icon?.getAttribute("width")).toBe("14");
+      expect(icon?.getAttribute("class")).toContain("inline-reference-icon");
       expect(button.getAttribute("aria-expanded")).toBe("false");
       const id = button.getAttribute("aria-controls");
       expect(id).toBeTruthy();

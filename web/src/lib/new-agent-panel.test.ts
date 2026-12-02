@@ -3,6 +3,7 @@
 // when a choice goes along to another computer; plus the shared panel's parts New Agent added (presets, no Recommended
 // group, the row lit shows the form's setup, engine choices).
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import { codexDefaultModels } from "./launcher-model-binding.fixture";
 import { startPicks, typedModelOffered, type LauncherModels, type PickerTier } from "./launcher-models";
 import { engineChoices, engineSetup, panelSections, shownEffort, type PanelProvider, type SectionsInput } from "./model-panel";
@@ -79,7 +80,26 @@ describe("the panel's providers", () => {
     expect(claude.models?.[0]).toMatchObject({ name: "跟随 Agents 设置", description: "Sonnet 5.5 · Use the default model", providerDefault: true, defaultEffort: "high", efforts: ["low", "medium", "high"] });
     expect(claude.typable).toBe(true);
     // another launcher's Default row names the model its default entry stands for, by the list's own name for it
-    expect(provider(panel({ configured: null }), "claude").models?.[0]).toMatchObject({ name: "跟随启动器默认", description: "Opus 5.5 · Use the default model" });
+    expect(provider(panel({ configured: null }), "claude").models?.[0]).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5 · Use the default model", runs: "Opus 5.5" });
+  });
+
+  it("a launcher whose own settings fix a model: its Default row and the pill name that model, never the default entry", () => {
+    // the node marks the configured model's row default; Claude Code's own entry keeps only what it resolves to, and its
+    // words, about that other model, are not the Default row's
+    const fixedList: LauncherModels = { agent: "claude", models: [
+      { id: "default", name: "Default (recommended)", description: "Use the default model", resolved: "claude-opus-5-5", efforts: EFFORTS },
+      { id: "opus", name: "Opus", resolved: "claude-opus-5-5", default: true, efforts: EFFORTS },
+      { id: "sonnet", name: "Sonnet", resolved: "claude-sonnet-5-5", efforts: EFFORTS },
+    ] };
+    const gw: Launcher = { name: "gw" };
+    const p = panel({ launchers: [gw], listOf: () => ({ list: fixedList }), configured: null, runs: "gw", tiers: [] });
+    expect(provider(p, "gw").models?.map((m) => [m.id, m.name, m.description, m.currentDefault])).toEqual([
+      ["default", t("lib-new-agent-panel.follow_launcher"), "Opus", undefined],
+      ["opus", "Opus", undefined, true],
+      ["sonnet", "Sonnet", undefined, undefined],
+    ]);
+    expect(provider(p, "gw").defaultModel).toBe("Opus");
+    expect(newAgentPill({ launchers: [gw], runs: "gw", list: { list: fixedList }, choice: none, configured: null, fallback: "" }).model).toBe("Opus");
   });
 
   it("a launcher that failed its check here is listed, its rows off with why and a fix to show (#1643)", () => {

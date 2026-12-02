@@ -592,6 +592,9 @@ var rpcFailureKeys = map[string]string{
 	proto.CodeAgyUpgrading:        "rpc-errors.agy_upgrading",
 	proto.CodeAgyColdStartTimeout: "rpc-errors.agy_cold_start_timeout",
 	proto.CodeAgyIncompatible:     "rpc-errors.agy_incompatible",
+	// Exclusive task workspace concurrency refusals (#21106)
+	proto.CodeWorkspaceStartInFlight: "rpc-errors.workspace_start_in_flight",
+	proto.CodeWorkspaceSessionActive: "rpc-errors.workspace_session_active",
 	// a start's new tab stopped on its shell (node/shellsettle.go, #2570)
 	proto.CodeShellWaiting:      "rpc-errors.shell_waiting",
 	proto.CodeStartLineRejected: "rpc-errors.start_line_rejected",
@@ -1155,7 +1158,8 @@ func Summary(l i18n.Lang, code string, data map[string]any) string {
 func Sentence(l i18n.Lang, code string, data map[string]any) string {
 	switch code {
 	case "readonly_unsupported", proto.CodeDirectoryUntypable, "omp_options", proto.CodeAgyCompanionOffline,
-		proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible: // refusal needs no request parameters
+		proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible,
+		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive: // refusal needs no request parameters
 		return i18n.T(l, rpcFailureKeys[code])
 	}
 	if code == proto.CodeCodexInvalidConfigModel {

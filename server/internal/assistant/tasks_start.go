@@ -1628,6 +1628,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			if pt.TodoID == t.TodoID {
 				pt.Dispatch = t.Dispatch // the latest start's: a start on no tier clears an earlier one
 				pt.WorkspaceError = nil
+				pt.StartOpID = ""
 				pt.Error, pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = "", "", nil, nil
 			}
 		}); saveErr != nil {
@@ -2096,6 +2097,12 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		if typed, err = s.answerKeptTab(ctx, m, t, inPane, with.answer); err != nil {
 			return nil, false, err
 		}
+	} else {
+		if view, reconciled, rerr := s.reconcileBeforeManualRetry(ctx, p.ID, i, cur, t, m, with); rerr != nil {
+			return nil, false, rerr
+		} else if reconciled {
+			return view, false, nil
+		}
 	}
 	reopened, run, ok, err := s.reopenFailedTodo(ctx, todoID, *cur.DoneAt)
 	if err != nil {
@@ -2132,6 +2139,96 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	t.inPane = inPane
 	s.startPlanTaskAsync(p.ID, p.Conversation, i, t, true, func() { s.endTaskStart(todoID, st, proto.Session{}) })
 	return view, true, nil
+}
+
+// reconcileBeforeManualRetry checks whether a previous timed-out start for cur
+// is still running or already created a live unlinked session in its dedicated
+// workspace, adopting it back onto the original to-do instead of spawning a
+// duplicate concurrent Agent in the same worktree (#21106).
+func (s *Service) reconcileBeforeManualRetry(ctx context.Context, planID string, index int, cur Todo, t PlanTask, m Device, with retryWith) (json.RawMessage, bool, error) {
+	attachExisting := func(sid, agent string) (json.RawMessage, bool, error) {
+		reopened, run, ok, err := s.reopenFailedTodo(ctx, cur.ID, *cur.DoneAt)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			view, err := json.Marshal(reopened)
+			return view, true, err
+		}
+		t.run = run
+		t.startedAgent = agent
+		if err := s.patchPlanTask(ctx, planID, index, func(pt *PlanTask) {
+			if pt.TodoID == cur.ID {
+				pt.StartOpID = ""
+				pt.WorkspaceError = nil
+				pt.Error, pt.ErrorCode, pt.ErrorArgs, pt.RetryWith = "", "", nil, nil
+			}
+		}); err != nil {
+			s.logf("plan %s: clear error on manual retry adoption: %v", planID, err)
+		}
+		if err := s.linkPlanAgent(ctx, t, m.ID, sid, false); err != nil {
+			if ferr := s.failTodo(ctx, cur.ID, err.Error(), run); ferr != nil {
+				s.logf("task %s: rollback manual retry adoption fail: %v", cur.ID, ferr)
+			}
+			return nil, false, err
+		}
+		s.logf("task %s: manual retry adopted existing live session %s/%s instead of launching a duplicate", cur.ID, m.ID, sid)
+		view, err := s.todoView(ctx, cur.ID)
+		return view, true, err
+	}
+
+	if opID := cmp.Or(t.StartOpID, t.HandoffID); opID != "" {
+		if st, ok := s.queryStartOpStatus(ctx, m.ID, opID); ok {
+			switch st.State {
+			case proto.StartStatusPending:
+				return nil, false, retryRefused{fmt.Errorf("a previous start for this task is still running on %s; wait for it to settle instead of starting a duplicate", m.Name)}
+			case proto.StartStatusStarted:
+				if sid := strings.TrimSpace(st.SessionID.String()); sid != "" {
+					if linked, lok := s.openTodoSessionIDs(ctx, m.ID); lok && !linked[sid] {
+						if with.launcher != "" {
+							return nil, false, retryRefused{fmt.Errorf("a previous start already created session %s on %s; inspect or stop it before starting on %s", sid, m.Name, with.launcher)}
+						}
+						sess, _ := s.session(ctx, m.ID, sid)
+						return attachExisting(sid, sess.Agent)
+					}
+				}
+			}
+		}
+	}
+
+	if !t.hasDedicatedTaskWorkspace() || strings.TrimSpace(t.Cwd) == "" {
+		return nil, false, nil
+	}
+	list, err := s.sessions(ctx, m.ID)
+	if err != nil {
+		return nil, false, nil
+	}
+	linked, ok := s.openTodoSessionIDs(ctx, m.ID)
+	if !ok {
+		return nil, false, nil
+	}
+	dirKey := s.taskDirKey(ctx, m.ID)
+	var live []proto.Session
+	for _, c := range list {
+		if !liveWorkspaceSession(c) || sessionLinkedToOpenTodo(linked, c) || !sessionMatchesTaskDir(dirKey, c, t.Cwd) {
+			continue
+		}
+		if c.SourceKind != proto.SourceRuntime && !c.StartedByPersona {
+			continue
+		}
+		live = append(live, c)
+	}
+	if len(live) == 0 {
+		return nil, false, nil
+	}
+	if len(live) == 1 && with.launcher == "" {
+		return attachExisting(live[0].SessionID, live[0].Agent)
+	}
+	ids := make([]string, 0, len(live))
+	for _, c := range live {
+		ids = append(ids, c.SessionID)
+	}
+	return nil, false, retryRefused{fmt.Errorf("workspace %s on %s already has live session(s) (%s); inspect or stop them instead of launching another concurrent Agent", t.Cwd, m.Name, strings.Join(ids, ", "))}
 }
 
 // continueText is what goes on a cut-off turn: what the chat's "Retry" on an API error card sends.

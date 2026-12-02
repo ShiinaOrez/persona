@@ -162,23 +162,24 @@ func TestFixedTaskAsyncAuthenticationFailureIsNotMoved(t *testing.T) {
 	if todo.DoneAt == nil || len(todo.Agents) != 0 || !strings.Contains(todo.StartError, "Not logged in") {
 		t.Fatalf("failure hidden: %+v", todo)
 	}
-	items, _, err := s.feed(context.Background(), "conv9", time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, item := range items {
-		if item.Kind == feedReceipt {
-			var receipt receiptBody
-			if err := json.Unmarshal(item.Body, &receipt); err != nil {
-				t.Fatal(err)
-			}
-			found = found || receipt.State == "failed"
+	waitFor(t, "asynchronous failure receipt", func() bool {
+		items, _, err := s.feed(context.Background(), "conv9", time.Time{})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if !found {
-		t.Fatal("missing asynchronous failure receipt")
-	}
+		for _, item := range items {
+			if item.Kind == feedReceipt {
+				var receipt receiptBody
+				if err := json.Unmarshal(item.Body, &receipt); err != nil {
+					t.Fatal(err)
+				}
+				if receipt.State == "failed" {
+					return true
+				}
+			}
+		}
+		return false
+	})
 }
 
 func TestFixedTaskRejectsUnknownPoliciesAndPreservesEdits(t *testing.T) {

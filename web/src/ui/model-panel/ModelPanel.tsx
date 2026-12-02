@@ -240,10 +240,11 @@ export function ModelPanel({ anchor, onClose, providers, state, scope, onPick, o
     // the models' own order (a runtime's lowest level first); a level only some models list goes where it first shows
     return [...seen];
   }, [levelRow?.provider.models]);
-  // the default view (model + effort) says which engine · channel · model · effort it picked for you
+  // the default view (model + effort) says which engine · channel · model · effort it picked for you (a Default row: the
+  // model it runs)
   const autoRow = modelFirst ? (levelRow ?? rows.find((r) => r.current) ?? modelFirst.quick[0] ?? modelFirst.rows[0]) : undefined;
   const autoRoute = autoRow
-    ? [routeWords(axes, autoRow.provider.id), autoRow.model.name, autoRow.setup.effort ? effortTitle(autoRow.setup.effort) : ""].filter(Boolean).join(" · ")
+    ? [routeWords(axes, autoRow.provider.id), autoRow.model.runs || autoRow.model.name, autoRow.setup.effort ? effortTitle(autoRow.setup.effort) : ""].filter(Boolean).join(" · ")
     : "";
 
   const onInspectRef = useRef(onInspect);

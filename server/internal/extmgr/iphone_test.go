@@ -596,11 +596,11 @@ func TestIPhoneInstall(t *testing.T) {
 	mux := h.routes()
 	m, seen := iphoneMac(t, h, "mac", []proto.IPhoneDevice{testIPhone}, nil)
 	m.info.Arch = "arm64"
+	src := &helperDevices{urls: []string{"https://example.com/dl/v1/persona-iphone-bridge-darwin-arm64.gz"}}
+	h.opts.Devices = src
 	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
 		t.Fatal(err)
 	}
-	src := &helperDevices{urls: []string{"https://example.com/dl/v1/persona-iphone-bridge-darwin-arm64.gz"}}
-	h.opts.Devices = src
 	if code, _ := call(t, mux, "POST", "/api/v1/machines/mac/iphone/install", h.cfg.Token, ""); code != 404 {
 		t.Fatalf("installing needs the computer on: %d", code)
 	}

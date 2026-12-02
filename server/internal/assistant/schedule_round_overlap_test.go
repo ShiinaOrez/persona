@@ -43,7 +43,7 @@ func TestRoundRefusedForItsPreviousRoundsTaskIsRecordedSkipped(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	g.s.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/task-plans/"+planIDPattern.FindString(out)+"/start", strings.NewReader(`{"schedule_grant":true}`)))
-	waitFor(t, "the first round's agent", func() bool { return fakeStarts(g.f) == 1 })
+	waitFor(t, "the first round's agent", func() bool { return fakeStarts(g.f) == 1 && len(onlyTodo(g.s).Agents) == 1 })
 	g.s.endRound(machine, session, "deps")
 
 	machine, session2 := g.round("deps", nil)
@@ -73,7 +73,7 @@ func TestRoundRefusedForItsOwnTaskKeepsItsRun(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	g.s.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/task-plans/"+planIDPattern.FindString(out)+"/start", strings.NewReader(`{"schedule_grant":true}`)))
-	waitFor(t, "the round's agent", func() bool { return fakeStarts(g.f) == 1 })
+	waitFor(t, "the round's agent", func() bool { return fakeStarts(g.f) == 1 && len(onlyTodo(g.s).Agents) == 1 })
 	if _, err := roundTaskPlan(g, machine, session, "/wt/app/deps-1"); err == nil || !strings.Contains(err.Error(), "matches this request") {
 		t.Fatalf("the round's same task planned again: %v", err)
 	}

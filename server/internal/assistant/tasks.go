@@ -251,6 +251,14 @@ type PlanTask struct {
 	// failure receipt) and the admission queue loop retries it on a timer (task_queue.go, #6909). Cleared the moment
 	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
+	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
+	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
+	StartOpID string `json:"start_op_id,omitempty"`
+	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
+	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
+	preStartSessionIDs map[string]bool
+	startAttemptAt     time.Time
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).
 	defaulted bool

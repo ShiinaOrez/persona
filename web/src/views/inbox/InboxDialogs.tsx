@@ -27,7 +27,7 @@ import { Icon } from "../../ui/icons";
 import { Spark } from "./InboxParts";
 import { useItemReadOnly } from "./item-write-gate";
 import { handOffAgents, Target, TARGET_SUB } from "./HandOffTargets";
-import { OutboundSenderPicker, useOutboundSenderSelection } from "../chat/outbound-sender";
+import { OutboundSenderPicker, useOutboundSenderSelection, useOutboundToneAdapt } from "../chat/outbound-sender";
 import { invalidateInboxSenders, isEligibleInboxSenderItem, isSenderInvalidationCode, useInboxSenders } from "./outbound-senders";
 
 export function InboxExternalSourceDialog({ item, source, onClose }: {
@@ -96,13 +96,24 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
     unsentReplies.set(key, value);
     setText(value);
   };
+  const tone = useOutboundToneAdapt(sender, {
+    scopeKey: key,
+    enabled: eligibleSenders && !loading,
+    text,
+    onApplyText: keepText,
+    manager: item.manager,
+    headers: itemRequest(item),
+    disabled: loading || readOnly,
+  });
 
   const load = async (ask: string) => {
     const request = ++generation.current;
+    tone.reset();
     setLoading(true);
     try {
       const r = await api<{ text?: string }>(`${itemPath(item.id)}/draft`, { method: "POST", json: { instruction: ask }, headers: itemRequest(item) });
       if (request !== generation.current) return;
+      tone.reset();
       keepText(r.text ?? "");
       setInstruction("");
       setError("");
@@ -142,7 +153,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   };
 
   const send = () => {
-    if (readOnly || !sender.canSend) return;
+    if (readOnly || tone.converting || !sender.canSend) return;
     const selectedSender = sender.effectiveSelected;
     const onSendError = eligibleSenders
       ? (code?: string) => {
@@ -152,7 +163,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
     void sendReply(item, text.trim(), kept, undefined, selectedSender, onSendError);
     onClose();
   };
-  const canSend = !readOnly && !loading && sender.canSend && (text.trim().length > 0 || kept.length > 0);
+  const canSend = !readOnly && !loading && !tone.converting && sender.canSend && (text.trim().length > 0 || kept.length > 0);
   const replyNote = sender.hasOptions
     ? ""
     : larkCLI
@@ -209,7 +220,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
           })}
         </div>
       )}
-      {eligibleSenders && <OutboundSenderPicker selection={sender} className="mb-3" />}
+      {eligibleSenders && <OutboundSenderPicker selection={sender} tone={tone} className="mb-3" />}
       {replyNote && <p className="mb-2 text-[11.5px] leading-relaxed text-ink-3">{replyNote}</p>}
       <div className="relative">
         <textarea

@@ -761,6 +761,7 @@ export interface ItemsEvent {
   session_id: string;
   items: Item[];
   history?: string;
+  clear_floor_seq?: number;
   to_seq?: number;
   from_seq?: number;
   /** Highest committed seq when unexported projected live steps follow it (`committed_to_seq < to_seq`). */

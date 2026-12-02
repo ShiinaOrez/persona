@@ -909,7 +909,9 @@ func TestMeetingRoomCountedAsAssistant(t *testing.T) {
 // The room's tools: its meeting tools only, bound to its recording; meeting_lines reads its lines, meeting_earlier
 // only earlier meetings marked not private; any other tool is refused.
 func TestMeetingRoomTools(t *testing.T) {
-	r := newRoomFixture(t)
+	d := newFleetDevs() // the nodes' requests are the fleet's
+	d.add("server", "Server")
+	r := newRoomFixtureWithOpts(t, Options{Devices: d})
 	r.engine().EarlierMeetingsInAnswers = true
 	r.earlierMeeting("Exports over four megabytes are dropped")
 	sid := r.roomUp(meetingRec, "listener")
@@ -925,9 +927,6 @@ func TestMeetingRoomTools(t *testing.T) {
 	if !slices.Equal(names, []string{"meeting_lines", "meeting_earlier", "meeting_photo_note", "meeting_topics_set", "meeting_highlights_set"}) {
 		t.Fatalf("tools %v", names)
 	}
-	d := newFleetDevs() // the nodes' requests are the fleet's
-	d.add("server", "Server")
-	r.s.devs = d
 	call := func(name, args string) proto.ToolResult {
 		out, ok, err := r.s.NodeRequest(context.Background(), "server", "mcp.call", json.RawMessage(`{"name":"`+name+`","args":`+args+`,"session_id":"`+sid+`","assistant":true,"guest":true}`))
 		if !ok || err != nil {

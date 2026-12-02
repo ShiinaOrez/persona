@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -64,6 +65,15 @@ func (u *updater) prepareControlled(p *update.Pending, plan installupgrade.Cutov
 	intent = intent.WithCutover(plan, p.ToBuild)
 	id, err := state.BeginCutover(intent, func(id installupgrade.AttemptID) error {
 		p.ControlledAttempt = id.String()
+		if p.Development != nil {
+			path := update.DevelopmentAdoptionPath(u.dir)
+			if err := update.Save(path, p); err != nil {
+				return err
+			}
+			if err := secretkey.SyncDir(filepath.Dir(path)); err != nil {
+				return err
+			}
+		}
 		if err := update.Save(update.PendingPath(u.dir), p); err != nil {
 			return err
 		}
@@ -74,6 +84,7 @@ func (u *updater) prepareControlled(p *update.Pending, plan installupgrade.Cutov
 			status, inspectErr := state.Inspect()
 			if inspectErr == nil && status.Phase() == installupgrade.NoAttempt() {
 				u.clearFailedControlled()
+				update.ClearDevelopmentAdoption(u.dir, *p)
 			}
 			return errors.Join(err, inspectErr)
 		}

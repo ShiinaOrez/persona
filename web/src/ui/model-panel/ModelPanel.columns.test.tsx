@@ -5,7 +5,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LauncherModels } from "../../lib/launcher-models";
 import type { PanelModel, PanelProvider, PanelState } from "../../lib/model-panel";
+import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
 
 vi.hoisted(() => {
@@ -22,6 +24,7 @@ vi.hoisted(() => {
 
 const { ModelPanel } = await import("./ModelPanel");
 const { panelStoreKey } = await import("./store");
+const { sessionPanel } = await import("../../lib/session-panel");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -314,6 +317,23 @@ describe("the model panel's columns", () => {
     expect(groups.find((g) => g.dataset.panelFamily === "claude")?.querySelector("[data-panel-fold]")).toBeNull();
     expect(groups.find((g) => g.dataset.panelFamily === "gpt")?.querySelector("[data-panel-fold]")).toBeNull();
     expect(groups.find((g) => g.dataset.panelFamily === "other")?.querySelector("[data-panel-fold]")).toBeNull();
+  });
+
+  it("an Agent's Claude Code default entry keeps the model it runs as its second line, with no ID line; the effort column names that model", async () => {
+    const list: LauncherModels = { agent: "claude", models: [
+      { id: "default", name: "Default (recommended)", default: true, resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
+      { id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ["low", "medium", "high"] },
+    ] };
+    // no model reported yet: the default entry is what runs
+    const s = { machine_id: "mac", session_id: "s1", title: "t", cwd: "/code", status: "idle", state: "idle", agent: "claude", launcher: "claude", effort: "high" } as Session;
+    const { providers, state: running } = sessionPanel(s, [{ name: "claude" }], () => ({ list }));
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={vi.fn()} providers={providers} state={running} scope="agent" onPick={vi.fn(async () => true)} />));
+    await flush();
+    const entry = rows().find((r) => r.dataset.panelRow === "model:claude\ndefault")!;
+    expect(label(entry)).toBe(t("lib-new-agent-panel.follow_launcher"));
+    expect(entry.querySelector('[title="Opus 5.5"]')?.textContent).toBe("Opus 5.5");
+    expect(entry.querySelector("[data-row-id]")).toBeNull();
+    expect(document.body.querySelector("[data-panel-levels] span.ml-auto")?.textContent).toBe("Opus 5.5");
   });
 });
 

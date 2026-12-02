@@ -82,6 +82,13 @@ type RuntimeHost struct {
 	// opencode runs the opencode ACP companion when opencode is installed and autoCompanions is enabled (opencodebridge.go).
 	opencode       opencodeBridge
 	autoCompanions bool
+	bgWG           sync.WaitGroup
+}
+
+func (rh *RuntimeHost) waitDone() {
+	if rh != nil {
+		rh.bgWG.Wait()
+	}
 }
 
 // NewRuntimeHost is a runtime socket at path (RuntimeSocketPath when empty) for a resident node; Attach starts it.
@@ -424,7 +431,9 @@ func (rh *RuntimeHost) Listen(ctx context.Context) error {
 		rh.setOpencodeBridge(true)
 		rh.setAgyDesktopBridge(true)
 	}
+	rh.bgWG.Add(1)
 	go func() {
+		defer rh.bgWG.Done()
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
@@ -474,11 +483,23 @@ func (rh *RuntimeHost) listenOnce(ctx context.Context) (net.Listener, error) {
 		fi, _ := os.Stat(rh.path)
 		ln = keepListener(rh.path, raw, fi)
 	}
+	rh.bgWG.Add(1)
 	go func() {
+		defer rh.bgWG.Done()
 		<-ctx.Done()
 		ln.Close()
 	}()
-	go acceptloop.Run(ctx, ln, rh.logger.Printf, func(c net.Conn) { go rh.serve(ctx, c) })
+	rh.bgWG.Add(1)
+	go func() {
+		defer rh.bgWG.Done()
+		acceptloop.Run(ctx, ln, rh.logger.Printf, func(c net.Conn) {
+			rh.bgWG.Add(1)
+			go func() {
+				defer rh.bgWG.Done()
+				rh.serve(ctx, c)
+			}()
+		})
+	}()
 	return ln, nil
 }
 

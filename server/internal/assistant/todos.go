@@ -131,8 +131,15 @@ type Todo struct {
 	// origin; omitted when unset (#14660).
 	DirectionID     string `json:"direction_id,omitempty"`
 	directionStored bool
-	SplitFrom       string `json:"split_from,omitempty"`
-	MergedInto      string `json:"merged_into,omitempty"`
+	// ConversationID: optional originating conversation linked to this to-do (1:N, supporting cross-direction rooms),
+	// decoupled from origin, direction_id, supervision, and todo_agents; omitted when unset (#21058).
+	ConversationID string `json:"conversation_id,omitempty"`
+	// WaitingKind and WaitingOn: optional structured waiting-on state on the to-do, distinct from interaction-card
+	// execution_wait_actor and automated dependency blockers; omitted when unset (#21058).
+	WaitingKind string `json:"waiting_kind,omitempty"`
+	WaitingOn   string `json:"waiting_on,omitempty"`
+	SplitFrom   string `json:"split_from,omitempty"`
+	MergedInto  string `json:"merged_into,omitempty"`
 	// ItemType: stored explicit 2-type classification ("personal" or "task"), or "" when unset (#15758).
 	// Emitted only on listedTodo when todos_v2=true so legacy/mobile wire payloads remain byte-identical when off.
 	ItemType string `json:"-"`
@@ -1196,6 +1203,13 @@ func (s *Service) todoRoutes() {
 				return
 			}
 		}
+		filterConvID := strings.TrimSpace(r.URL.Query().Get("conversation_id"))
+		filterWaitingKind, err := todoWaitingKind(r.URL.Query().Get("waiting_kind"))
+		if err != nil {
+			apierr.WriteCode(w, http.StatusBadRequest, "invalid_todo_waiting_kind", err)
+			return
+		}
+		filtered := filterConvID != "" || filterWaitingKind != ""
 		writes := s.trevision.writes.Load()
 		ctx := r.Context()
 		isExtension := r.Header.Get(RoleHeader) == roleExtension
@@ -1240,9 +1254,22 @@ func (s *Service) todoRoutes() {
 					}
 				}
 			}
-			if !paged {
+			if !paged && !filtered {
 				s.tagTodoRevision(w, writes, p, prefs, directions)
 			}
+		}
+		if filtered {
+			matched := make([]listedTodo, 0, len(list))
+			for _, row := range list {
+				if filterConvID != "" && row.ConversationID != filterConvID {
+					continue
+				}
+				if filterWaitingKind != "" && row.WaitingKind != filterWaitingKind {
+					continue
+				}
+				matched = append(matched, row)
+			}
+			list = matched
 		}
 		var closedNext string
 		var closedHasMore bool
@@ -1328,6 +1355,10 @@ func (s *Service) todoRoutes() {
 			plan.RequireAcceptedAfter = in.RequireAcceptedAfter
 		}
 		if err := in.todoPlanIn.edit(&plan); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := validateTodoWaitingEdit("", "", plan); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -1438,6 +1469,10 @@ func (s *Service) todoRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
+		if err := validateTodoWaitingEdit(cur.WaitingKind, cur.WaitingOn, e); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
 		if s.settings(r.Context()).todosV2On() && in.ItemType != nil {
 			it, err := todoItemType(*in.ItemType)
 			if err != nil {
@@ -1508,6 +1543,8 @@ func (s *Service) todoRoutes() {
 				apierr.Write(w, http.StatusConflict, err) // report its outcome instead: POST …/decisions {source: "reported"}
 			} else if hold := (*taskCloseHoldError)(nil); errors.As(err, &hold) {
 				apierr.WriteCode(w, http.StatusConflict, "todo_close_active", i18n.Err("assistant-todos.close_not_confirmed"))
+			} else if errors.Is(err, db.ErrInvalidTodoWaitingKind) || errors.Is(err, db.ErrTodoWaitingOnTooLong) || errors.Is(err, db.ErrTodoWaitingOnRequiresKind) {
+				apierr.Write(w, http.StatusBadRequest, err)
 			} else if pe := (*pieceError)(nil); errors.As(err, &pe) {
 				if ext {
 					_, sanitized, handled := s.checkPiecesForExtension(ctx, w, id, pieces)

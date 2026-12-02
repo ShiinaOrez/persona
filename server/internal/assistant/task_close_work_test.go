@@ -235,16 +235,15 @@ func TestTaskCloseWorkRefusesWithdrawal(t *testing.T) {
 }
 
 func TestTaskCloseWorkRefusesLeaderAndRehome(t *testing.T) {
-	s, f := newQuietService(t)
+	d := newFleetDevs()
+	d.add("box", "Box")
+	s, f := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: d})
 	ctx := t.Context()
 	lead := startTaskLeader(t, s, f)
 	worker := planWorker(t, s, f, nil)
-	d := newFleetDevs()
-	d.add("box", "Box")
 	row := proto.Session{MachineID: "box", SessionID: worker.Agents[0].SessionID, Status: proto.StatusIdle,
 		Loop: closeTestLoop(t, time.Now(), "cron")}
 	d.setSessions("box", []proto.Session{row})
-	s.devs = d
 	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
 		raw, _ := json.Marshal(map[string]any{"todo_id": worker.ID, "verdict": verdict})
 		if _, err := s.leaderReview(ctx, lead.Agents[0], raw); err == nil || !strings.Contains(err.Error(), "loop (cron)") ||

@@ -314,7 +314,7 @@ function AssistantModelPanelView({
   const startingMode = !chat.session && startServiceTier;
   const { providers, state } = useMemo(
     () => {
-      const projection = assistantPanel(setup, info, listOf, { typed, engine, running, switching: switchingMode, supervision: supervisionRequired, starting: startingMode, speeds: speedOptions({ service_tiers: tiers }) });
+      const projection = assistantPanel(setup, info, listOf, { typed, engine, running, switching: switchingMode, supervision: supervisionRequired, starting: startingMode, speeds: speedOptions({ service_tiers: tiers }), def: chat.def });
       const routeProviders = passthroughModelProviders(exec.catalog, mid);
       projection.providers = projection.providers.filter((p) => !routeProviders.some((route) => route.id === p.id));
       projection.providers.push(...routeProviders.map((p) => {
@@ -334,7 +334,7 @@ function AssistantModelPanelView({
       return projection;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `catalogVersion` stands for what was read from the default cache
-    [setup.provider, setup.model, setup.effort, setup.speed, info, listOf, typed, engine, runs, chat.session?.agent_label, running, tiers, switchingMode, startingMode, supervisionRequired, catalogVersion, exec.catalog, mid],
+    [setup.provider, setup.model, setup.effort, setup.speed, info, listOf, typed, engine, runs, chat.session?.agent_label, chat.def, running, tiers, switchingMode, startingMode, supervisionRequired, catalogVersion, exec.catalog, mid],
   );
   const latest = () => (getLatestSession ? getLatestSession() : chat.session ? (getSession(chat.session.machine_id, chat.session.session_id) ?? chat.session) : undefined);
   const key = assistantPickKey(chat);
@@ -501,7 +501,10 @@ function AssistantModelPanelView({
   const launcher = findAssistantLauncher(info, setup.provider);
   const activeProvider = providers.find((p) => p.id === (launcher?.name ?? setup.provider));
   const row = activeProvider?.models?.find((m) => m.id === state.current?.model);
-  const named = [launcher ? providerTitle(launcher) : (activeProvider?.name ?? canonicalLauncher(setup.provider)), row?.name].filter(Boolean).join(" · ");
+  // following a default, a provider's Default row is named by the model it runs, as the pill names it; a pick of that row
+  // keeps its name (it follows the launcher's default from then on)
+  const rowName = row?.providerDefault && setup.source !== "pick" ? row.runs || row.name : row?.name;
+  const named = [launcher ? providerTitle(launcher) : (activeProvider?.name ?? canonicalLauncher(setup.provider)), rowName].filter(Boolean).join(" · ");
 
   const confirmSwitch = async () => {
     const session = latest();

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -269,8 +270,18 @@ func TestTopicReplyDeliveredTwiceIsHandledOnce(t *testing.T) {
 func TestTopicWithoutAnOpenTodoIsToldOnce(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	e := newThreadEnv(t, nil)
+	var nowMu sync.Mutex
 	now := time.Unix(10_000_000, 0)
-	e.s.setLarkNow(func() time.Time { return now })
+	advanceNow := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+	e.s.setLarkNow(func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	})
 	l := e.s.botLang(context.Background())
 	unbound, done := i18n.T(l, "assistant-feishu.thread_unbound"), i18n.T(l, "assistant-feishu.thread_done")
 
@@ -290,21 +301,21 @@ func TestTopicWithoutAnOpenTodoIsToldOnce(t *testing.T) {
 	}
 	e.deliver(topicEvent("om_u1", "有人吗"))
 	check(1, unbound)
-	now = now.Add(9 * time.Minute)
+	advanceNow(9 * time.Minute)
 	e.deliver(topicEvent("om_u2", "在吗"))
 	check(1, unbound)
 	other := topicEvent("om_u3", "另一个话题")
 	other.Message.ThreadID = "omt_other"
 	e.deliver(other) // its own topic has not been told yet
 	check(2, unbound)
-	now = now.Add(2 * time.Minute) // 11 minutes since the first
+	advanceNow(2 * time.Minute) // 11 minutes since the first
 	e.deliver(topicEvent("om_u4", "还在吗"))
 	check(3, unbound)
 
 	// A todo that is done: its own hint, with the same limit.
 	id := e.topicTodo("发版")
 	e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
-	now = now.Add(11 * time.Minute)
+	advanceNow(11 * time.Minute)
 	e.deliver(topicEvent("om_d1", "补一句"))
 	check(4, done)
 	e.deliver(topicEvent("om_d2", "再补一句"))

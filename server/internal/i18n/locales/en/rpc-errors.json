@@ -28,6 +28,8 @@
   "agy_upgrading": "Antigravity on this computer is finishing an update and restarting, so nothing was started. Try again in a moment.",
   "agy_cold_start_timeout": "Antigravity on this computer waited too long for other active work to settle before starting, so nothing was started. Try again shortly.",
   "agy_incompatible": "The installed Antigravity CLI version on this computer failed Persona’s compatibility check, so nothing was started. Update Persona or switch to a supported Antigravity version.",
+  "workspace_start_in_flight": "Another task session is already starting in this workspace, so nothing was started. Wait for that start to finish.",
+  "workspace_session_active": "A live session is already running in this workspace, so Persona won’t start a second one there. Continue or stop the existing session first.",
   "node_outdated": "The computer’s Persona service is too old for this operation. Update it first.",
   "in_doubt": "Delivery cannot be confirmed. Check the result before sending again.",
   "guide_retry_refused": "Claude Code opened a guide dialog (“{dialog}”) while receiving this message. Persona dismissed it with Esc, but cannot confirm whether the first attempt arrived and the retry was refused ({retry_code}). Check the conversation or terminal before sending again.",

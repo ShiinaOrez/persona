@@ -53,5 +53,9 @@
   "prepare_failed": "Could not verify the destination or sender availability right now. Nothing was sent.",
   "no_sender_available": "No available sender can deliver to this target right now. Nothing was sent.",
   "target_unresolved": "Could not verify a recipient or chat name for this target. Resolve the chat or user first; nothing was sent.",
-  "reply_target_unverified": "Could not verify the replied-to message in this chat. Nothing was sent."
+  "reply_target_unverified": "Could not verify the replied-to message in this chat. Nothing was sent.",
+  "tone_adapt_invalid_request": "Invalid tone adaptation request.",
+  "tone_adapt_same_identity": "Source and target sender identities must differ.",
+  "tone_adapt_unavailable": "Tone adaptation is temporarily unavailable. Check your model configuration or try again.",
+  "tone_adapt_invariant_failed": "Could not safely adjust the tone without altering links, mentions, code, or numbers. Your original text was kept."
 }

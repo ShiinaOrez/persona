@@ -53,13 +53,16 @@ func newTaskService(t *testing.T) (*Service, *fakeHub) {
 // newTaskServiceOn is newTaskService with st as its database (nil: none).
 func newTaskServiceOn(t testing.TB, st Store) (*Service, *fakeHub) {
 	t.Helper()
+	return newTaskServiceWithOpts(t, st, Options{})
+}
+
+// newTaskServiceWithOpts is newTaskServiceOn with caller-supplied Options installed at construction.
+func newTaskServiceWithOpts(t testing.TB, st Store, opts Options) (*Service, *fakeHub) {
+	t.Helper()
 	f := newFakeHub()
 	f.sessions["box"] = nil
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	if st == nil {
-		return storelessService(t, f), f
-	}
-	return newServiceOn(t, f, st), f
+	return newServiceOnOpts(t, f, st, opts), f
 }
 
 func TestStoreLessFeedKeepsAnEarlierCardAtItsPosition(t *testing.T) {

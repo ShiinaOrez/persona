@@ -972,7 +972,8 @@ func TestUpdateSwapsPrograms(t *testing.T) {
 		t.Fatal("the program is not next to the hub's binary")
 	}
 	var pend update.Pending
-	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || len(pend.Programs) != 1 || pend.Programs[0].Target != placed || pend.Programs[0].Prev != "" {
+	if ok, _ := update.Load(update.PendingPath(h.upd.dir), &pend); !ok || !pend.RecoveryReady || !pend.InstallComplete ||
+		len(pend.Programs) != 1 || pend.Programs[0].Target != placed || pend.Programs[0].Prev != "" {
 		t.Fatalf("pending %+v", pend)
 	}
 	h.upd.rollback(pend, "test")

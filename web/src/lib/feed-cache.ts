@@ -22,6 +22,7 @@ export interface FeedCache {
   items: Item[];
   hasMore: boolean;
   history?: string;
+  clearFloorSeq?: number;
 }
 
 // This 64-bit FNV-1a fingerprint avoids copying the token into another storage key; it is not a security

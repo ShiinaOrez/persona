@@ -56,5 +56,15 @@
   "meeting_document": "只要文档",
   "meeting_skip": "这周跳过",
   "meeting_document_lead": "这周只看文档。改主意了？挑个时间：",
-  "meeting_skipped_lead": "这周不开会。改主意了？挑个时间："
+  "meeting_skipped_lead": "这周不开会。改主意了？挑个时间：",
+  "meeting_call_ringing": "Persona 正在给你打电话。",
+  "meeting_call_answered": "正在和 Persona 通话。",
+  "meeting_call_missed": "{time} Persona 打来的电话没接到。可以让 Persona 现在打，或者换个时间。",
+  "meeting_call_ended": "会议已在 {time} 开过。",
+  "meeting_call_now": "现在打给我",
+  "call_group": "回顾会议",
+  "call_label": "到了会议时间",
+  "call_ring": "Persona 打电话给你",
+  "call_notify": "只发通知",
+  "call_hint": "到了约好的时间，Persona 打一次电话；没接到会发一条通知。勿扰时间里只发通知。"
 }

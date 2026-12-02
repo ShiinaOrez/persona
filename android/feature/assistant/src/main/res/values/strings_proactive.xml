@@ -28,7 +28,7 @@
     <string name="assistant_proactive_empty_body">Tap + at the top to add a scheduled task, or tell Persona in a chat, like “Give me a briefing every day at 9” or “Remind me in an hour”.</string>
     <string name="assistant_proactive_upcoming">Coming up</string>
     <string name="assistant_proactive_routines">Scheduled tasks</string>
-    <string name="assistant_proactive_routines_note">When it\'s time, Persona follows the prompt and notifies your phone when done. Times use the time zone in assistant settings.</string>
+    <string name="assistant_proactive_routines_note">When it\'s time, Persona follows the prompt and notifies your phone based on its push setting. Times use the time zone in assistant settings.</string>
     <string name="assistant_proactive_followups">Scheduled follow-ups</string>
     <string name="assistant_proactive_no_followups">No follow-ups scheduled</string>
     <plurals name="assistant_proactive_all_followups">

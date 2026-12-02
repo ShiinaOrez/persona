@@ -2,6 +2,7 @@
 // row's pick sends, what is kept (favorites, recent setups, overrides), when a row can be picked or customized, and
 // where the list scrolls and the flyout sits.
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import {
   addFavorite,
   ALL_GROUP_MAX,
@@ -11,6 +12,7 @@ import {
   effortColor,
   effortColorAt,
   flyoutPlace,
+  followDefaultRow,
   levelSetup,
   matchesQuery,
   modelCount,
@@ -494,5 +496,38 @@ describe("a model listed per thinking level (#12315)", () => {
     const odd = [level("m", "One", "low"), { ...level("m", "Two", "high") }];
     const [row] = rowsOf({ providers: [agy({ models: odd })] });
     expect(row.model.name).toBe("m");
+  });
+});
+
+describe("a provider's Default row (Claude Code's `default` entry, #18970's wording)", () => {
+  const entry = (description?: string): PanelModel => ({ id: "default", name: "Default (recommended)", ...(description ? { description } : {}), efforts: CLAUDE_EFFORTS });
+
+  it("reads the entry as New Agent's Default row: what it follows, the model it runs first on its second line, then its own description", () => {
+    const row = followDefaultRow(entry("Use the default model"), "Opus 5.5", { own: true });
+    expect(row).toEqual({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5 · Use the default model", runs: "Opus 5.5", providerDefault: true, efforts: CLAUDE_EFFORTS });
+    // nothing known it runs: the label alone, no second line made up
+    expect(followDefaultRow({ id: "default", name: "Default (recommended)", efforts: [] }, "", { own: true })).toEqual({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), providerDefault: true, efforts: [] });
+    // a Default row is not a model of its own: a launcher's "N models" leaves it out
+    expect(modelCount([row, opus])).toBe(1);
+  });
+
+  it("says the model it runs once: a description that names it first already keeps the rest only", () => {
+    expect(followDefaultRow(entry("Opus 5.5 · Most capable for complex work"), "Opus 5.5", { own: true }).description).toBe("Opus 5.5 · Most capable for complex work");
+    expect(followDefaultRow(entry("Opus 5.5"), "Opus 5.5", { own: true }).description).toBe("Opus 5.5");
+  });
+
+  it("leaves out its own description where it is not what runs: another row marked default, or a model Model settings name", () => {
+    // a launcher's own settings fix Fable: the node marks Fable's row default, and the entry's words are about another model
+    const fixed = followDefaultRow(entry("Opus 5.5 · Most capable"), "Fable", { own: false });
+    expect(fixed).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "Fable", runs: "Fable", providerDefault: true });
+    // a Persona chat whose Model settings name Haiku on this launcher: a pick of the entry runs Haiku
+    const setting = followDefaultRow(entry("Opus 5.5 · Most capable"), "Haiku 5.5", { setting: true });
+    expect(setting).toMatchObject({ name: t("newagent.follow_row"), description: "Haiku 5.5", runs: "Haiku 5.5", providerDefault: true });
+  });
+
+  it("leaves every other row as its list names it, an ID typed before that reads default too", () => {
+    expect(followDefaultRow(opus, "Opus 5.5")).toBe(opus);
+    const typed: PanelModel = { id: "default", name: "default", efforts: [], custom: true };
+    expect(followDefaultRow(typed, "Opus 5.5")).toBe(typed);
   });
 });

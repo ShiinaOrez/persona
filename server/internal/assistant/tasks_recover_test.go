@@ -157,10 +157,12 @@ func TestRunRecoversTaskStarts(t *testing.T) {
 	if err := old.savePlan(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	restarted, hub := newTaskServiceOn(t, database)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	setHub(restarted, stopOnRecoveryPush{fakeHub: hub, cancel: cancel})
+	hub := newFakeHub()
+	hub.sessions["box"] = nil
+	hub.settings = &Settings{Timezone: "Asia/Shanghai"}
+	restarted := newServiceOnOpts(t, hub, database, Options{Hub: stopOnRecoveryPush{fakeHub: hub, cancel: cancel}})
 	restarted.Run(ctx)
 	if ctx.Err() != context.Canceled {
 		t.Fatalf("Run did not report the interrupted start before its deadline: %v", ctx.Err())

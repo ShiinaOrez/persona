@@ -44,6 +44,8 @@ func (t *Todo) setPlan(row db.TodoRow) {
 	t.Responsible = cloneResponsible(row.Responsible)
 	t.Audience = row.Audience
 	t.DirectionID, t.directionStored = row.DirectionID, row.DirectionStored
+	t.ConversationID = row.ConversationID
+	t.WaitingKind, t.WaitingOn = row.WaitingKind, row.WaitingOn
 	t.SplitFrom, t.MergedInto = row.SplitFrom, row.MergedInto
 	t.ItemType = row.ItemType
 	t.Quiet = row.Quiet
@@ -68,6 +70,8 @@ func (t *Todo) keepPlan(row *db.TodoRow) {
 	row.Responsible = cloneResponsible(t.Responsible)
 	row.Audience = t.Audience
 	row.DirectionID, row.DirectionStored = t.DirectionID, t.directionStored
+	row.ConversationID = t.ConversationID
+	row.WaitingKind, row.WaitingOn = t.WaitingKind, t.WaitingOn
 	row.SplitFrom, row.MergedInto = t.SplitFrom, t.MergedInto
 	row.ItemType = t.ItemType
 	row.Quiet = t.Quiet
@@ -113,13 +117,16 @@ func (t Todo) dueText(loc *time.Location) string {
 // todoPlanIn is the plan in a POST or PATCH body: due_at (RFC 3339) or due_date (YYYY-MM-DD), remind_at (RFC 3339),
 // priority. A field left out is kept, null (or "") clears it.
 type todoPlanIn struct {
-	DueAt       json.RawMessage `json:"due_at"`
-	DueDate     json.RawMessage `json:"due_date"`
-	RemindAt    json.RawMessage `json:"remind_at"`
-	Priority    *string         `json:"priority"`
-	Audience    *string         `json:"audience"`
-	DirectionID *string         `json:"direction_id"`
-	ItemType    *string         `json:"item_type"`
+	DueAt          json.RawMessage `json:"due_at"`
+	DueDate        json.RawMessage `json:"due_date"`
+	RemindAt       json.RawMessage `json:"remind_at"`
+	Priority       *string         `json:"priority"`
+	Audience       *string         `json:"audience"`
+	DirectionID    *string         `json:"direction_id"`
+	ConversationID *string         `json:"conversation_id"`
+	WaitingKind    *string         `json:"waiting_kind"`
+	WaitingOn      *string         `json:"waiting_on"`
+	ItemType       *string         `json:"item_type"`
 }
 
 // edit puts the plan into e; an error says which field could not be read.
@@ -162,6 +169,21 @@ func (p todoPlanIn) edit(e *db.TodoEdit) error {
 	if p.DirectionID != nil {
 		dir := strings.TrimSpace(*p.DirectionID)
 		e.DirectionID = &dir
+	}
+	if p.ConversationID != nil {
+		conv := strings.TrimSpace(*p.ConversationID)
+		e.ConversationID = &conv
+	}
+	if p.WaitingKind != nil {
+		wk, err := todoWaitingKind(*p.WaitingKind)
+		if err != nil {
+			return err
+		}
+		e.WaitingKind = &wk
+	}
+	if p.WaitingOn != nil {
+		won := strings.TrimSpace(*p.WaitingOn)
+		e.WaitingOn = &won
 	}
 	return nil
 }
@@ -213,6 +235,30 @@ func todoAudience(a string) (string, error) {
 		return "", err
 	}
 	return trimmed, nil
+}
+
+// todoWaitingKind validates an optional to-do waiting_kind: "", "owner_decision", "owner_action", or "external" (#21058).
+func todoWaitingKind(k string) (string, error) {
+	trimmed := strings.TrimSpace(k)
+	if err := db.ValidateTodoWaitingKind(trimmed); err != nil {
+		return "", err
+	}
+	return trimmed, nil
+}
+
+// validateTodoWaitingEdit validates the resulting (waiting_kind, waiting_on) pair after applying e onto cur.
+func validateTodoWaitingEdit(curKind, curOn string, e db.TodoEdit) error {
+	kind, on := curKind, curOn
+	if e.WaitingKind != nil {
+		kind = strings.TrimSpace(*e.WaitingKind)
+		if kind == "" && e.WaitingOn == nil {
+			on = ""
+		}
+	}
+	if e.WaitingOn != nil {
+		on = strings.TrimSpace(*e.WaitingOn)
+	}
+	return db.ValidateTodoWaiting(kind, on)
 }
 
 // createPlainTodo makes a todo of the user's (no conversation, no plan of tasks) with plan's due date, reminder and
@@ -309,6 +355,9 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	cur, ok := s.todoNow(id)
 	if !ok {
 		return Todo{}, db.ErrTodoNotFound
+	}
+	if err := validateTodoWaitingEdit(cur.WaitingKind, cur.WaitingOn, e); err != nil {
+		return Todo{}, err
 	}
 	if e.Done != nil && *e.Done && cur.DoneAt == nil && s.outsideBackingPending(id) {
 		return Todo{}, errOutsideDecisionPending

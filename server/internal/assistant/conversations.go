@@ -1775,6 +1775,7 @@ func (s *Service) drainIfIdle(ctx context.Context, machine, id string) {
 		return
 	}
 	if c, ok := s.session(ctx, machine, id); ok && c.Status != proto.StatusWorking && !c.Starting {
+		s.ownerRoundsSeen([]proto.Session{c}) // an observed idle boundary also releases a missed owner-turn end
 		s.drainRelays(machine, []proto.Session{c})
 	}
 }

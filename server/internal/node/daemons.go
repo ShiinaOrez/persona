@@ -230,7 +230,9 @@ func (rh *RuntimeHost) reservedID(id string) bool {
 // startDaemons dials the configured daemons until ctx ends, reading the config again every so often (daemonTimings).
 func (rh *RuntimeHost) startDaemons(ctx context.Context) {
 	rh.syncDaemons(ctx)
+	rh.bgWG.Add(1)
 	go func() {
+		defer rh.bgWG.Done()
 		t := time.NewTicker(rh.daemonTimings().reload)
 		defer t.Stop()
 		for {
@@ -309,7 +311,9 @@ func (rh *RuntimeHost) syncDaemons(ctx context.Context) {
 				prev = s
 			}
 		}
+		rh.bgWG.Add(1)
 		go func() {
+			defer rh.bgWG.Done()
 			// A changed daemon's old connection leaves first: the new one would find its own id still taken.
 			if prev != nil {
 				<-prev.done
@@ -397,6 +401,7 @@ func (rh *RuntimeHost) dialDaemon(ctx context.Context, c daemonConfig) (connecte
 	stream := &wsStream{c: ws, ctx: lctx}
 	l := &daemonLink{cfg: c}
 	l.dp = rpc.New("n", stream)
+	l.dp.Cancels = map[string]bool{"session.start": true}
 	l.rp = rpc.New("d", linkEnd)
 	l.dp.OnRequest = l.fromDaemon
 	l.dp.OnEvent = l.fromDaemonEvent

@@ -227,3 +227,12 @@ func TestModelRefreshRequiresFullCredentials(t *testing.T) {
 		t.Fatalf("refresh must not grant extension tokens: %s", scope)
 	}
 }
+
+func TestOutboundToneAdaptRequiresFullCredentials(t *testing.T) {
+	if !slices.Contains(routePatterns(t), assistantwire.RouteOutboundAdaptTone) {
+		t.Fatalf("missing outbound tone adapt route: %s", assistantwire.RouteOutboundAdaptTone)
+	}
+	if scope := extwire.RouteScopes[assistantwire.RouteOutboundAdaptTone]; scope != "" {
+		t.Fatalf("outbound tone adapt must not grant extension tokens: %s", scope)
+	}
+}

@@ -16,7 +16,7 @@ import { sessionCan, activityOf, stateOf } from "./format";
 import { runsAssistant, type AssistantLauncher } from "./assistant-chat";
 import { SUPERVISE_PURPOSE } from "./background-supervisor";
 import {
-  defaultModel, effortOfModel, effortVariantBase, forgetCustomModel, launcherModels, listedModel, machineLaunchers, modelName, withoutCustom, withoutEffortQualifier, type AgentModel, type LauncherDefault, type LauncherModels, type UnavailableLauncher,
+  defaultModel, effortOfModel, effortVariantBase, forgetCustomModel, LAUNCHER_DEFAULT_MODEL_ID, launcherModels, listedModel, machineLaunchers, modelName, withoutCustom, withoutEffortQualifier, type AgentModel, type LauncherDefault, type LauncherModels, type UnavailableLauncher,
 } from "./launcher-models";
 import { canSwitchModel, isCurrentModel, namesWholeModel, rowModelIds, sessionLauncher } from "./model-switch";
 import { hasEffortOnly, hasModes } from "./session-actions";
@@ -397,6 +397,29 @@ export function modelLabel(id: string): string {
   return claude !== trimmed ? claude : modelName({ id: trimmed });
 }
 
+/** A model by the name its list gives it on a row of its own ("Opus 5.5"; never Claude Code's `default` entry, which
+ *  resolves to it too), else a short form of its id. */
+const listedName = (list: LauncherModels | null | undefined, id: string): string => {
+  const m = currentModelRow((list?.models ?? []).filter((x) => x.id !== LAUNCHER_DEFAULT_MODEL_ID), id);
+  return m ? modelName(m) : modelLabel(id);
+};
+
+/** What a launcher runs when no model is given, by name ("" when nothing says): `followed` where Model settings name
+ *  that model on it (New Agent's, a Persona chat's: the hub sends it); else its own `--model` where it fixes one
+ *  (`fixed`, the launcher's model; a locked list, which takes neither); else the model of the row its list marks
+ *  default, else `fixed`. The row marked is Claude Code's `default` entry or, where a launcher's own settings fix a
+ *  model, that model's row (the node marks it and the entry keeps only what it resolves to); a model is named as
+ *  listedName names it, never "Default (recommended)". The pills and a provider's Default row (lib/model-panel.ts
+ *  followDefaultRow) say it. */
+export function defaultRunsName(list: LauncherModels | null | undefined, fixed?: string, followed?: string): string {
+  if (list?.locked) return fixed ? modelLabel(fixed) : "";
+  if (followed) return listedName(list, followed);
+  const d = list ? defaultModel(list.models) : undefined;
+  if (!d) return fixed ? modelLabel(fixed) : "";
+  if (d.resolved) return listedName(list, d.resolved);
+  return d.id === LAUNCHER_DEFAULT_MODEL_ID ? "" : modelName(d);
+}
+
 export function pillModel(row: AgentModel | undefined, active: string | undefined, fallback = active): Pick<PillSetup, "model" | "effort"> {
   if (!row || !namesWholeModel(row, active)) return { model: fallback ? modelLabel(fallback) : undefined };
   // a suffixed id the hub folded into its model's row: the model's own name, at the effort the id carries
@@ -447,16 +470,18 @@ export function pendingEngine(s: Session): string {
 }
 
 /** The switch to another launcher waiting for the next message (#5035), as the pill draws it: that launcher, the model
- *  picked (its list's name for it once read; none picked: the launcher's default), the effort picked or the one it runs
- *  with now. A switch to the other engine (#5054) draws that engine, and no effort of the engine it leaves: the one
- *  picked, else the model's own default. null: none waits. */
+ *  picked (its list's name for it once read; none picked: what the launcher runs by default, defaultRunsName), the
+ *  effort picked or the one it runs with now. A switch to the other engine (#5054) draws that engine, and no effort of
+ *  the engine it leaves: the one picked, else the model's own default. null: none waits. */
 export function pendingView(s: Session, listOf: (launcher: string) => ModelList): PillSetup | null {
   const ps = s.pending_switch;
   if (!ps?.launcher || ps.launcher === sessionLauncher(s)) return null;
-  const models = listOf(ps.launcher).list?.models ?? [];
+  const list = listOf(ps.launcher).list;
+  const models = list?.models ?? [];
   const row = ps.model ? listedModel(models, ps.model) : defaultModel(models);
   const to = pendingEngine(s);
-  const out: PillSetup = { engine: to || sessionEngine(s), provider: ps.launcher, model: row ? modelName(row) : ps.model ? modelLabel(ps.model) : t("chat-modelpill.default_model") };
+  const model = (!ps.model && defaultRunsName(list)) || (row ? modelName(row) : ps.model ? modelLabel(ps.model) : t("chat-modelpill.default_model"));
+  const out: PillSetup = { engine: to || sessionEngine(s), provider: ps.launcher, model };
   const effort = ps.effort || (to ? row?.default_effort : s.effort);
   if (effort) out.effort = effort;
   return out;
@@ -465,7 +490,9 @@ export function pendingView(s: Session, listOf: (launcher: string) => ModelList)
 export function pillView(s: Session, e: ModelList, displayModel?: string): PillView {
   const active = s.model || displayModel;
   const row = currentModelRow(e.list?.models ?? [], active);
-  const out: PillView = { ...pillModel(row, active), engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
+  // none reported yet: the model Claude Code's default entry runs, not its "Default (recommended)"
+  const runs = !active && row?.id === LAUNCHER_DEFAULT_MODEL_ID && defaultRunsName(e.list);
+  const out: PillView = { ...(runs ? { model: runs } : pillModel(row, active)), engine: sessionEngine(s), provider: sessionLauncher(s), loading: e.list === undefined && Boolean(e.loading), failed: e.list === undefined && Boolean(e.error) };
   if (s.agent_label) out.engineLabel = s.agent_label;
   if (s.effort && !effortOfModel(row, active)) out.effort = s.effort; // a suffixed id says its effort itself
   if (s.service_tier) out.speed = speedId(s.service_tier);

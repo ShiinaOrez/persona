@@ -90,6 +90,16 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			api.HandleFunc(pattern, h.forwardAgentAutoname)
 			continue
 		}
+		if pattern == assistantwire.RouteOutboundAdaptTone {
+			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+				if !userDeviceWrite(principalOf(r.Context())) {
+					writeErrCode(w, http.StatusForbidden, codeMessagingWriteNeedsDevice, errMessagingWriteNeedsDevice)
+					return
+				}
+				h.forwardOwned(w, r, h.byRequest)
+			})
+			continue
+		}
 		if pattern == todoRevisionRoute { // the pushed read's cheap validator, merged over every manager
 			api.HandleFunc(pattern, h.mergeTodoRevision)
 			continue
