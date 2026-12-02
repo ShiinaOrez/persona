@@ -158,6 +158,8 @@ nonisolated enum HubCompat: Equatable, Sendable {
     case hubTooOld // its protocol is older than this app needs (a hub from before protocols says none)
     case appTooOld // the hub needs a newer app build than this one
 
+    /// The protocol level this client implements.
+    static let clientProtocol = 1
     /// The oldest hub protocol this app works with.
     static let minHubProtocol = 1
 

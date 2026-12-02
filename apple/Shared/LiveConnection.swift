@@ -1130,7 +1130,8 @@ final class LiveConnection {
         let client = RequestClientMetadata.current
         send(["type": "client_hello", "locale": LanguageStore.shared.launched,
               "features": Self.helloFeatures(client) + (followsMessaging ? [Self.larkViaMessagingFeature] : []),
-              "platform": client.platform, "version": client.version, "os": AppVersion.helloOS])
+              "platform": client.platform, "version": client.version, "os": AppVersion.helloOS,
+              "client_protocol": HubCompat.clientProtocol, "min_hub_protocol": HubCompat.minHubProtocol])
     }
 
     /// The app's Feishu screens follow the hub's `messaging` events (a messaging source, #2138), so the legacy `lark`
