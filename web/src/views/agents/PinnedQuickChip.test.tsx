@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import type { AgentPins } from "../../lib/pins";
+import { sidebarScrollHeld } from "../../lib/sidebar-api";
 import type { Session } from "../../lib/types";
 
 const state = vi.hoisted(() => ({ sessions: [] as Session[], pins: { spaces: [], sessions: [] } as AgentPins, navigate: vi.fn() }));
@@ -53,6 +54,10 @@ describe("PinnedQuickChip", () => {
     act(() => (rows[1] as HTMLElement).click());
     expect(state.navigate).toHaveBeenCalledWith({ name: "session", mid: "studio", sid: "a" });
     expect(onNavigate).toHaveBeenCalledOnce();
+    // the list keeps its scroll for this move (no jump up to the Pinned group); another row's move still follows
+    expect(sidebarScrollHeld("s:studio/a")).toBe(true);
+    expect(sidebarScrollHeld("s:studio/b")).toBe(false);
+    expect(sidebarScrollHeld("s:studio/a", Date.now() + 5000)).toBe(false);
   });
 
   it("has no attention dot when none needs you", () => {

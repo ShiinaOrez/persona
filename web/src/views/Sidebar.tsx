@@ -77,7 +77,7 @@ import { lazyDialog } from "./LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
 import { FoldScope, useFolded } from "../lib/use-folded";
 import { clipsOverflow, glideBox, glideStyle, sameBox, type GlideBox, type Span } from "../lib/glide";
-import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../lib/sidebar-api";
+import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY, sidebarScrollHeld } from "../lib/sidebar-api";
 import { jumpHint, useBindings } from "../lib/shortcuts";
 import { markAllSeenLabel, stateCount } from "../lib/state-labels";
 import { PagedSessionList, type PagedQuickFilters } from "./agents/PagedSessionList";
@@ -261,7 +261,8 @@ function useGlide(activeKey: string) {
   useLayoutEffect(() => {
     if (lastKey.current !== activeKey) {
       lastKey.current = activeKey;
-      following.current = true;
+      // a move from the pinned chip leaves the list's scroll alone (lib/sidebar-api.ts holdSidebarScroll)
+      following.current = !sidebarScrollHeld(activeKey);
     }
     const open = following.current ? rows.current.get(activeKey) : undefined;
     // a group that opened for it is still growing, and the list can't scroll past its end yet: again once it has

@@ -126,3 +126,14 @@ export function stepSidebarRow(dir: 1 | -1, root: ParentNode = document): boolea
   to.scrollIntoView({ block: "nearest" });
   return true;
 }
+
+// A move that leaves the sidebar's scroll where it is (the pinned Agents' chip, the owner 2026-12-02: the reader may not
+// want the list to jump to its Pinned group at the top): for a moment the newly open row of this key is not brought
+// into view. Keyed and timed rather than taken once, as more than one list follows the open row.
+let held: { key: string; until: number } | null = null;
+export function holdSidebarScroll(key: string, now = Date.now()) {
+  held = { key, until: now + 2000 };
+}
+export function sidebarScrollHeld(key: string, now = Date.now()): boolean {
+  return held !== null && held.key === key && now < held.until;
+}

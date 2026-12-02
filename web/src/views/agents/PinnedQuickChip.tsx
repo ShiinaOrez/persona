@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { activityOf, sessionTitle, shortTime } from "../../lib/format";
 import { agentKey, pinnedSessions } from "../../lib/pins";
 import { navigate } from "../../lib/router";
+import { holdSidebarScroll } from "../../lib/sidebar-api";
 import { useAgentSessions } from "../../lib/sessions";
 import { useStore } from "../../lib/store";
 import { cx, Menu, useMenu, type MenuItem } from "../../ui/atoms";
@@ -27,6 +28,8 @@ export default function PinnedQuickChip({ onNavigate }: { onNavigate?: () => voi
     state: activityOf(s),
     hint: s.updated_at ? shortTime(s.updated_at) : undefined,
     onSelect: () => {
+      // the list stays where the reader left it: no jump up to the Pinned group
+      holdSidebarScroll(`s:${agentKey(s)}`);
       navigate({ name: "session", mid: s.machine_id, sid: s.session_id });
       onNavigate?.();
     },
