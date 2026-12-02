@@ -827,6 +827,14 @@ type inboxHub struct {
 	st *inboxMemStore
 }
 
+func (h *inboxHub) putItems(items ...*InboxItem) {
+	h.inbox.mu.Lock()
+	defer h.inbox.mu.Unlock()
+	for _, it := range items {
+		h.inbox.items[it.ID] = it
+	}
+}
+
 // newInboxHub is an assistant with an inbox on a fake hub (the machine "server", no connectors yet), its state in a
 // memory store.
 func newInboxHub(t *testing.T) *inboxHub {

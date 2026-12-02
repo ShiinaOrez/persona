@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -26,7 +27,7 @@ func (h *Manager) readInbox(ctx context.Context, round inboxRound) assistantwire
 		r.Names[c.ID()] = connector.DisplayName(ctx, c)
 	}
 	if round == roundFull {
-		r.Mail = h.readMail(ctx)
+		r.Mail, r.MailReadError = h.readMail(ctx)
 	}
 	if round != roundChats {
 		r.Sources = h.readConnectors(ctx)
@@ -37,29 +38,33 @@ func (h *Manager) readInbox(ctx context.Context, round inboxRound) assistantwire
 
 // readMail reads the latest page of every eligible mailbox, up to inboxMailParallel accounts at once, in account
 // order. An unreadable folder is left out and its account named in Failed. nil when mail is off or listing fails.
-func (h *Manager) readMail(ctx context.Context) *assistantwire.InboxMailRead {
+func (h *Manager) readMail(ctx context.Context) (*assistantwire.InboxMailRead, connectorwire.SyncReadCode) {
 	if h.inboxVisibilityBlocksSource("mail") {
-		return nil
+		return nil, ""
 	}
 	// Add to Inbox off (#5307): no mail round, so the manager keeps the mail items it has; search, replies and the
 	// knowledge base go on.
 	if h.mail == nil || h.connectors.Get("mail") == nil || !h.connectors.Enabled("mail") || !h.connectors.Feeds("mail", connector.FeedInbox) {
-		return nil
+		return nil, ""
 	}
+	round := h.startMailSync(inboxMailPoll)
 	accounts, err := h.mail.ListAccounts()
+	inventoryCode := confirmedMailReadError(err)
+	round.note(connectorwire.SyncInboxAccounts, "", inventoryCode)
 	if err != nil {
-		h.logf("inbox: mail accounts: %v", err)
-		return nil
+		h.saveMailSync(ctx, round)
+		return nil, inventoryCode
 	}
+	round.listed(accounts)
 	read := make([]*assistantwire.InboxMailAccount, len(accounts))
-	errs := make([]error, len(accounts))
+	results := make([]mailAccountRead, len(accounts))
 	slots := make(chan struct{}, inboxMailParallel)
 	var wg sync.WaitGroup
 	for i, a := range accounts {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			read[i], errs[i] = h.readMailAccount(ctx, a)
+			read[i], results[i] = h.readMailAccount(ctx, a)
 		})
 	}
 	wg.Wait()
@@ -68,39 +73,66 @@ func (h *Manager) readMail(ctx context.Context) *assistantwire.InboxMailRead {
 	checked := false
 	now := time.Now()
 	for i, acc := range read {
+		a := accounts[i]
 		if acc != nil {
 			out.Accounts = append(out.Accounts, *acc)
-			if errs[i] == nil {
-				h.inboxReads.note("mail:"+accounts[i].ID.String(), now, "")
-				continue
-			}
 		}
-		code := mailReadErrorOf(errs[i])
-		if code != assistantwire.ReadTimeout {
+		result := results[i]
+		err := result.firstError()
+		code := confirmedMailReadError(err)
+		if err != nil && code != connectorwire.SyncReadTimeout && code != connectorwire.SyncReadLoginRefused {
 			if !checked {
 				health, checked = h.mailHealth(), true
 			}
 			if health != nil {
-				status, there := health[accounts[i].ID.String()]
+				status, there := health[a.ID.String()]
 				if !there {
-					continue // deleted meanwhile: nothing to say of it
+					continue // deleted while being read
 				}
 				if status == "error" {
-					code = assistantwire.ReadLoginRefused // mail settings show why
+					code = connectorwire.SyncReadLoginRefused
 				}
 			}
 		}
-		out.Failed = append(out.Failed, assistantwire.InboxMailFailed{ID: accounts[i].ID.String(), Email: accounts[i].Email, ReadError: code})
-		h.inboxReads.note("mail:"+accounts[i].ID.String(), now, code)
+		folders, summaries := confirmedMailReadError(result.folders), confirmedMailReadError(result.summaries)
+		if summaries == connectorwire.SyncReadLoginRefused {
+			code = connectorwire.SyncReadLoginRefused
+		}
+		round.note(connectorwire.SyncInboxFolders, a.ID, folders)
+		if summaries != "" || result.folders == nil && result.readPages {
+			round.note(connectorwire.SyncInboxSummaries, a.ID, summaries)
+		}
+		round.note(connectorwire.SyncInboxAccount, a.ID, code)
+		h.inboxReads.note("mail:"+a.ID.String(), now, string(code))
+		if code != "" {
+			out.Failed = append(out.Failed, assistantwire.InboxMailFailed{ID: a.ID.String(), Email: a.Email, ReadError: string(code)})
+		}
 	}
-	return out
+	saved := h.saveMailSync(ctx, round)
+	for i, failure := range out.Failed {
+		out.Failed[i].Notice = mailReadNotice(saved[connectorwire.SyncInboxAccount][connectorwire.SyncSubject(failure.ID)])
+	}
+	return out, ""
+}
+
+type mailAccountRead struct {
+	folders, summaries error
+	readPages          bool
+}
+
+func (r mailAccountRead) firstError() error {
+	if r.folders != nil {
+		return r.folders
+	}
+	return r.summaries
 }
 
 // readMailAccount keeps INBOX on the original wire field so an older assistant only processes that mailbox.
 // A failed folder's page is left out. Other pages can be applied while the account reports that it is behind.
-func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (*assistantwire.InboxMailAccount, error) {
-	boxes, firstErr := h.mail.IntakeMailboxes(ctx, a.ID.String())
-	if firstErr != nil {
+func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (*assistantwire.InboxMailAccount, mailAccountRead) {
+	boxes, err := h.mail.IntakeMailboxes(ctx, a.ID.String())
+	result := mailAccountRead{folders: err, readPages: len(boxes) > 0}
+	if err != nil {
 		boxes = []string{"INBOX"}
 	}
 	acc := &assistantwire.InboxMailAccount{ID: a.ID.String(), Email: a.Email, Messages: []assistantwire.InboxMailSummary{}}
@@ -110,8 +142,8 @@ func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (
 			if box == "INBOX" {
 				acc.InboxUnavailable = true
 			}
-			if firstErr == nil {
-				firstErr = err
+			if result.summaries == nil || errors.Is(err, mailwire.ErrLoginRefused) {
+				result.summaries = err
 			}
 			continue
 		}
@@ -126,13 +158,11 @@ func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (
 			acc.Folders = append(acc.Folders, assistantwire.InboxMailFolder{Name: box, UIDValidity: res.UIDValidity, Messages: msgs})
 		}
 	}
-	if firstErr != nil {
-		h.logf("inbox: mail %s: %v", a.Email, firstErr)
-	}
+
 	if acc.InboxUnavailable && len(acc.Folders) == 0 {
-		return nil, firstErr
+		return nil, result
 	}
-	return acc, firstErr
+	return acc, result
 }
 
 // mailHealth is each mail account's status by id as mail settings show it ("error": its server refuses the login;
@@ -140,7 +170,7 @@ func (h *Manager) readMailAccount(ctx context.Context, a mailwire.MailAccount) (
 func (h *Manager) mailHealth() map[string]string {
 	accounts, err := h.mail.ListAccounts()
 	if err != nil {
-		h.logf("inbox: mail accounts: %v", err)
+		h.logf("inbox: mail account status unavailable: %s", mailReadErrorOf(err))
 		return nil
 	}
 	out := map[string]string{}

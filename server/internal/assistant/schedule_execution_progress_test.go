@@ -25,7 +25,7 @@ func TestTaskExecutionProgressUsesAdmittedSnapshot(t *testing.T) {
 			setTasks(s, current)
 			// The scheduler selected its copy before an edit. Admission reads the current task and model together.
 			// Fail model admission before any send so history must identify precisely that admitted task.
-			st.failRead = modelRecordKey("task." + current.ID)
+			st.setFailRead(modelRecordKey("task." + current.ID))
 			now := time.Now()
 			if _, err := s.runTask(selected, now, now, true, false); err == nil || f.sent() != 0 {
 				t.Fatalf("failed admission sent a turn: err=%v sends=%d", err, f.sent())

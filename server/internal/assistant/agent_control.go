@@ -57,8 +57,124 @@ func (s *Service) externalSessionRefusal(ctx context.Context, self string, am De
 		(t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t)) {
 		return nil
 	}
+	if self != "" && s.sessionInOwnedTaskWorkspace(ctx, self, am.ID, c) {
+		return nil
+	}
 	return fmt.Errorf("%s on %s is an external runtime session (source_kind=%s) that was not started by Persona and is not assigned to an open task of this conversation. Use agent_read instead",
 		agentLabel(c), am.Name, c.SourceKind)
+}
+
+// dedicatedTaskWorkspaceTodo finds the Persona to-do that owns the dedicated
+// task workspace (new worktree, scratch, or prepared backend workspace)
+// matching machineID and cwd. Shared/existing directories never match so
+// external user sessions outside Persona-allocated task checkouts stay strictly
+// isolated. When multiple to-dos reference the same dedicated workspace, an open
+// or failed-start to-do wins over a closed one.
+func (s *Service) dedicatedTaskWorkspaceTodo(ctx context.Context, machineID, cwd string) (Todo, bool) {
+	return s.dedicatedTaskWorkspaceTodoWithKey(ctx, machineID, cwd, nil)
+}
+
+// dedicatedTaskWorkspaceTodoWithKey is dedicatedTaskWorkspaceTodo using an
+// optional caller-provided dirKey (for example from workView's cached Device)
+// and resolving s.taskDirKey lazily only when at least one dedicated-workspace
+// candidate exists on effMachine, avoiding unnecessary device RPCs or lock
+// re-entry during background ticks.
+func (s *Service) dedicatedTaskWorkspaceTodoWithKey(ctx context.Context, machineID, cwd string, dirKey func(string) string) (Todo, bool) {
+	if strings.TrimSpace(machineID) == "" || strings.TrimSpace(cwd) == "" {
+		return Todo{}, false
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return Todo{}, false
+	}
+	todos := s.todosOf(ctx, "*")
+	if len(todos) == 0 {
+		return Todo{}, false
+	}
+	effMachine := s.effectiveBoardMachine(machineID)
+	history := s.planHistoryOnce()
+	wantCwd := ""
+	var best Todo
+	bestFound := false
+	bestActive := false
+	for _, t := range todos {
+		p, idx, err := s.currentPlanAssignmentIn(ctx, t, history)
+		if err != nil {
+			continue
+		}
+		pt := p.Tasks[idx]
+		if !pt.hasDedicatedTaskWorkspace() || strings.TrimSpace(pt.Cwd) == "" {
+			continue
+		}
+		if s.effectiveBoardMachine(pt.Machine) != effMachine {
+			continue
+		}
+		if dirKey == nil {
+			dirKey = s.taskDirKey(ctx, machineID)
+		}
+		if wantCwd == "" {
+			wantCwd = dirKey(cwd)
+			if wantCwd == "" {
+				return Todo{}, false
+			}
+		}
+		if dirKey(pt.Cwd) != wantCwd {
+			continue
+		}
+		active := t.DoneAt == nil || t.failedStart()
+		if !bestFound || (active && !bestActive) || (active == bestActive && t.UpdatedAt.After(best.UpdatedAt)) {
+			best = t
+			bestFound = true
+			bestActive = active
+		}
+	}
+	return best, bestFound
+}
+
+// sessionInOwnedTaskWorkspace reports whether an unlinked runtime session c is
+// running inside a dedicated task workspace allocated for a Persona to-do owned
+// or supervised by self (or controlled by the main conversation), including
+// after the to-do has closed so leftover orphan sessions in that worktree can
+// still be stopped or cleaned up. Shared/existing directories never qualify so
+// external user sessions outside Persona-allocated task checkouts stay strictly
+// read-only.
+func (s *Service) sessionInOwnedTaskWorkspace(ctx context.Context, self, machineID string, c proto.Session) bool {
+	if self == "" || c.Assistant || strings.TrimSpace(c.Cwd) == "" {
+		return false
+	}
+	t, ok := s.dedicatedTaskWorkspaceTodo(ctx, machineID, c.Cwd)
+	if !ok {
+		return false
+	}
+	return t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t) || s.isMain(ctx, self)
+}
+
+// isSupersededWorkspaceOrphan reports whether c is an unlinked non-assistant
+// session running inside a Persona-allocated dedicated task workspace whose
+// owning to-do is already closed (not a failed start) or already has another
+// active linked agent. Such orphan sessions must not raise user-facing triage
+// cards.
+func (s *Service) isSupersededWorkspaceOrphan(ctx context.Context, machineID string, c proto.Session) bool {
+	return s.isSupersededWorkspaceOrphanWithKey(ctx, machineID, c, nil)
+}
+
+func (s *Service) isSupersededWorkspaceOrphanWithKey(ctx context.Context, machineID string, c proto.Session, dirKey func(string) string) bool {
+	if c.Assistant || strings.TrimSpace(c.SessionID) == "" || strings.TrimSpace(c.Cwd) == "" {
+		return false
+	}
+	canon := s.canonical(machineID)
+	if _, linked := s.taskOf(ctx, canon, c.SessionID); linked {
+		return false
+	}
+	t, ok := s.dedicatedTaskWorkspaceTodoWithKey(ctx, machineID, c.Cwd, dirKey)
+	if !ok {
+		return false
+	}
+	for _, a := range t.Agents {
+		if s.canonical(a.MachineID) == canon && a.SessionID == c.SessionID {
+			return false
+		}
+	}
+	return (t.DoneAt != nil && !t.failedStart()) || len(activeTodoAgents(t)) > 0
 }
 
 // ---- agent_interrupt ----

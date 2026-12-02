@@ -98,7 +98,7 @@ beforeEach(async () => {
       started++;
       return json({ session: { machine_id: call.body!.machine_id, session_id: `synthetic-run-${started}`, title: "Synthetic run", cwd: call.body!.cwd, status: "idle" } });
     }
-    if (url.endsWith("/workspaces")) return json({ workspaces: [] });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: [] });
     return json({});
   }));
   history.replaceState({}, "", "/");

@@ -144,14 +144,23 @@ func (s *Service) taskCards(ctx context.Context, items []FeedItem, feedPlans map
 				TodoID: task.TodoID, At: p.CreatedAt, UpdatedAt: p.UpdatedAt, State: "not_started"}
 			if p.State == planDismissed {
 				card.State = "cancelled"
-			} else if p.State == planStarted {
+			} else if p.State == planStarted && !task.Placement.isPending() {
 				card.State = "working"
 			}
-			if task.Error != "" {
+			if task.Error != "" || task.Placement.isFailed() {
 				card.State = "failed"
+				if card.Reason == "" && task.Placement.isFailed() {
+					card.Reason = firstNonEmpty(task.Placement.Error, task.Placement.Reason)
+				}
 			}
 			if t, ok := todos[task.TodoID]; ok {
 				taskCardState(&card, t, agentsFor(t))
+				if task.Queue == nil && task.Placement.isFailed() && card.State == "not_started" {
+					card.State = "failed"
+					if card.Reason == "" {
+						card.Reason = firstNonEmpty(task.Placement.Error, task.Placement.Reason)
+					}
+				}
 			}
 			// A task parked by the admission gate has no agent yet, so the todo alone reads "not started": show it as
 			// waiting (the hub will retry it) with the gate's reason (#6909).

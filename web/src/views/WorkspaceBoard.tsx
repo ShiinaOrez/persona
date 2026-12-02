@@ -148,7 +148,7 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
     const ok = await model.mutate(m);
     if (ok && m.action === "add_card") {
       void refreshWorkspaceCatalog();
-      void model.refresh();
+      void model.refresh(true);
     }
     if (!ok && model.snapshot().error) toast(model.snapshot().error, "error");
     return ok;
@@ -209,7 +209,7 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
     <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-3">
       <label className="flex min-w-0 basis-full flex-1 items-center gap-2 rounded-control bg-field px-3 py-2 @lg:basis-0"><Icon name="search" size={14} className="text-ink-3" /><input aria-label={t("workspaceboard.search_label")} placeholder={t("workspaceboard.search_placeholder")} className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none" disabled={state.busy} value={search} onChange={(e) => setSearch(e.target.value)} /></label>
       <select aria-label={t("workspaceboard.filter_machine")} className="min-w-0 max-w-full flex-1 rounded-control @lg:flex-none bg-field px-3 py-2 text-sm text-ink" disabled={state.busy} value={machine} onChange={(e) => setMachine(e.target.value)}><option value="">{t("workspaceboard.all_machines")}</option>{machineIDs.map((id) => <option key={id} value={id}>{names.get(id) || id}</option>)}</select>
-      <Button disabled={state.busy} tone={archived ? "primary" : "quiet"} onClick={() => setArchived(!archived)}>{archived ? t("workspaceboard.back_to_board") : t("workspaceboard.archived")}</Button><IconButton icon="retry" label={t("workspaceboard.refresh")} onClick={() => void model.refresh()} disabled={state.busy} />
+      <Button disabled={state.busy} tone={archived ? "primary" : "quiet"} onClick={() => setArchived(!archived)}>{archived ? t("workspaceboard.back_to_board") : t("workspaceboard.archived")}</Button><IconButton icon="retry" label={t("workspaceboard.refresh")} onClick={() => void model.refresh(true)} disabled={state.busy} />
     </div>
     {board && view === "manual" && <div className="border-b border-line bg-surface px-4 pb-3 @3xl:hidden"><select aria-label={t("workspaceboard.pick_column")} className={field} disabled={state.busy} value={activeColumn} onChange={(e) => setColumnSelection(e.target.value)}>{board.columns.map((c) => <option key={c.id} value={c.id}>{c.title} · {shown.get(c.id)?.length ?? 0}</option>)}</select></div>}
     {board && view === "auto" && <div className="border-b border-line bg-surface px-4 pb-3 @3xl:hidden"><select aria-label={t("workspaceboard.pick_column")} className={field} disabled={state.busy} value={activeLane} onChange={(e) => setColumnSelection(e.target.value)}>{auto.map((l) => <option key={l.lane} value={l.lane}>{laneTitle(l.lane)} · {l.items.length}</option>)}</select></div>}
@@ -238,7 +238,7 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
       })}
     </div> : <div role="alert" className="flex flex-wrap items-center gap-3 p-6">
       <div className="min-w-0 flex-1"><p className="text-sm text-ink-2">{t("workspaceboard.unavailable")}</p>{state.error && <p className="mt-0.5 text-xs text-ink-3">{state.error}</p>}</div>
-      <Button tone="secondary" icon="retry" className="whitespace-nowrap" disabled={state.busy} onClick={() => void model.refresh()}>{t("workspaceboard.retry")}</Button>
+      <Button tone="secondary" icon="retry" className="whitespace-nowrap" disabled={state.busy} onClick={() => void model.refresh(true)}>{t("workspaceboard.retry")}</Button>
     </div>}
     {menu && <Menu anchor={menu.anchor} onClose={() => setMenu(null)} align="right" items={(menu.card ? cardMenu(menu.card) : columnMenu(menu.column!)).map((item) => ({ ...item, disabled: disabled || item.disabled }))} />}
     <Dialog open={Boolean(edit)} onClose={() => setEdit(null)} title={edit?.kind === "card" ? t("workspaceboard.rename_card") : edit?.id ? t("workspaceboard.rename_column") : t("workspaceboard.add_column")}>

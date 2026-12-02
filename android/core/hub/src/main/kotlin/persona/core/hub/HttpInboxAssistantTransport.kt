@@ -10,6 +10,7 @@ import persona.core.contracts.api.LarkMention
 import persona.core.contracts.api.LarkThreadTransport
 import persona.core.contracts.api.MailReplyTarget
 import persona.core.contracts.api.MailReplyTargetChanged
+import persona.core.contracts.api.ManagerRoster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,6 +95,11 @@ class HttpInboxAssistantTransport private constructor(
     override suspend fun inbox() = json(url("api", "v1", "inbox").newBuilder().addQueryParameter("sources", "all").build())
     override suspend fun inbox(since: String) =
         json(url("api", "v1", "inbox").newBuilder().addQueryParameter("sources", "all").addQueryParameter("since", since).build())
+    // As the hub's listManagers (server/internal/hub/ownership_lists.go) picks whom the merged list asks.
+    override suspend fun inboxManagers(): List<String> {
+        val roster = JsonCodec.decodeFromJsonElement(ManagerRoster.serializer(), json(url("api", "v1", "managers")))
+        return listOf(roster.defaultId) + roster.managers.filter { it.online && it.id != roster.defaultId }.map { it.id }.sorted()
+    }
     override suspend fun item(itemId: String) = json(url("api", "v1", "inbox", itemId))
     override suspend fun doneHistory(manager: String?, before: String?, beforeId: String?, limit: Int) =
         json(url("api", "v1", "inbox", "done").newBuilder().addQueryParameter("sources", "all").addQueryParameter("limit", limit.toString())

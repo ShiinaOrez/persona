@@ -36,6 +36,9 @@ type TrashEntry struct {
 	// Children: the projects that were under it, moved up to its own parent (the top level when it had none); a
 	// restore moves those still there back under it (project_tree.go).
 	Children []TreeMove `json:"children,omitempty"`
+	// Placed: the projects each Agent placement lost with it, by placement id (agent_projects.go); a restore gives
+	// them back.
+	Placed map[string][]string `json:"placed,omitempty"`
 }
 
 func (s *Store) trashPath(id string, parts ...string) string {
@@ -121,6 +124,9 @@ func (e *Engine) DeleteProject(slug string, now time.Time) (TrashEntry, error) {
 	})
 	if err == nil {
 		entry.Children, err = e.moveChildren(p.Slug, p.Parent, "")
+	}
+	if err == nil {
+		entry.Placed, err = st.unplaceProjects(append([]string{p.Slug}, entry.Merged...))
 	}
 	if werr := writeJSON(st.trashPath(entry.ID, "trash.json"), entry); err == nil {
 		err = werr
@@ -230,6 +236,9 @@ func (e *Engine) RestoreProject(id string) (TrashEntry, error) {
 		return TrashEntry{}, err
 	}
 	if err := e.moveBack(entry.Children, p.Slug); err != nil {
+		return TrashEntry{}, err
+	}
+	if err := st.replaceProjects(entry.Placed, entry.DeletedAt); err != nil {
 		return TrashEntry{}, err
 	}
 	if err := os.RemoveAll(st.trashPath(id)); err != nil {

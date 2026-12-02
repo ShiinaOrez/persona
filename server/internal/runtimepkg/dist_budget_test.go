@@ -162,9 +162,15 @@ import (
 // Antigravity Inbox Persona MCP allowlist (`mcp(persona/*)` in isolated settings + strict `isInboxPersonaMcpAllowed` single-call gate + `mcp(persona/<tool>)` normalization + live-turn read flight invalidation, #20879) brings the total to 361,806 B (budget 361,108 B -> 361,806 B).
 // Antigravity startup-chain hardening (#21106: memory-estimated PERSONA_AGY_SHARED_MAX with cgroup caps, sustained-busy cold-start gate, live runtime.binary_update cutover, bounded update drain, fast-fail agy_pool_full/agy_upgrading/agy_incompatible admission, started_by_persona emission, and runtime-sdk rpc.cancel propagation) brings the total to 367,593 B (budget 361,806 B -> 367,593 B).
 // Antigravity session.start cancel/deadline hardening (caller-refcounted ensureStarted with abortable _start, race-window undelivered-session orphan rollback with noSpawn closeSession and persistent closed:true, startFlights/dying/waitingLeases shared-worker lifecycle guards, openSession signal propagation, coldStartBusy permissionRequests exclusion, runtime-sdk timeout_ms + 32-bit timeout clamp + fail-safe rpc.cancel write) adds 2,607 B (budget 367,593 B -> 370,200 B).
+// Marking clean Antigravity worker exits (`0`/`SIGTERM`/`SIGKILL`) with `turn_error_kind: "stopped"` (#21106) adds 60 B (370,200 B -> 370,260 B).
+// Model-scoped quota recovery and native refresh acknowledgement (#19387) add 196 B
+// to the measured upstream total of 370,260 B (370,456 B after integration).
 // Raise the budget only for code a runtime needs, never to embed the packages raw again.
 func TestDistBudget(t *testing.T) {
-	const budget = 370_200
+	// Antigravity subagent receipt tracking, report activity and stalled-worker recovery bring the total to 371,600 B (#21208).
+	// Targeted native quota refresh and readback status (#19387) add 203 B over main.
+	// Reusing active transcript snapshots and their projections under the parsed-history limit adds 1,357 B (#21350).
+	const budget = 373_160
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

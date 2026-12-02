@@ -1404,12 +1404,28 @@ Use an invalidation revision as the task key and handle the flag after completio
 - Link endings have one rule (`Links`): stop at whitespace or any non-ASCII (Chinese / fullwidth punctuation), strip trailing `.,;:!?` and unmatched `)` / `]`.
   MarkdownUI cmark-gfm autolinks stop only at whitespace, swallowing Chinese paragraphs after URLs (2026-10-30). Run all MarkdownUI text through
   `Links.markdown` (bare links become `<url>`): replies, plans, files, Lark messages, knowledge. `FilePaths` also stops at non-ASCII.
-- Reply tables must not grow by content (MarkdownUI Grid uses widest cells, sending long Chinese columns offscreen): `FittedTable` allocates available widths,
-  preserves short columns and wraps long ones, scrolling horizontally only `if` minimum widths do not fit; right-edge fade hints at scrolling (`TablePlan`).
-  - A fitted cell is framed to its column's whole planned width, so the `gridColumnAlignment` MarkdownUI sets from the delimiter row no longer moves
+- Reply tables must not grow by content (MarkdownUI Grid uses widest cells, sending long Chinese columns offscreen): `FittedTable` keeps each column
+  between a narrowest and its one-line width and lets the Grid share the width it is offered, so short columns keep theirs and long ones wrap. Where
+  there is room the narrowest keeps figures (`6,120 / 14,800`) and short lines whole and gives sentences five ems, so the sentences wrap and the
+  numbers do not (#21184: split at their spaces they read worse than the words); without it only the longest word stays whole, and only when even
+  that does not fit does it scroll horizontally, each column then fixed; right-edge fade hints at scrolling (`TablePlan`).
+  - Never make a sideways `ScrollView`'s content depend on the scroll view's own width (#21184). The scroll view measures its content once per
+    change of the content's inputs and keeps that size: content sized from state an `onGeometryChange` wrote, or by `containerRelativeFrame`, is
+    measured at the previous width and settles only if another layout comes (a swiftc probe: the width went from 800 to 80 pt and the content kept
+    its 33 pt height). The table's columns used to wait for its width that way: on a phone a table ran off the right edge with no fade and was cut
+    under a row, the heading after it drawn on its lower edge. MarkdownUI also makes a block anew whenever its words change (`BlockSequence` keys
+    blocks by index and value), so a streamed table started from its first layout every few characters. Now a table that fits is in no scroll view
+    (its Grid shares the width in the same layout), and a table that scrolls has fixed columns that depend only on its words. A view drawn as a
+    fitting table before it is known not to fit must report the width it was offered, not its own: a Grid wider than that, reported through
+    `frame(maxWidth: .infinity)`, made MarkdownUI's stack and the whole reply as wide, and the table then fitted the reply it had widened and never
+    scrolled (`RichReplyTests` caught it; `OfferedWidth`). Check a sizing
+    question with a swiftc probe (`NSHostingView`, a custom `Layout` that prints) before a build ticket; `ReplyBlockHeightTests` compares a
+    table's height after one layout with its settled height.
+  - A fitted cell is framed to its column's whole width, so the `gridColumnAlignment` MarkdownUI sets from the delimiter row no longer moves
     anything and `| --: |` drew leading (#3863). The cell aligns itself (`MarkdownTableText.alignments`, passed through the environment like the
-    widths; the frame's alignment and `multilineTextAlignment`). Measure in the font the cells draw: tabular digits (`monospacedDigitSystemFont`
-    with `FontDigitVariant(.monospaced)`), or a number measured in proportional digits can wrap at its last digit.
+    columns; the frame's alignment and `multilineTextAlignment`). Measure in the font the cells draw: tabular digits (`monospacedDigitSystemFont`
+    with `FontDigitVariant(.monospaced)`), or a number measured in proportional digits can wrap at its last digit; MarkdownUI draws `<br>` as a
+    line break, so a cell is measured by its widest line.
   - A sideways `ScrollView` takes less height when it is offered less, a stack's paragraphs do not: the theme fixes them to their height
     (`.paragraph`'s `fixedSize(horizontal: false, vertical: true)`), so a reply offered less than it needs gave the whole shortfall to the
     table, cut under a row with the next paragraph drawn whole right under the cut (#10012). Fix every sideways scroll view in a reply
@@ -3260,6 +3276,8 @@ The screenshot banner hides the chats' bars from captures with a secure text fie
 - The view comes out of a `UITextField` with `isSecureTextEntry` (its first subview; iOS 17 renamed its class, so never match the name). Keep the field: setting `isSecureTextEntry` back and forth turns the view's exclusion off and on, measured in place.
 - A view in a second hosting controller inside it takes every touch in its frame: overriding `hitTest` to pass the hosting view's own hits through also dropped the bar's SwiftUI buttons (they hit-test as the hosting view). `accessibilityHidden` on the banner's SwiftUI view left its text in the tree; `accessibilityElementsHidden` on its hosting view removes it.
 - The bar's and the banner's hosting controllers are the same trap as the drawer's sidebar (#4496, above): a copied `colorScheme` is only as new as SwiftUI's last update, and SwiftUI puts the same stale look into the controller's traits. On a phone, the first Agent chat opened drew its header and banner light above the dark chat (2026-11-17, #9829). In a system screenshot that shows as a white banner, and the status bar's text turns dark over it although the app is dark: forcing both hosts light in the simulator gave the same picture. No simulator flow reproduced the stale update (pushes from the list, links, `-showLookBlink`, Home and back, light or dark against the system), so `ScreenshotBannerTests.theBarAndTheBannerFollowTheirWindow` holds a stale page look against the window's. Any view hosted on its own takes its look from its window.
+- Only the bar goes into the layer, never a container that also holds content (2026-12-03, #21246). The Agent header's swap wrapped the whole open header, so a screenshot lost its workflow section (and goal, closeout card, ports, subagents' line) behind a blank block as tall as the header, with the banner in its middle; on screen all was well, so nobody saw it until a user shared one. Everything in the layer is gone from a capture: wrap the fixed rows of the bar (`ChromeBar`), leave rows that grow with content outside, and read the content back from an `XCUIScreen` screenshot with Vision (`ScreenshotBannerUITests.testAgentChatKeepsItsWorkflowSection`).
+- Never fade the capture host itself. SwiftUI's `.opacity` on the representable (a fold, an insertion or removal transition) does not composite it as a group: its opaque backdrop fades with the bar and the banner under it shows through on screen. With the whole header in one host the fold faded the views inside it and the backdrop stayed opaque; once the bar had a host of its own inside the folding header, a screen recording showed a ghost of the face and `nwverse/persona` in the bar on every fold (2026-12-03, #21246). The banner is drawn only at rest (`ChatChrome.moving`). `simctl io recordVideo` frames at 25 fps around the fold show it; screenshots at rest do not.
 
 ## An animation timed by the wall clock jumps over the frame its own tap held up (2026-11-18, #10270)
 

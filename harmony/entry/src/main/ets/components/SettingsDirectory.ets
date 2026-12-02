@@ -158,6 +158,46 @@ function settingLabel(id:string, label:(page:string)=>string):string {
 }
 
 @ComponentV2
+struct SettingsSectionHeader {
+  @Require @Param resolveTitle: () => string;
+  @Param homeScope: string = '';
+  @Local private environment: NativeEnvironment = nativeEnvironment;
+
+  build() {
+    if (this.homeScope) {
+      Text(this.resolveTitle())
+        .fontSize(Tokens.typeSize('sectionHeader', this.environment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('sectionHeader'))
+        .maxFontScale(Tokens.typeMaxScale('sectionHeader'))
+        .lineHeight(Tokens.typeLineHeightVp('sectionHeader', this.environment.fontScale, this.environment.isCompactSlab))
+        .fontWeight(600).fontColor(Colors.secondary)
+        .width('100%').textAlign(TextAlign.Start)
+        .padding({left:16,right:16,top:14,bottom:6}).id('settings.group.'+this.homeScope)
+    } else if (this.resolveTitle()) {
+      PhoneSectionTitle({text:this.resolveTitle()})
+    }
+  }
+}
+
+@ComponentV2
+struct SettingsDirectoryFootnote {
+  @Require @Param resolveText: () => string;
+  @Require @Param identity: string;
+  @Local private environment: NativeEnvironment = nativeEnvironment;
+
+  build() {
+    Text(this.resolveText())
+      .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption'))
+      .maxFontScale(Tokens.typeMaxScale('caption'))
+      .fontColor(Colors.secondary)
+      .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
+      .width('100%').padding({left:20,right:18,top:PhoneStyle.formSize(9,10,this.environment.fontScale),bottom:5})
+      .id(this.identity)
+  }
+}
+
+@ComponentV2
 export struct SettingsDirectory {
   @Param elevated: boolean = false;
   @Param advanced:boolean = false;
@@ -268,7 +308,7 @@ export struct SettingsDirectory {
     }
   }
   @Builder identity() {
-    Button({type:ButtonType.Normal}) { Row({space:12}) {
+    Button({type:ButtonType.Normal}) { Row({space:this.environment.fontScale >= 1.3 ? 10 : 12}) {
       Stack({alignContent:Alignment.BottomEnd}) {
         Text(this.account().slice(0,1)).fontSize('17vp').fontWeight(FontWeight.Bold).fontColor(Color.White)
           .width(38).height(38).textAlign(TextAlign.Center).backgroundColor(Colors.ai).borderRadius(Tokens.radiusCapsule)
@@ -277,10 +317,11 @@ export struct SettingsDirectory {
       }.width(38).height(38)
       Column({space:2}) {
         Text(this.currentManager() ? tr('settings_assistant_named').replace('{name}',this.account()) : tr('phone_settings_assistant'))
-          .fontSize(Tokens.typeSize('bodyUi', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-          .fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+          .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle'))
+          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.environment.fontScale, this.environment.isCompactSlab))
+          .fontWeight(600).fontColor(Colors.ink).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
         Text(tr(this.model.connected ? 'online' : 'offline'))
           .fontSize(Tokens.typeSize('label', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('label'))
@@ -293,12 +334,13 @@ export struct SettingsDirectory {
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontWeight(FontWeight.Medium).fontColor(Colors.link)
+            .fontWeight(FontWeight.Medium).fontColor(Colors.link).maxLines(1)
           SymbolGlyph($r('sys.symbol.chevron_down')).fontSize('12vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
         }
-        .padding({left:10,right:8,top:5,bottom:5})
+        .padding(this.environment.fontScale >= 1.3 ? {left:8,right:6,top:4,bottom:4} : {left:10,right:8,top:5,bottom:5})
         .backgroundColor(Colors.control)
         .borderRadius(Tokens.capsule)
+        .flexShrink(0)
       }
     }.width('100%').padding({left:15,right:14,top:12,bottom:12})
       }.width('100%').constraintSize({minHeight:PhoneStyle.formSize(62,74,this.environment.fontScale)}).padding(0)
@@ -310,30 +352,21 @@ export struct SettingsDirectory {
       .accessibilityText(tr('settings_this_assistant')+' · '+this.account())
       .bindMenu(this.managerMenu(this.model.scope())).id('settings.assistant_switch')
   }
-  @Builder directoryFootnote(text:string, id:string, beforeNextCard:number=0) {
+  @Builder directoryFootnote(text:string | (() => string), id:string, beforeNextCard:number=0) {
     ListItem() {
-      Text(text)
-        .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('caption'))
-        .maxFontScale(Tokens.typeMaxScale('caption'))
-        .fontColor(Colors.secondary)
-        .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
-        .width('100%').padding({left:20,right:18,top:this.searchSize(9,10),bottom:5})
-        .id(id)
+      SettingsDirectoryFootnote({
+        resolveText: typeof text === 'function' ? text : (): string => text,
+        identity: id
+      })
     }.margin({bottom:beforeNextCard})
   }
-  @Builder section(title:string, entries?:string[], homeScope:string='') {
+  @Builder section(title:string | (() => string), entries?:string[], homeScope:string='') {
     ListItem() {
       Column() {
-        if (homeScope) {
-          Text(title)
-            .fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('cardTitle'))
-            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-            .fontWeight(600).fontColor(Colors.secondary)
-            .width('100%').constraintSize({minHeight:this.searchSize(40.33,47.67)}).textAlign(TextAlign.Start)
-            .padding({left:20,right:20,top:6,bottom:6}).id('settings.group.'+homeScope)
-        } else if (title) PhoneSectionTitle({text:title})
+        SettingsSectionHeader({
+          resolveTitle: typeof title === 'function' ? title : (): string => title,
+          homeScope: homeScope
+        })
         Column() {
           ForEach(entries ?? this.results,(id:string,ix:number) => {
             PhoneSettingsRow({elevated:this.elevated,label:settingLabel(id,this.label),detail:this.subtitle(id),symbol:settingIcon(id),artwork:settingArtwork(id),tint:settingTint(id),
@@ -402,21 +435,21 @@ export struct SettingsDirectory {
         }.width('100%').margin({bottom:10})
       }
       if (this.query.trim() && !this.advanced) {
-        this.section(tr('settings_search_results'))
+        this.section(() => tr('settings_search_results'))
       } else {
         if (!this.advanced) ListItem() { this.identity() }
-        if (this.rows('assistant').length) this.section(this.advanced ? this.account() : '',this.rows('assistant'))
+        if (this.rows('assistant').length) this.section(() => this.advanced ? this.account() : '',this.rows('assistant'))
         if (!this.advanced && this.currentManager()) {
-          this.directoryFootnote(tr('phone_settings_owner_note').replace('{name}',this.account()),'settings.assistant.footer')
+          this.directoryFootnote(() => tr('phone_settings_owner_note').replace('{name}',this.account()),'settings.assistant.footer')
         }
-        if (this.rows('device').length) this.section(tr('phone_settings_device'),this.rows('device'),this.advanced ? '' : 'device')
+        if (this.rows('device').length) this.section(() => tr('phone_settings_device'),this.rows('device'),this.advanced ? '' : 'device')
         if (this.rows('hub').length) {
-          this.section(tr('phone_settings_hub'),this.rows('hub'),this.advanced ? '' : 'hub')
-          if (!this.advanced) this.directoryFootnote(tr('phone_settings_common_groups_footer'),'settings.hub.footer',17.5)
+          this.section(() => tr('phone_settings_hub'),this.rows('hub'),this.advanced ? '' : 'hub')
+          if (!this.advanced) this.directoryFootnote(() => tr('phone_settings_common_groups_footer'),'settings.hub.footer',17.5)
         }
         if (!this.advanced) {
           this.section('',['phone_settings_advanced'])
-          this.directoryFootnote(tr('phone_advanced_footer'),'settings.advanced.footer')
+          this.directoryFootnote(() => tr('phone_advanced_footer'),'settings.advanced.footer')
         }
       }
     }.width('100%').height('100%').padding({left:PhoneStyle.page,right:PhoneStyle.page,top:this.advanced ? 12 : this.showDismissSearch && this.query.trim() ? 16 : 0,bottom:24})

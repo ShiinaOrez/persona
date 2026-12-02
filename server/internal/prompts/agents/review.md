@@ -13,7 +13,10 @@
 日本語で回答してください。
 最後の行は必ず <review-findings count="N" blocking="M"/> だけにします。Nは指摘総数、MはP0・P1の数です（なければ両方0）。これは機械可読の行で、本文には含めません。
 
-タスク：{{.Title}}
+{{with .Focus}}レビューのルールに従い、オーナーが指定した次の観点を重点的に確認してください。
+{{.}}
+
+{{end}}タスク：{{.Title}}
 {{with .Ask}}要件：
 {{.}}
 {{end}}{{with .DoneWhen}}受け入れ基準：
@@ -39,7 +42,10 @@ Review rules:
 Answer in {{.Language}}.
 The last line must stand alone as <review-findings count="N" blocking="M"/>: N is the number of findings, M the number of P0/P1 findings (both zero if none). This line is machine-readable, separate from the review prose.
 
-Task: {{.Title}}
+{{with .Focus}}Within the review rules above, pay particular attention to this focus from the owner:
+{{.}}
+
+{{end}}Task: {{.Title}}
 {{with .Ask}}Requirements:
 {{.}}
 {{end}}{{with .DoneWhen}}Acceptance criteria:
@@ -65,7 +71,10 @@ Changes:
 {{if .Language}}用{{.Language}}回答。{{else}}用中文回答。{{end}}
 回答的最后一行必须单独一行是 <review-findings count="N" blocking="M"/>：N 是你上面给出的发现条数，M 是其中 P0 和 P1 的条数（没有问题就都是 0）。这一行是给程序读的，不算回答正文。
 
-任务：{{.Title}}
+{{with .Focus}}请遵守上述评审规则，重点检查所有者指定的以下方面：
+{{.}}
+
+{{end}}任务：{{.Title}}
 {{with .Ask}}任务要求：
 {{.}}
 {{end}}{{with .DoneWhen}}验收标准：

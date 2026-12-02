@@ -200,6 +200,7 @@ func TestBriefFeedReadsCurrentAcceptanceRounds(t *testing.T) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
+	s.todos.mu.Lock()
 	s.todos.todos = map[string]*Todo{
 		"closed":    {ID: "closed", DoneAt: &closed},
 		"again":     {ID: "again", ReopenedAt: &closed},
@@ -208,18 +209,21 @@ func TestBriefFeedReadsCurrentAcceptanceRounds(t *testing.T) {
 		"automatic": {ID: "automatic", DoneAt: &closed, DoneBy: db.DoneByAuto},
 		"retry":     {ID: "retry", Supervision: &Supervision{State: reviewUserCheck, Reviews: []TaskReview{{At: old, Verdict: reviewAccepted, UserCheck: true}}}},
 	}
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{
-		"closed": {AskedAt: old}, "again": {AskedAt: fresh}, "reopened": {AskedAt: old},
-		"accepted": {AskedAt: old, AcceptedAt: closed}, "automatic": {AskedAt: old},
-		"retry": {AskedAt: old, AcceptedAt: closed},
-	}
 	// An old closed task, including one that still has a verification ask, can fall
 	// outside the actual list the web reads when the page opens.
 	for i := range 50 {
 		id := "recent-" + strconv.Itoa(i)
 		s.todos.todos[id] = &Todo{ID: id, CreatedAt: fresh, DoneAt: &fresh}
 	}
+	s.todos.mu.Unlock()
+	s.accept.mu.Lock()
+	s.accept.loaded = true
+	s.accept.asks = map[string]*acceptAsk{
+		"closed": {AskedAt: old}, "again": {AskedAt: fresh}, "reopened": {AskedAt: old},
+		"accepted": {AskedAt: old, AcceptedAt: closed}, "automatic": {AskedAt: old},
+		"retry": {AskedAt: old, AcceptedAt: closed},
+	}
+	s.accept.mu.Unlock()
 	page, _ := todoPageGet(t, s, "?closed_limit=50")
 	if len(page.Todos) < 50 {
 		t.Fatalf("bounded list has only %d rows", len(page.Todos))

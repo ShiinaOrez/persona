@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.api.*
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.isRemoteAttachmentPath
 import persona.core.designsystem.resolve
 import persona.core.domain.AttachedFile
 import persona.core.domain.ComposerMessage
@@ -187,7 +188,9 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
         val plain = masked.unmask(source.replace(composerImagePlaceholders, "").replace(composerImageTags, "")).trimEnd()
         value = TextFieldValue(plain, TextRange(plain.length))
         attachments = paths.mapIndexed { index, path ->
-            ComposerAttachment("restored-$index-$path", path.substringAfterLast('/'), "", true, path,
+            val last = path.substringAfterLast('/')
+            val name = if (path.startsWith('/') || path.startsWith("~/")) last else last.substringAfterLast('\\')
+            ComposerAttachment("restored-$index-$path", name, "", true, path,
                 uploadState = DraftUploadState.Uploaded)
         } + videos.mapIndexed { index, file ->
             ComposerAttachment("restored-video-$index-${file.path}", file.name, "", false, file.path, size = file.size.takeIf { it > 0 },
@@ -338,9 +341,10 @@ private val composerContextStandIns = setOf(
 internal fun composerPhotoCount(text: String): Int = composerImagePaths(parseComposerContexts(text).second).size
 
 private fun composerImagePaths(text: String): List<String> =
-    composerImageTags.findAll(text).flatMap { it.groupValues[1].lineSequence() }
+    composerImageTags.findAll(text).flatMap { it.groupValues[1].replace("\r\n", "\n").splitToSequence('\n') }
+        .filter { '\r' !in it }
         .map { it.trim().removePrefix("path:").trim() }
-        .filter { it.startsWith('/') || it.startsWith("~/") }.distinct().toList()
+        .filter { isRemoteAttachmentPath(it, allowHome = true) }.distinct().toList()
 
 /**
  * [text] with its context blocks stripped, its photos as one [photo] mark ("[Image]") and, given a [video] mark ("[Video]"),

@@ -67,10 +67,10 @@ export function LauncherRow({
         aria-description={why || undefined}
         title={why ? `${named}: ${why}` : named}
         aria-expanded={expanded}
-        disabled={frozen}
+        disabled={frozen || Boolean(p.unavailable && p.unavailableUntil)}
         onClick={onToggle}
         className={cx(
-          "relative z-[1] flex min-h-11 w-full items-center gap-2 rounded-control px-3 py-2 text-left outline-none transition-colors duration-150 hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+          "relative z-[1] flex min-h-11 w-full shrink-0 items-center gap-2 rounded-control px-3 py-2 text-left outline-none transition-colors duration-150 hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
           why && "text-ink-3",
           frozen && "cursor-not-allowed opacity-50",
         )}
@@ -88,6 +88,7 @@ export function LauncherRow({
               {detail}
             </span>
           )}
+          {p.unavailableUntil && <span className="block text-submeta text-ink-3">{t("ui-modelpanel.quota_exhausted")} · {t("ui-modelpanel.quota_reset_estimate", { reset: quotaReset(p.unavailableUntil) })}</span>}
           {p.idNote && <span className="block truncate font-mono text-submeta text-ink-3">{p.idNote}</span>}
           {p.alsoNote && <span className="block truncate text-submeta text-ink-3">{p.alsoNote}</span>}
         </span>

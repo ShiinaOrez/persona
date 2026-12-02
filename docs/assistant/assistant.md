@@ -582,6 +582,11 @@ write rules without a card, standing authorizations), credentials, outward ident
 card; the context lines make it one informed tap rather than a question back. The hub's own settings (`app.tool
 persona_settings`) ignore the two inputs and keep their own cards.
 
+An authorized task supervisor can answer a question without offered options through `interaction_answer`: send
+one nonempty text value in `answers`, or one string in the matching `answer_items.options` array. The answer keeps
+its punctuation and line breaks and is recorded as the supervisor's task decision. Offered-option questions retain
+label validation; unattended model delegation still chooses offered options only.
+
 ## Password card (#1137)
 
 When the main chat needs a password only the user knows (typically a computer's sudo password), the Agent never asks for it in the chat. The assistant-only tool `secret_run` (`server/internal/assistant/secret_run.go`, description in `prompts/mcp/assistant/secret_run.md`) proposes the exact commands; the user reads them in the Persona app (iPhone, Mac, Vision Pro, Android or the web), types the password into the card and taps Run. The target computer's node runs exactly those commands, giving the password to the one that runs `sudo -S`. The Agent gets exit codes and output that never held the password, never the password.
@@ -617,6 +622,27 @@ With over ten Agents running, most mid-task questions concern internal choices t
 - **Statistics**: each evaluation writes `session_work_events` (`delegate_answered` / `delegate_asked` / `delegate_failed`), shown with triage statistics.
 - **Manager restart while deciding** (#2587): `delegating` and the background decision live in the manager's memory, and a restored card comes back with neither (`restoreInteractions` does not know whether it rang). So `delegate` records `delegate_start` (the card id) in `session_work_events`, and `delegateNow` records `delegate_end` once it has decided: after the assistant's answer, and before the user is told on a hand-over, so a restart right after does not push twice. No migration. As the next manager starts, `resumeDelegations` takes the restored cards whose latest mark is `delegate_start` (within 24 hours) and that do not find a supervisor route again (`restoreRoute`, "Asks go to the supervisor first" in `docs/assistant/unified-entry.md`); a hook that claims its card before the hub's handshake gets the same, from `waitInteraction`. within `timeout_seconds` of that start the assistant decides again for the time left (the card is `delegating` in the hub's first full list); past it, or when delegation is now off or the question repeats, the card goes to the user through the usual push / bot / channel path (`escalate`), recording `delegate_failed` with reason `restart` when it was the time. Restored cards without an open start were told before the restart and are not told again. Only resumable hook cards (Claude Code) are restored this way; a Codex card a node lists again after a restart goes through `announce` again (`codexAnnounced` starts empty), so it is delegated anew.
 - **Client UI**: web has "Assistant is looking", the `delegate` context and "Change answer", plus the delegated answers in **Session info** (#544, `docs/web/web.md` "Pages"); iOS / Mac have the same (`docs/apple/ios.md`, "Information architecture"). Android has the same pending-card looking/context presentation (#544, `docs/android/android.md` "Session controls, session origin and capabilities") and already has Change Answer.
+
+### Prose-only decision fallback (#21083)
+
+Who this serves: Assistant users who need to see a question without searching a conversation's final reply.
+After an Assistant turn settles, the manager reads its final reply and successful question-tool results. A narrow
+rule recognizes direct offers in English, Simplified Chinese and Japanese; quoted text, fenced or indented code,
+inline examples and explicit rhetorical forms are excluded. This is a conservative safety net, not a general
+question classifier. A read failure leaves the turn unchanged.
+
+Without a successful `ask_user` or `task_review needs_user` in that turn, or an existing pending interaction, a
+recognized offer gets one persisted work-question entry, **Waiting for your reply in the conversation**, containing
+the original question and no invented options. It uses the existing Needs you question surface and reply delivery. Its per-interaction request home is Main,
+while its original conversation remains the reply target,
+is private to the user, and cannot delegate a decision to a supervisor. It carries no default or authorization.
+The next context reminds the assistant to read any new answer first and send a structured card only if still needed;
+turn completion is never refused.
+
+A user message or a replacement question card withdraws the inferred entry without recording a decision. Background
+turns do not count as answers. Restart restoration, delivery retries and the standard 24-hour work-card lifetime
+reuse the existing work-question lifecycle. This does not backfill arbitrary historical conversations or create the
+broader decision ledger proposed in #1277.
 
 ## Asking without holding the turn (#4928)
 

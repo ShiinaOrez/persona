@@ -363,6 +363,7 @@ nonisolated struct ItemSpan: Sendable, Equatable {
     var from: Int?
     /// The last line the batch accounts for: lines without items count, so it is often past its last item.
     var to: Int?
+    var clearFloorSeq: Int? = nil
 }
 
 nonisolated extension Item {
@@ -425,6 +426,13 @@ final class ChatStore {
     private(set) var isReloadingHistory = false
     /// Bumped whenever `blocks` is rebuilt: views key derived data (the chat's lines) on it instead of diffing blocks.
     @ObservationIgnored private(set) var version = 0
+    @ObservationIgnored lazy var directionClear = DirectionClearAction()
+    private(set) var clearFloorSeq: Int?
+    private(set) var clearGeneration = 0
+    @ObservationIgnored private var retiredClearHistory: String?
+    @ObservationIgnored private var acceptedClearEpoch: Int?
+    private(set) var showingEarlierHistory = false
+    private(set) var earlierBefore: Int?
     private(set) var hasMore = false
     private(set) var loadedOnce = false
     /// `blocks` (so the chat's lines) are built from items that include the first backlog. `loadedOnce` turns true as
@@ -593,7 +601,8 @@ final class ChatStore {
         self.key = key
         self.cacheFolder = cacheFolder
         // Paint the last exchanges from the disk cache right away; the server's backlog merges in after.
-        if let cached = ChatCache.load(key, in: cacheFolder), !cached.items.isEmpty {
+        if let cached = ChatCache.load(key, in: cacheFolder) {
+            clearFloorSeq = cached.clearFloorSeq
             // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
             // current group's hub.
             items = Self.withImageRefs(cached.items, key)
@@ -663,9 +672,92 @@ final class ChatStore {
         return !self.hasMore && (items.count > 20 || new.count > 20)
     }
 
+    func acceptsClearReceipt(epoch: Int) -> Bool {
+        guard epoch > (acceptedClearEpoch ?? 0) else { return false }
+        acceptedClearEpoch = epoch
+        return true
+    }
+
+    nonisolated static func restoreReadingLine(history: String?, savedHistory: String?, line: String?) -> String? {
+        guard let history, history == savedHistory else { return nil }
+        return line
+    }
+
+    /// Drop responses from the previous generation even if their async read began before the clear committed.
+    func acceptsClearBoundary(_ span: ItemSpan) -> Bool {
+        guard let clearFloorSeq else { return true }
+        guard let floor = span.clearFloorSeq, let incoming = span.history else { return false }
+        return floor >= clearFloorSeq && incoming != retiredClearHistory
+    }
+
+    func adoptableClearChange(_ span: ItemSpan) -> Bool {
+        guard let floor = span.clearFloorSeq, floor >= 0, let incoming = span.history, !incoming.isEmpty else { return false }
+        return acceptsClearBoundary(span) && (clearFloorSeq != floor || history != incoming)
+    }
+
+    @discardableResult
+    func adoptClearBoundary(_ span: ItemSpan) -> Bool {
+        guard adoptableClearChange(span), let floor = span.clearFloorSeq, let incoming = span.history else { return false }
+        if history != incoming { retiredClearHistory = history }
+        reset()
+        clearFloorSeq = floor
+        history = incoming
+        covered = floor
+        clearGeneration += 1
+        awaitsCacheBaseline = false
+        showingEarlierHistory = false
+        earlierBefore = nil
+        // Old rows and streaming text must leave in this pass, ahead of the asynchronous rebuild.
+        rows = []
+        blocks = []
+        images = []
+        tasks = TaskIndex()
+        settled = nil
+        dropLive()
+        sendFeedback = nil
+        cacheSaver.cancel()
+        if keepsCache {
+            ChatCache.queueSave(key, items: [], hasMore: false, history: incoming, covered: floor,
+                                clearFloorSeq: floor, in: cacheFolder)
+        }
+        return true
+    }
+
+    /// A direction can have earlier cards even when there are no earlier transcript lines.
+    func revealEarlierHistoryWithoutItems() {
+        showingEarlierHistory = true
+    }
+
+    /// Older pages have a separate cursor. Neither the subscription nor the default cache resumes from this window.
+    func appendEarlierHistory(_ page: APIClient.ItemsResponse, requestedBefore: Int) {
+        guard let floor = clearFloorSeq, page.clearFloorSeq == floor, page.history == history else { return }
+        showingEarlierHistory = true
+        let next = page.fromSeq.map { $0 + 1 } ?? page.items.first?.seq
+        earlierBefore = page.hasMore ? next.flatMap { $0 < requestedBefore ? $0 : nil } : nil
+        mergeNative(page.items.filter { $0.seq <= floor })
+    }
+
+    func hideEarlierHistory() {
+        guard showingEarlierHistory, let floor = clearFloorSeq else { return }
+        showingEarlierHistory = false
+        earlierBefore = nil
+        let removed = Set(items.lazy.filter { $0.seq <= floor }.map(\.id))
+        items.removeAll { $0.seq <= floor }
+        ids.subtract(removed)
+        opened = opened.filter { $0.value.seq > floor }
+        for id in removed { branchGroupsByItemID[id] = nil }
+        settled = nil
+        syncPromptMarkers()
+        scheduleRebuild()
+    }
+
     /// The native implementation behind the shared adapter. Its result is the only production result.
     func applyNative(_ new: [Item], span: ItemSpan, backlog: Bool = false, hasMore: Bool? = nil, moreAfter: Bool = false) -> Gap {
+        guard acceptsClearBoundary(span) else { return .none }
+        adoptClearBoundary(span)
         let new = new.publicRefusals()
+        if let floor = span.clearFloorSeq, let to = span.to, to == floor,
+           covered > to, new.isEmpty { return .none }
         arrivedAt = .now
         let before = (history, covered, self.hasMore, awaitsCacheBaseline)
         defer {
@@ -712,6 +804,11 @@ final class ChatStore {
             awaitsCacheBaseline = needsReload
             if needsReload { return .reload }
         }
+        if let floor = span.clearFloorSeq, !loadedOnce, !backlog,
+           span.from == floor, span.to == floor, new.isEmpty {
+            loadedOnce = true
+            scheduleRebuild()
+        }
         if span.from == 0 || (span.from == nil && (backlog || span.to != nil)) { awaitsCacheBaseline = false }
         if let h = span.history { history = h }
         guard let to = span.to else {
@@ -719,7 +816,7 @@ final class ChatStore {
             covered = max(covered, lastSeq)
             return moreAfter ? .reload : .none
         }
-        if let from = span.from {
+        if let from = span.from, !(backlog && hasMore != nil && span.clearFloorSeq != nil) {
             if let firstSeq = items.first?.seq {
                 let rawMin = new.map(\.seq).min()
                 let rawMax = new.map(\.seq).max()
@@ -1249,7 +1346,8 @@ final class ChatStore {
         guard keepsCache, !awaitsCacheBaseline else { return }
         cacheSaver.run { [weak self] in
             guard let self else { return }
-            ChatCache.queueSave(key, items: items, hasMore: hasMore, history: history, covered: covered, in: cacheFolder)
+            ChatCache.queueSave(key, items: items, hasMore: hasMore, history: history, covered: covered,
+                                clearFloorSeq: clearFloorSeq, in: cacheFolder)
         }
     }
 
@@ -1278,6 +1376,8 @@ final class ChatStore {
     }
 
     func replaceNative(with latest: [Item], hasMore: Bool, span: ItemSpan = ItemSpan()) {
+        guard acceptsClearBoundary(span) else { return }
+        adoptClearBoundary(span)
         let latest = latest.publicRefusals()
         arrivedAt = .now
         defer { newestArrived() }
@@ -1288,7 +1388,9 @@ final class ChatStore {
         awaitsCacheBaseline = false
         // Pushes that came in while the page was on its way, past what it holds, stay (the next push finds the hole
         // between, if any). Not after another history: those seqs belong to the old file.
-        let keep = span.history == nil || span.history == history ? items.filter { $0.seq > (span.to ?? .max) } : []
+        let keep = span.history == nil || span.history == history ? items.filter {
+            $0.seq > (span.to ?? .max) || (showingEarlierHistory && $0.seq <= (clearFloorSeq ?? 0))
+        } : []
         resets += 1
         items = []
         ids = []
@@ -1298,7 +1400,7 @@ final class ChatStore {
         self.hasMore = hasMore
         historyNotFound = false
         if let h = span.history { history = h }
-        mergeNative(latest)
+        mergeNative(latest, backlog: span.clearFloorSeq != nil)
         mergeNative(keep)
         covered = span.to ?? lastSeq
         if hasMore, let nextFrom = pendingReplayNext,
@@ -1739,6 +1841,7 @@ nonisolated enum ChatCache {
         var hasMore: Bool
         var history: String?
         var covered: Int?
+        var clearFloorSeq: Int?
     }
     private static let maxBytes = 6 << 20
     /// The caches folder holding the copies. v2: items carry `wake`; older copies would keep the merged turns until
@@ -1856,19 +1959,20 @@ nonisolated enum ChatCache {
     /// Keep the latest submitted value for a chat that reopens before its write reaches disk. Queued work carries
     /// only the location and id, so superseded snapshots do not pile up behind a slow write.
     @MainActor
-    static func queueSave(_ key: SessionKey, items: [Item], hasMore: Bool, history: String?, covered: Int?, in root: URL?,
+    static func queueSave(_ key: SessionKey, items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int? = nil, in root: URL?,
                           trimsTail: Bool = true) {
         let location = CacheLocation(key: key, root: root)
         let id = UUID()
-        let entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered)
+        let entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered, clearFloorSeq: clearFloorSeq)
         pending.withLock { $0.writes[location] = PendingWrite(id: id, entry: entry, trimsTail: trimsTail) }
         CacheWrites.enqueue {
             guard let write = pending.withLock({ $0.writes[location] }), write.id == id else { return }
             let entry = write.snapshot
-            if entry.items.isEmpty {
+            if entry.items.isEmpty && entry.clearFloorSeq == nil {
                 remove(key, in: root)
             } else {
-                save(key, items: entry.items, hasMore: entry.hasMore, history: entry.history, covered: entry.covered, in: root)
+                save(key, items: entry.items, hasMore: entry.hasMore, history: entry.history, covered: entry.covered,
+                     clearFloorSeq: entry.clearFloorSeq, in: root)
             }
             pending.withLock {
                 if $0.writes[location]?.id == id { $0.writes[location] = nil }
@@ -1892,23 +1996,25 @@ nonisolated enum ChatCache {
     }
 
     private static func tailEntry(_ entry: Entry) -> Entry {
-        let items = tail(entry.items, turns: 2)
-        return Entry(items: items, hasMore: entry.hasMore || items.count < entry.items.count,
-                     history: entry.history, covered: entry.covered)
+        let current = entry.clearFloorSeq.map { floor in entry.items.filter { $0.seq > floor } } ?? entry.items
+        let items = tail(current, turns: 2)
+        return Entry(items: items, hasMore: entry.hasMore || items.count < current.count,
+                     history: entry.history, covered: entry.covered, clearFloorSeq: entry.clearFloorSeq)
     }
 
-    static func load(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?)? {
+    static func load(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)? {
         let location = CacheLocation(key: key, root: root)
         let (queued, removing) = pending.withLock {
             ($0.writes[location], $0.removals.values.contains { $0.matches(location) })
         }
         if let queued {
             let entry = queued.snapshot
-            return entry.items.isEmpty ? nil : (entry.items, entry.hasMore, entry.history, entry.covered)
+            if entry.items.isEmpty, entry.clearFloorSeq == nil { return nil }
+            return (entry.items, entry.hasMore, entry.history, entry.covered, entry.clearFloorSeq)
         }
         guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url),
               let entry = try? JSON.decoder.decode(Entry.self, from: data) else { return nil }
-        return (entry.items, entry.hasMore, entry.history, entry.covered)
+        return (entry.items, entry.hasMore, entry.history, entry.covered, entry.clearFloorSeq)
     }
 
     static func removeAll() {
@@ -1922,9 +2028,10 @@ nonisolated enum ChatCache {
         try? FileManager.default.removeItem(at: url)
     }
 
-    static func save(_ key: SessionKey, items: [Item], hasMore: Bool, history: String? = nil, covered: Int? = nil, in root: URL? = nil) {
-        guard let url = url(key, in: root), !items.isEmpty else { return }
-        var entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered)
+    static func save(_ key: SessionKey, items: [Item], hasMore: Bool, history: String? = nil, covered: Int? = nil,
+                     clearFloorSeq: Int? = nil, in root: URL? = nil) {
+        guard let url = url(key, in: root), !items.isEmpty || clearFloorSeq != nil else { return }
+        var entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered, clearFloorSeq: clearFloorSeq)
         guard var data = try? CacheWrites.encoder.encode(entry) else { return }
         if data.count > maxBytes { // screenshots make turns huge: keep the words, drop the pictures
             entry.items = items.filter { $0.kind != .image }

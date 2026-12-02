@@ -179,6 +179,22 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
   });
 
+  it("a default that names no model: the strip names the model Claude Code's default entry runs, as the pill; a pick of the entry says it follows", async () => {
+    defaultSetup = { provider: "claude", model: "", effort: "high" };
+    await show(chat({ model: undefined }));
+    await open();
+    expect(panel.props!.state.current).toMatchObject({ provider: "claude", model: "default" });
+    // the entry reads as New Agent's Default row
+    expect(panel.props!.providers[0].models![0]).toMatchObject({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", providerDefault: true });
+    expect(pill().textContent).toContain("Opus 5.5");
+    expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
+    act(() => root.render(<></>));
+    await flush();
+    await show(chat({ model_pick: { launcher: "claude" } }));
+    await open();
+    expect(strip()!.querySelector("span")!.textContent).toBe(t("chat-modelpill.header_picked", { setup: `Claude Code · ${t("lib-new-agent-panel.follow_launcher")}` }));
+  });
+
   it("keeps a pick for the conversation (PUT), drawn at once, and follows the default again (DELETE)", async () => {
     const s = chat();
     await show(s);

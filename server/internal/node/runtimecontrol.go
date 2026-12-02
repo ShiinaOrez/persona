@@ -282,6 +282,9 @@ func (n *Node) startOnEngineRuntime(ctx context.Context, p runtimeStartParams) (
 			p.AgentType = n.agentKindOf(p.Launcher, p.AgentType)
 		} else {
 			p.Shell = true
+			if h.id() == t3codeRuntimeID { // T3 Code's bridge picks its provider of that kind (t3codebridge_models.go)
+				p.AgentType = n.agentKindOf(p.Launcher, p.AgentType)
+			}
 		}
 	}
 	return n.runtimeStartOn(ctx, h, p)
@@ -412,7 +415,7 @@ func (n *Node) liveRuntimeModels(ctx context.Context, h *runtimeConn, name, requ
 // runtimeLauncherCheck opts into the authenticated availability probe of runtime h, the one offering launcher name to
 // the start in question (runtimeOfIn). A refused probe never falls back to the login shell, whose credentials may be
 // different. Older runtimes keep the existing shell check.
-func (n *Node) runtimeLauncherCheck(ctx context.Context, h *runtimeConn, name, cwd, prompt, model string) (proto.LauncherCheck, bool) {
+func (n *Node) runtimeLauncherCheck(ctx context.Context, h *runtimeConn, name, cwd, prompt, model string, refreshQuota ...bool) (proto.LauncherCheck, bool) {
 	if h == nil {
 		return proto.LauncherCheck{}, false
 	}
@@ -427,6 +430,9 @@ func (n *Node) runtimeLauncherCheck(ctx context.Context, h *runtimeConn, name, c
 	start := time.Now()
 	var result proto.LauncherCheck
 	params := map[string]any{"launcher": name, "cwd": cwd, "prompt": prompt}
+	if len(refreshQuota) > 0 && refreshQuota[0] {
+		params["refresh_quota"] = true
+	}
 	if model != "" {
 		params["model"] = model
 	}

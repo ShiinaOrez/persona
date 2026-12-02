@@ -757,6 +757,7 @@ func withRecipe(sub Subscription, t target, dr DryRun, origin string, now time.T
 	next.ToolFingerprint, next.WeakDedup, next.Shape = fingerprint(t.tool), dr.WeakDedup, dr.Shape
 	next.SourceMin, next.MaxCallsPerHour = intOr(t.source.MinIntervalSeconds), intOr(t.source.MaxCallsPerHour)
 	next.RunState, next.Error, next.FailCount, next.FailingSince, next.ShapeMisses = StateOK, nil, 0, nil, 0
+	next.syncReconnectSince = time.Time{}
 	if !SameRecipe(t.recipe, sub.Recipe) {
 		next.Continuation = nil
 		next.Answer, next.AnswerAt = nil, nil // another recipe's answer: each thread's newest stored until its next run

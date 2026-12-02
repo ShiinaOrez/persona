@@ -59,7 +59,7 @@ func (s *Service) supervisorRole(ctx context.Context, id string) string {
 // main conversation and the background supervisor, what their purpose is set to. Either may be "" (the launcher's
 // own default, which nothing here can name).
 func (s *Service) supervisorRuns(ctx context.Context, id, role string) (model, effort string) {
-	if c, ok := s.nodeSession(s.settings(ctx).MachineID, id); ok {
+	if c, ok := s.nodeSession(s.directionMachine(ctx, s.settings(ctx), id), id); ok {
 		model, effort = c.Model, c.Effort
 	}
 	if model != "" && effort != "" {

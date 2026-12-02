@@ -160,7 +160,7 @@ export struct QuickCommandSheet {
     if (tone === 'accent') return Colors.selection;
     if (tone === 'working') return Colors.workingWash;
     if (tone === 'unread') return Colors.unreadWash;
-    return Colors.control;
+    return Colors.sheetControl;
   }
 
   private pillTone(tone: QuickCommandTone): PersonaStatusTone {
@@ -246,10 +246,10 @@ export struct QuickCommandSheet {
         this.entryLeadingIcon(entry)
         Column({ space: Tokens.spaceXxs }) {
           Text(entry.title)
-            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontWeight(entry.tone === 'needs_you' ? FontWeight.Bold : FontWeight.Medium)
+            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyUi'))
+            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontWeight(entry.tone === 'needs_you' ? 600 : FontWeight.Medium)
             .fontColor(Colors.ink)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -276,7 +276,7 @@ export struct QuickCommandSheet {
         }
       }
       .width('100%')
-      .constraintSize({ minHeight: 52 })
+      .constraintSize({ minHeight: entry.subtitle ? 54 : 46 })
       .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
       .alignItems(VerticalAlign.Center)
     }
@@ -310,10 +310,10 @@ export struct QuickCommandSheet {
         TextInput({ text: this.query, controller: this.searchFieldController, placeholder: tr('quick_palette_placeholder') })
           .layoutWeight(1)
           .constraintSize({ minHeight: Tokens.controlBar - Tokens.spaceSm })
-          .fontSize(Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-          .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.env.fontScale, this.env.isCompactSlab) })
+          .fontSize(Tokens.cappedFontVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .placeholderFont({ size: Tokens.cappedFontVp('secondary', this.env.fontScale, this.env.isCompactSlab) })
           .fontColor(Colors.ink)
           .placeholderColor(Colors.secondary)
           .backgroundColor(Color.Transparent)
@@ -333,7 +333,7 @@ export struct QuickCommandSheet {
           .height(26)
           .padding(0)
           .responseRegion({ x: -9, y: -9, width: Tokens.controlBar, height: Tokens.controlBar })
-          .backgroundColor(Colors.control)
+          .backgroundColor(Colors.sheetControl)
           .accessibilityText(tr('clear'))
           .onClick(() => {
             Haptics.tap();
@@ -377,7 +377,7 @@ export struct QuickCommandSheet {
                 Column() {
                   ForEach(group.entries.slice(), (entry: QuickCommandEntry, index: number) => {
                     if (index > 0) {
-                      Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: 54 })
+                      Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: 56 })
                     }
                     this.entryRow(entry)
                   }, (entry: QuickCommandEntry) => entry.id + ':' + entry.title + ':' + entry.subtitle + ':' + entry.badge + ':' + entry.iconKey)

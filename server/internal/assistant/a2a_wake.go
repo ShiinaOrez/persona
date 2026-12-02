@@ -1,0 +1,528 @@
+package assistant
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+const (
+	a2aComputerOfflineWaitingReason  = "The receiving computer is offline; the session cannot be woken until the computer reconnects, and this request will fail if it is not delivered within 10 minutes."
+	a2aNonAssistantOfflineReason     = "The receiving session is offline. New A2A requests only wake idle-released assistant conversations; this request will fail if it does not come online within 10 minutes."
+	a2aAssistantStoppedWaitingReason = "The receiving assistant conversation was stopped and cannot be woken automatically; this request will fail if it does not resume within 10 minutes."
+	a2aSessionStoppedWaitingReason   = "The receiving session was stopped and cannot be woken automatically."
+	a2aOwnerTurnWaitingReason        = "Waiting for the owner's active turn in the receiving assistant conversation to finish."
+	a2aWakingWaitingReason           = "Waking the idle-released assistant conversation to deliver this request."
+	a2aWakeCoalescedWaitingReason    = "A wake for the receiving assistant conversation is already in progress; waiting for it to become live and idle."
+)
+
+var (
+	// a2aWakeCoalesceWindow coalesces repeated wakes targeting the same idle-released
+	// assistant conversation within a short burst.
+	a2aWakeCoalesceWindow = 15 * time.Second
+	// a2aWakeRateWindow is the sliding window for assistant conversation wake rate caps.
+	a2aWakeRateWindow = 10 * time.Minute
+	// a2aWakeTargetMax limits cold-start wakes per target assistant conversation per a2aWakeRateWindow.
+	a2aWakeTargetMax = 6
+	// a2aWakeSenderMax limits assistant conversation wakes per sender across all targets per a2aWakeRateWindow.
+	a2aWakeSenderMax = 10
+)
+
+// a2aWakeBook coordinates coalescing and rate limits for A2A wakes of idle-released
+// assistant conversations. Zero value is ready to use.
+type a2aWakeBook struct {
+	mu       sync.Mutex
+	nowFn    func() time.Time
+	inFlight map[a2aRef]bool
+	lastWake map[a2aRef]time.Time
+	byTarget map[a2aRef][]time.Time
+	bySender map[string][]time.Time
+}
+
+func (b *a2aWakeBook) clock() time.Time {
+	b.mu.Lock()
+	fn := b.nowFn
+	b.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}
+
+func (b *a2aWakeBook) isInFlight(target a2aRef) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.inFlight[target]
+}
+
+func (b *a2aWakeBook) isCoalesced(target a2aRef, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isCoalescedLocked(target, now)
+}
+
+func (b *a2aWakeBook) isCoalescedLocked(target a2aRef, now time.Time) bool {
+	if b.inFlight[target] {
+		return true
+	}
+	if last := b.lastWake[target]; !last.IsZero() && now.Sub(last) < a2aWakeCoalesceWindow {
+		return true
+	}
+	return false
+}
+
+func (b *a2aWakeBook) checkRate(target a2aRef, senderKey string, now time.Time) (time.Duration, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.checkRateLocked(target, senderKey, now)
+}
+
+func (b *a2aWakeBook) checkRateLocked(target a2aRef, senderKey string, now time.Time) (time.Duration, string) {
+	b.pruneLocked(now)
+	windowMins := max(1, int(a2aWakeRateWindow.Minutes()))
+	if ts := b.byTarget[target]; a2aWakeTargetMax > 0 && len(ts) >= a2aWakeTargetMax {
+		slices.SortFunc(ts, time.Time.Compare)
+		wait := max(time.Second, ts[len(ts)-a2aWakeTargetMax].Add(a2aWakeRateWindow).Sub(now))
+		return wait, fmt.Sprintf(
+			"cannot wake the receiving assistant conversation: it already reached the wake rate limit (%d wakes in %d minutes); wait %s or until it is live",
+			a2aWakeTargetMax, windowMins, a2aFormatWait(wait),
+		)
+	}
+	if senderKey != "" && a2aWakeSenderMax > 0 {
+		if ts := b.bySender[senderKey]; len(ts) >= a2aWakeSenderMax {
+			slices.SortFunc(ts, time.Time.Compare)
+			wait := max(time.Second, ts[len(ts)-a2aWakeSenderMax].Add(a2aWakeRateWindow).Sub(now))
+			return wait, fmt.Sprintf(
+				"cannot wake the receiving assistant conversation: this sender already reached the wake rate limit (%d assistant wakes in %d minutes); wait %s or until it is live",
+				a2aWakeSenderMax, windowMins, a2aFormatWait(wait),
+			)
+		}
+	}
+	return 0, ""
+}
+
+func (b *a2aWakeBook) begin(target a2aRef, senderKey string, now time.Time) (bool, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.isCoalescedLocked(target, now) {
+		return false, a2aWakeCoalescedWaitingReason
+	}
+	if wait, reason := b.checkRateLocked(target, senderKey, now); wait > 0 {
+		return false, reason
+	}
+	if b.inFlight == nil {
+		b.inFlight = map[a2aRef]bool{}
+	}
+	if b.lastWake == nil {
+		b.lastWake = map[a2aRef]time.Time{}
+	}
+	if b.byTarget == nil {
+		b.byTarget = map[a2aRef][]time.Time{}
+	}
+	if b.bySender == nil {
+		b.bySender = map[string][]time.Time{}
+	}
+	b.inFlight[target] = true
+	b.lastWake[target] = now
+	b.byTarget[target] = append(b.byTarget[target], now)
+	if senderKey != "" {
+		b.bySender[senderKey] = append(b.bySender[senderKey], now)
+	}
+	return true, ""
+}
+
+func (b *a2aWakeBook) finish(target a2aRef, senderKey string, startedAt time.Time, refundRate bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.inFlight, target)
+	if !refundRate {
+		return
+	}
+	if ts := b.byTarget[target]; len(ts) > 0 {
+		if idx := slices.IndexFunc(ts, func(t time.Time) bool { return t.Equal(startedAt) }); idx >= 0 {
+			b.byTarget[target] = slices.Delete(ts, idx, idx+1)
+			if len(b.byTarget[target]) == 0 {
+				delete(b.byTarget, target)
+			}
+		}
+	}
+	if senderKey != "" {
+		if ts := b.bySender[senderKey]; len(ts) > 0 {
+			if idx := slices.IndexFunc(ts, func(t time.Time) bool { return t.Equal(startedAt) }); idx >= 0 {
+				b.bySender[senderKey] = slices.Delete(ts, idx, idx+1)
+				if len(b.bySender[senderKey]) == 0 {
+					delete(b.bySender, senderKey)
+				}
+			}
+		}
+	}
+}
+
+func (b *a2aWakeBook) pruneLocked(now time.Time) {
+	for target, ts := range b.byTarget {
+		kept := ts[:0]
+		for _, at := range ts {
+			if now.Sub(at) < a2aWakeRateWindow {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(b.byTarget, target)
+		} else {
+			b.byTarget[target] = kept
+		}
+	}
+	for sender, ts := range b.bySender {
+		kept := ts[:0]
+		for _, at := range ts {
+			if now.Sub(at) < a2aWakeRateWindow {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(b.bySender, sender)
+		} else {
+			b.bySender[sender] = kept
+		}
+	}
+}
+
+func a2aFormatWait(d time.Duration) string {
+	d = d.Round(time.Second)
+	if d < time.Second {
+		d = time.Second
+	}
+	if d >= time.Minute {
+		mins := int(d / time.Minute)
+		secs := int((d % time.Minute) / time.Second)
+		if secs == 0 {
+			return fmt.Sprintf("%dm", mins)
+		}
+		return fmt.Sprintf("%dm%ds", mins, secs)
+	}
+	return fmt.Sprintf("%ds", int(d/time.Second))
+}
+
+func a2aWakeSenderKey(t *a2aTask, request bool) string {
+	if request {
+		return t.Owner
+	}
+	return "session:" + t.TargetMachine + "/" + t.TargetSession
+}
+
+// a2aAssistantWakeAllowed reports whether an offline assistant conversation sess may be woken
+// to receive an A2A event (either a new/continued request or a returning status update).
+// Space, archived, deleted, hidden, guest, subagent, read-only, and user-stopped sessions are excluded.
+func a2aAssistantWakeAllowed(sess proto.Session, t *a2aTask, to a2aRef) bool {
+	if !sess.Assistant || sess.Status != proto.StatusOffline || sess.Starting || len(sess.Queued) != 0 {
+		return false
+	}
+	if !a2aTaskSendable(sess, t, to) {
+		return false
+	}
+	return !a2aStopped(sess)
+}
+
+// a2aCannotDeliverReason returns a truthful waiting reason when sess cannot accept or be woken
+// for the event right now, or "" to use the default live-and-idle wording.
+func a2aCannotDeliverReason(sess proto.Session, request bool) string {
+	if sess.Status != proto.StatusOffline {
+		return ""
+	}
+	if sess.Assistant {
+		if a2aStopped(sess) {
+			return a2aAssistantStoppedWaitingReason
+		}
+		return ""
+	}
+	if request {
+		return a2aNonAssistantOfflineReason
+	}
+	if a2aStopped(sess) {
+		return a2aSessionStoppedWaitingReason
+	}
+	return ""
+}
+
+func (s *Service) a2aTargetMachineOffline(ctx context.Context, to a2aRef) bool {
+	machine := s.logicalExecutionMachine(ctx, to.Machine, to.Session)
+	if s.fleetOn() {
+		return s.computerState(machine).state == standingComputerOffline
+	}
+	dev, ok := s.machineByName(ctx, machine)
+	return ok && !dev.Online && !dev.Reachable
+}
+
+// a2aEndpointRefusal returns errA2AUnavailable with a truthful reason when to was explicitly
+// deleted or archived, while keeping generic errA2AUnavailable for out-of-scope, space, guest,
+// hidden, or subagent targets so those sessions' existence is never leaked.
+func (s *Service) a2aEndpointRefusal(ctx context.Context, cfg assistantwire.A2AConfig, to a2aRef) error {
+	if to.Session == "" || !s.a2aMachineAllowed(ctx, cfg, to.Machine) {
+		return errA2AUnavailable
+	}
+	if machine := s.logicalExecutionMachine(ctx, to.Machine, to.Session); machine != to.Machine && !s.a2aMachineAllowed(ctx, cfg, machine) {
+		return errA2AUnavailable
+	}
+	if space, _ := s.selfSpace(ctx, to.Session); space != "" {
+		return errA2AUnavailable
+	}
+	if _, guest, err := s.guestOf(ctx, to.Machine, to.Session); err != nil || guest {
+		return errA2AUnavailable
+	}
+	if s.isA2ASubagent(ctx, to) {
+		return errA2AUnavailable
+	}
+	row, listed := s.nodeSession(to.Machine, to.Session)
+	if listed {
+		if runSpace(row) != "" || row.IsSubagent || row.HiddenByDirectory() || s.hiddenByDirectory(to.Machine, row) {
+			return errA2AUnavailable
+		}
+	}
+	if _, deleted, _ := s.deletedConversation(ctx, to.Machine, to.Session); deleted || (listed && row.IsDeleted()) || s.conversationAvailable(ctx, to.Machine, to.Session) != nil {
+		return fmt.Errorf("%w: the receiving session was deleted", errA2AUnavailable)
+	}
+	if arch, ok, _ := s.archivedRow(ctx, to.Machine, to.Session); (ok && arch.Archived) || s.isArchived(to.Session) || (listed && row.Archived) {
+		return fmt.Errorf("%w: the receiving session is archived", errA2AUnavailable)
+	}
+	return errA2AUnavailable
+}
+
+// a2aPlanDelivery inspects the target session when a new request or reply is submitted via a2a_send.
+// It returns the initial truthful waiting reason, whether the target computer is currently disconnected,
+// and an error if waking an idle-released assistant conversation is currently blocked by the wake rate cap.
+func (s *Service) a2aPlanDelivery(ctx context.Context, t *a2aTask, sess proto.Session, now time.Time) (reason string, disconnected bool, err error) {
+	to := t.target()
+	if s.a2aTargetMachineOffline(ctx, to) {
+		return a2aComputerOfflineWaitingReason, true, nil
+	}
+	if sess.Assistant && s.a2aOwnerTurnActive(to.Session, now) {
+		return a2aOwnerTurnWaitingReason, false, nil
+	}
+	if sess.Status != proto.StatusOffline {
+		return "", false, nil
+	}
+	if a2aAssistantWakeAllowed(sess, t, to) {
+		if s.a2aWakes.isCoalesced(to, now) {
+			return a2aWakeCoalescedWaitingReason, false, nil
+		}
+		if wait, limitReason := s.a2aWakes.checkRate(to, a2aWakeSenderKey(t, true), now); wait > 0 {
+			return "", false, fmt.Errorf("%w: %s", errA2AUnavailable, limitReason)
+		}
+		return a2aWakingWaitingReason, false, nil
+	}
+	return a2aCannotDeliverReason(sess, true), false, nil
+}
+
+// a2aOwnerTurnActive reports whether the owner currently has an active turn gate on assistant
+// conversation sessionID (armed by userSpoke and cleared when ownerRoundsSeen observes the turn end,
+// or when the safety limit expires).
+func (s *Service) a2aOwnerTurnActive(sessionID string, now time.Time) bool {
+	if sessionID == "" {
+		return false
+	}
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	turn, ok := b.ownerTurns[sessionID]
+	if !ok {
+		return false
+	}
+	limit := turn.at.Add(ownerTurnStartWait)
+	if turn.working {
+		limit = turn.at.Add(ownerTurnMax)
+	}
+	if now.Before(limit) {
+		return true
+	}
+	delete(b.ownerTurns, sessionID)
+	return false
+}
+
+// a2aCheckHop checks the shared relay hop and round-trip limits before creating a peer A2A task,
+// preventing two sessions from waking each other back and forth indefinitely without the owner speaking.
+func (s *Service) a2aCheckHop(ctx context.Context, from, to a2aRef) (int, bool, error) {
+	if from.Session == "" || to.Session == "" {
+		return 0, false, nil
+	}
+	now := time.Now().UTC()
+	fromMain := s.settings(ctx).Main != "" && s.settings(ctx).Main == from.Session
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return 0, false, nil
+	}
+	hop, answer := b.hopLocked(from.Session, to.Session, now)
+	if hop > relayMaxHops {
+		if !fromMain {
+			return 0, false, fmt.Errorf(
+				"%w: this would be hop %d from the user's own message (at most %d). Tell the user what you have instead",
+				errA2AUnavailable, hop, relayMaxHops,
+			)
+		}
+		hop = relayMaxHops
+	}
+	if n := b.a2aTurnsLocked(from.Session, to.Session, now); n > 2*relayRoundsMax {
+		return 0, false, fmt.Errorf(
+			"%w: these two sessions have gone back and forth more than %d times in the last %d minutes (no word from the user in between). Stop the exchange and tell the user where it stands",
+			errA2AUnavailable, relayRoundsMax, int(relayRoundWindow.Minutes()),
+		)
+	}
+	return hop, answer, nil
+}
+
+func (s *Service) a2aConsumeHopAnswer(ctx context.Context, fromSession string) {
+	if fromSession == "" {
+		return
+	}
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return
+	}
+	if hp, ok := b.st.Hops[fromSession]; ok && hp.From != "" {
+		hp.From = ""
+		b.st.Hops[fromSession] = hp
+		s.saveRelayBestEffortLocked()
+	}
+}
+
+// a2aRecordDeliveredHop records a delivered peer A2A message or returning status in the shared
+// relay hop book and A2A round-trip history so subsequent hops and ping-pong exchanges are bounded.
+func (s *Service) a2aRecordDeliveredHop(ctx context.Context, t *a2aTask, e a2aEvent) {
+	if t == nil || t.Launch != nil || t.SourceSession == "" || t.TargetSession == "" || t.Hop <= 0 {
+		return
+	}
+	fromSession, toSession := t.SourceSession, t.TargetSession
+	isAnswer := t.HopAnswer
+	if e.Kind != "message" {
+		fromSession, toSession = t.TargetSession, t.SourceSession
+		isAnswer = true
+	}
+	now := time.Now().UTC()
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return
+	}
+	if b.a2aSent == nil {
+		b.a2aSent = map[[2]string][]time.Time{}
+	}
+	for k, ts := range b.a2aSent {
+		kept := ts[:0]
+		for _, at := range ts {
+			if now.Sub(at) < relaySentKeep() {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(b.a2aSent, k)
+		} else {
+			b.a2aSent[k] = kept
+		}
+	}
+	key := [2]string{fromSession, toSession}
+	b.a2aSent[key] = append(b.a2aSent[key], now)
+
+	hp := relayHop{Hop: t.Hop, At: now, From: fromSession}
+	if isAnswer {
+		hp.From = ""
+		if old, ok := b.st.Hops[toSession]; ok && now.Sub(old.At) <= relayHopMemory {
+			hp.From = old.From
+		}
+	}
+	b.st.Hops[toSession] = hp
+	s.saveRelayBestEffortLocked()
+}
+
+// a2aTurnsLocked counts direction changes between from and to across both A2A and conversation_send
+// within relayRoundWindow since the owner last spoke in either session. b.mu is held.
+func (b *relayBook) a2aTurnsLocked(from, to string, now time.Time) int {
+	since := now.Add(-relayRoundWindow)
+	for _, id := range []string{from, to} {
+		if at, ok := b.roundsFrom[id]; ok && at.After(since) {
+			since = at
+		}
+	}
+	type sent struct {
+		at   time.Time
+		back bool
+	}
+	var all []sent
+	collect := func(m map[[2]string][]time.Time) {
+		for _, t := range m[[2]string{from, to}] {
+			if t.After(since) {
+				all = append(all, sent{t, false})
+			}
+		}
+		for _, t := range m[[2]string{to, from}] {
+			if t.After(since) {
+				all = append(all, sent{t, true})
+			}
+		}
+	}
+	collect(b.sent)
+	collect(b.a2aSent)
+	slices.SortStableFunc(all, func(x, y sent) int { return x.at.Compare(y.at) })
+	all = append(all, sent{now, false})
+	turns := 0
+	for i := 1; i < len(all); i++ {
+		if all[i].back != all[i-1].back {
+			turns++
+		}
+	}
+	return turns
+}
+
+// a2aAssistantWakeModel applies the assistant conversation's saved model pick, background model,
+// or main-chat model when waking an idle-released assistant conversation (matching sendRelay).
+func (s *Service) a2aAssistantWakeModel(ctx context.Context, machine, sid string, params map[string]any) error {
+	pick, kept, err := s.readModelPick(ctx, machine, sid)
+	if err != nil {
+		return err
+	}
+	if !kept && proto.IsExternalLauncher(pick.Launcher) {
+		return i18n.Err("external-adapter.scope_required")
+	}
+	if kept {
+		return s.relayOnPick(ctx, machine, sid, params, pick)
+	}
+	if s.isBackground(ctx, sid) {
+		s.backgroundModel(ctx, params)
+	} else if s.conversationModelPurpose(ctx, machine, sid) == purposeMain {
+		s.relayMainModel(ctx, machine, sid, params)
+	}
+	return nil
+}
+
+func a2aIsManagedWaitingReason(reason string) bool {
+	switch reason {
+	case "",
+		a2aComputerOfflineWaitingReason,
+		a2aNonAssistantOfflineReason,
+		a2aAssistantStoppedWaitingReason,
+		a2aSessionStoppedWaitingReason,
+		a2aOwnerTurnWaitingReason,
+		a2aWakingWaitingReason,
+		a2aWakeCoalescedWaitingReason:
+		return true
+	}
+	return strings.HasPrefix(reason, "cannot wake the receiving assistant conversation:")
+}
+
+func (s *Service) a2aSetWaitingReason(ctx context.Context, st a2aStore, t *a2aTask, i int, reason string) (bool, error) {
+	if t.Events[i].DeliveryReason == reason {
+		return false, nil
+	}
+	t.Events[i].DeliveryReason = reason
+	return true, s.a2aSave(ctx, st, t)
+}

@@ -33,12 +33,14 @@ function set(next: Layout) {
 
 export const getLayout = () => layout;
 
-export function setSidebarCollapsed(collapsed: boolean) {
-  try {
-    if (collapsed) localStorage.setItem(COLLAPSED_KEY, "1");
-    else localStorage.removeItem(COLLAPSED_KEY);
-  } catch {
-    // storage refused (private mode): the choice lasts this page only
+export function setSidebarCollapsed(collapsed: boolean, options?: { persist?: boolean }) {
+  if (options?.persist !== false) {
+    try {
+      if (collapsed) localStorage.setItem(COLLAPSED_KEY, "1");
+      else localStorage.removeItem(COLLAPSED_KEY);
+    } catch {
+      // storage refused (private mode): the choice lasts this page only
+    }
   }
   set({ ...layout, sidebarCollapsed: collapsed });
 }

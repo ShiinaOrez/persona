@@ -21,7 +21,8 @@ import (
 
 // launcherCheckOpts is what launchers.check asks for besides the launcher.
 type launcherCheckOpts struct {
-	model string // --model; "" the launcher's default
+	refreshQuota bool   // Explicit user quota query; never set by automatic health probes.
+	model        string // --model; "" the launcher's default
 	// assistantTurn: shaped as an assistant turn of conversation; effort and configDir count only with it.
 	assistantTurn bool
 	effort        string

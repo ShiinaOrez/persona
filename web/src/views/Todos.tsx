@@ -12,7 +12,7 @@ import { useTodoRead, useTodoLookup } from "../lib/todo-owner-needs";
 import { checksAsOpen } from "../lib/todo-triage";
 import type { Todo } from "../lib/todos";
 import { ONE_PANE, useMedia } from "../lib/viewport";
-import { Button, cx, IconButton, Loading, toast } from "../ui/atoms";
+import { Button, cx, Dialog, IconButton, Loading, toast } from "../ui/atoms";
 import { scrollBehavior } from "../ui/stream/motion";
 import { OfflineState, useShownOffline } from "./ManagerParts";
 import { Empty } from "./assistant/parts";
@@ -20,6 +20,7 @@ import { PageBoundary } from "./PageBoundary";
 import { TodoCalendar } from "./TodoCalendar";
 
 import { useExternalRead } from "../features/external-sources/useExternalRead";
+import { useTodoCategorySettings } from "../features/todos/categories/useTodoCategorySettings";
 import { TodoDetail } from "../features/todos/detail/TodoDetail";
 import { TodoDialogs } from "../features/todos/dialogs/TodoDialogs";
 import { useTodoDialogs } from "../features/todos/dialogs/useTodoDialogs";
@@ -55,6 +56,7 @@ type TodosViewProps = {
 };
 
 const DirectionDetail = lazyPage(() => import("../features/external-sources/DirectionDetail").then((m) => m.DirectionDetail), { listed: false });
+const TodoCategoryDialog = lazyPage(() => import("../features/todos/categories/TodoCategoryDialog").then((m) => m.TodoCategoryDialog), { listed: false });
 
 export function TodosView({ directionId, ...props }: TodosViewProps & { directionId?: string }) {
   return directionId
@@ -76,6 +78,10 @@ function TodosWorkspace({
 }: TodosViewProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const repositoryManager = useShownManager();
+  const categoryCatalog = useTodoCategorySettings(owner, repositoryManager);
+  const categoryTarget = JSON.stringify([owner, repositoryManager]);
+  const [categoriesFor, setCategoriesFor] = useState<string>();
+  const closeCategories = () => setCategoriesFor(undefined);
   // with several assistants, the current one's to-dos (docs/assistant/managers.md "Clients"); a link to another assistant's
   // to-do still opens it, without switching
   const everyTodo = useStore((s) => s.todos);
@@ -175,7 +181,7 @@ function TodosWorkspace({
   const projection = useTodoProjection({ todos, serverBoard, boardOn, todosV2, assistant, lookup, owner, repositoryManager });
   // a set another page sent the list to (Overview's "N more overdue"): just them, until Show all or the page is left
   const only = useOnlyTodos();
-  const list = useTodoList({ todos, todosLoaded, todosV2, selectedId, repositoryManager, lookup, interactions, projection, only: only?.ids });
+  const list = useTodoList({ todos, todosLoaded, todosV2, selectedId, repositoryManager, lookup, interactions, projection, only: only?.ids, categorySettings: categoryCatalog.settings });
   const { requestMode, defaultTodo, clearBlockerFor } = list;
   const reorganize = useTodoReorganize({ visibleTodoIds: list.visibleTodoIds, todosV2, calendarOn, requestMode });
   const seen = useTodoSeen({ owner, todos, lookup, selectedId, boardOn, projection, layoutReady: layout !== null });
@@ -375,6 +381,8 @@ function TodosWorkspace({
         key={`${owner}/${todo.manager}/${todo.id}`}
         owner={owner}
         todo={todo}
+        categoryCatalog={categoryCatalog}
+        categoryManager={repositoryManager}
         activeAgents={calendarOn ? (todo.agents ?? []).filter((agent) => !agent.released_at) : activeAgents}
         releasedAgents={calendarOn ? (todo.agents ?? []).filter((agent) => agent.released_at) : releasedAgents}
         lookup={lookup}
@@ -550,6 +558,7 @@ function TodosWorkspace({
               toggleDone={toggleDone}
               onNew={() => dialogs.setNewOpen(true)}
               bulk={bulk}
+              manageCategories={categoryCatalog.settings ? () => setCategoriesFor(categoryTarget) : undefined}
             />
           </div>
 
@@ -615,6 +624,11 @@ function TodosWorkspace({
         toggleDone={toggleDone}
         onCreated={setActiveId}
       />
+      {categoriesFor === categoryTarget && categoryCatalog.settings && (
+        <Suspense fallback={<Dialog open onClose={closeCategories} title={t("todo-categories.manage")}><Loading /></Dialog>}>
+          <TodoCategoryDialog owner={owner} manager={repositoryManager} settings={categoryCatalog.settings} onClose={closeCategories} onSave={categoryCatalog.accept} />
+        </Suspense>
+      )}
     </div>
   );
 }

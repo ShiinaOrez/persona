@@ -635,6 +635,12 @@ const (
 	// CodeAgyIncompatible: the installed Antigravity CLI failed Persona's compatibility probe (#16311, #21106).
 	// Nothing ran.
 	CodeAgyIncompatible = "agy_incompatible"
+	// CodeWorkspaceStartInFlight: another exclusive task start is already running for the same workspace directory
+	// on this computer (#21106). Nothing ran.
+	CodeWorkspaceStartInFlight = "workspace_start_in_flight"
+	// CodeWorkspaceSessionActive: a live session is already running in this exclusive task workspace directory on
+	// this computer (#21106). Nothing ran.
+	CodeWorkspaceSessionActive = "workspace_session_active"
 )
 
 // Codes session.modes refuses with (node/modes.go), the text in the request's language (apierr.Call). 409.

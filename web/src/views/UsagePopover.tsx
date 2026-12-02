@@ -13,6 +13,8 @@ import { balanceEmpty, balanceText } from "../lib/usage-balance";
 import { useCloseOnBack } from "../lib/back-close";
 import { useUsageAlertAt } from "../lib/sidebar-usage";
 import { refreshUsageWindows } from "../lib/usage-refresh";
+import { queryAGYQuota } from "../lib/manual-quota";
+import { QuotaRecheckButton } from "../ui/QuotaRecheckButton";
 import { accountPace } from "../lib/usage-pace";
 import { groupByProvider, planNote, providerTitle, remainingText, TIMELINE_CAP_MS, TIMELINE_TICKS_HOURS, timelinePosition, type PopoverAccount, type ProviderGroup } from "../lib/usage-popover";
 import {
@@ -549,7 +551,7 @@ function useUsageDialogDetails(given: UsageAccount[], open: boolean) {
   }, [open, key, samples, owner]);
 
   const refreshNow = () => {
-    if (pending.current?.owner === owner) return;
+    if (pending.current?.owner === owner) return pending.current.request;
     const mine = owner;
     const request = refreshUsageWindows((r) => {
       if (pending.current?.request !== request) return;
@@ -561,7 +563,7 @@ function useUsageDialogDetails(given: UsageAccount[], open: boolean) {
     });
     pending.current = { owner: mine, request };
     setRefresh({ owner: mine, status: "loading" });
-    request
+    return request
       .catch((e: unknown) => {
         if (pending.current?.request !== request) return;
         // Superseded (the user signed in elsewhere, the strip went away): nothing to report.
@@ -1204,6 +1206,7 @@ export function UsagePanel({
         subtitle={hasAnyWindows ? tr("usage.card_sort_subtitle") : (!accounts.length && unconnected.length > 0 ? tr("usage.unconnected_title") : undefined)}
         actions={
           <div className="flex shrink-0 items-center gap-1.5">
+            {(accounts.some((a) => canonicalUsageProvider(a.provider) === "antigravity") || unconnected.some((p) => canonicalUsageProvider(p.agent ?? "") === "antigravity" || canonicalUsageProvider(p.id) === "antigravity")) && <QuotaRecheckButton onCheck={queryAGYQuota} />}
             {accounts.length > 0 && refreshable && (
               <span data-usage-refresh className="shrink-0">
                 <IconButton icon="retry" size={24} iconSize={13} label={tr("usage.refresh_now")} active={refreshStatus === "loading"} onClick={refreshNow} />

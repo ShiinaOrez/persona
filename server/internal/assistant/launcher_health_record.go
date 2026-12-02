@@ -40,7 +40,9 @@ func limitFamilies(text string) []string {
 // model's answer says nothing of another family's quota.
 func limitFamiliesLeft(families []string, model string) []string {
 	words := strings.FieldsFunc(strings.ToLower(model), func(r rune) bool { return r < 'a' || r > 'z' })
-	return slices.DeleteFunc(slices.Clone(families), func(f string) bool { return slices.Contains(words, f) })
+	return slices.DeleteFunc(slices.Clone(families), func(f string) bool {
+		return slices.Contains(words, f) || strings.HasPrefix(f, "model:") && strings.EqualFold(strings.TrimPrefix(f, "model:"), model)
+	})
 }
 
 // foldLimit merges a usage limit on families (none: the limit names no family), resetting at reset when known, into
@@ -96,15 +98,17 @@ func sameReset(a, b *time.Time) bool { return a == b || a != nil && b != nil && 
 
 // healthResult is one check's or start's outcome.
 type healthResult struct {
-	ok           bool
-	notLoggedIn  bool
-	agent, model string
-	scope        string
-	millis       int
-	err          string
-	code         string // optional RPC error code from a failed start (e.g. proto.CodeCodexNotLoggedIn)
-	source       string
-	kind         string // the error's class when the outcome says it (a start's coded refusal); "": classifyLauncherError
+	notLoggedIn    bool
+	code           string // Optional native RPC error code.
+	ok             bool
+	manual         bool
+	quotaRefreshed bool
+	agent, model   string
+	scope          string
+	millis         int
+	err            string
+	source         string
+	kind           string // the error's class when the outcome says it (a start's coded refusal); "": classifyLauncherError
 	// resetsAt: a usage limit's reset as the outcome's source knew it (an agent's own record of the limit); nil: read
 	// off err's words when they name a time zone.
 	resetsAt *time.Time
@@ -209,6 +213,10 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 	if cleanErr != "" {
 		cleanErr = textfmt.LauncherErrorSummary(cleanErr, 400)
 	}
+	families := limitFamilies(cleanErr)
+	if (r.agent == "agy" || launcher == "agy" || rec != nil && rec.Agent == "agy") && r.model != "" {
+		families = []string{"model:" + strings.ToLower(r.model)}
+	}
 	kind := ""
 	nativeNotLoggedIn := false
 	if !r.ok {
@@ -231,6 +239,9 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 			s.healthSaveLocked(ctx)
 		}
 		b.mu.Unlock()
+		if changed && out.agyQuota() {
+			s.healthChanged(ctx, out, out.State)
+		}
 		return out
 	}
 	now := time.Now().UTC()
@@ -250,7 +261,7 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 			stale = rec == nil && !o.CheckedAt.IsZero() || rec != nil && (!rec.CheckedAt.Equal(o.CheckedAt) || rec.rev != o.rev)
 		}
 		if stale {
-			return keep(limited && kind == errKindUsageLimit && foldLimit(rec, limitFamilies(cleanErr), limitResetOf(r, now)))
+			return keep(limited && kind == errKindUsageLimit && foldLimit(rec, families, limitResetOf(r, now)))
 		}
 	}
 	if limited && !r.ok && kind != errKindUsageLimit {
@@ -266,7 +277,9 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 					resets = nil
 				}
 				rec.LimitModels, rec.LimitResets, rec.ResetsAt = left, resets, familiesReset(left, resets)
-				rec.CheckedAt, rec.Source = now, r.source
+				rec.CheckedAt, rec.Source = at, r.source
+				rec.Model = r.model
+				rec.recordModelCooldown(r, at)
 			}
 			return keep(shrunk)
 		}
@@ -367,18 +380,29 @@ func (s *Service) recordHealth(ctx context.Context, machine, launcher string, r 
 			if limited {
 				merged = old
 			}
-			foldLimit(&merged, limitFamilies(cleanErr), limitResetOf(r, at))
+			foldLimit(&merged, families, limitResetOf(r, at))
+			if (r.agent == "agy" || launcher == "agy" || old.Agent == "agy") && r.model != "" && !at.Before(old.CheckedAt) {
+				resets := merged.limitResets()
+				key := "model:" + strings.ToLower(r.model)
+				if reset := limitResetOf(r, at); reset != nil {
+					resets[key] = *reset
+				} else {
+					delete(resets, key)
+				}
+				merged.LimitResets, merged.ResetsAt = resets, familiesReset(merged.LimitModels, resets)
+			}
 			rec.LimitModels, rec.LimitResets, rec.ResetsAt = merged.LimitModels, merged.LimitResets, merged.ResetsAt
 		case rec.State == "" || rec.State == healthOK || rec.State == healthNotLoggedIn:
 			rec.State = healthFailing
 		}
 	}
+	rec.recordModelCooldown(r, at)
 	b.rev++
 	rec.rev = b.rev
 	out := *rec
 	s.healthSaveLocked(ctx)
 	b.mu.Unlock()
-	if before != out.State {
+	if before != out.State || out.agyQuota() {
 		s.healthChanged(ctx, out, before)
 	}
 	return out
@@ -598,12 +622,20 @@ func (s *Service) launcherLimitTurnSettled(ctx context.Context, machine, sid str
 	if !ok || sess.Launcher == "" {
 		return
 	}
+	if (sess.Agent == "agy" || sess.Launcher == "agy") && sess.Status == proto.StatusIdle && sess.LastText != "" && sess.Model != "" {
+		if text, _ := latestTurnError(sess); text == "" {
+			if h, found := s.launcherHealth(ctx, machine, sess.Launcher); found && h.Kind == errKindUsageLimit && sess.UpdatedAt.After(h.CheckedAt) {
+				s.recordHealth(ctx, machine, sess.Launcher, healthResult{ok: true, agent: "agy", model: sess.Model, scope: sess.QuotaScope(), source: healthSourceSession, at: sess.UpdatedAt})
+			}
+			return
+		}
+	}
 	s.recordLauncherSessionLimit(ctx, machine, sess)
 }
 
 // recordLauncherSessionLimit consumes the node's existing evidence without running a probe.
 func (s *Service) recordLauncherSessionLimit(ctx context.Context, machine string, sess proto.Session) {
-	if sess.QuotaScope() != "" {
+	if sess.QuotaScope() != "" && sess.Agent != "agy" && sess.Launcher != "agy" {
 		s.recordAccountQuota(ctx, machine, []proto.Session{sess}, time.Now())
 		return
 	}
@@ -612,9 +644,13 @@ func (s *Service) recordLauncherSessionLimit(ctx context.Context, machine string
 		return
 	}
 	now := time.Now()
-	res := healthResult{err: lim.TurnError, source: healthSourceSession, kind: errKindUsageLimit}
+	res := healthResult{err: lim.TurnError, agent: sess.Agent, model: sess.Model, scope: sess.QuotaScope(), source: healthSourceSession, kind: errKindUsageLimit}
+	agy := sess.Agent == "agy" || sess.Launcher == "agy"
+	if agy {
+		res.at = lim.UpdatedAt
+	}
 	if reset, ok := usageLimitReset(lim); ok && reset.Sub(now) <= healthLimitMax {
-		if !reset.After(now) {
+		if !agy && !reset.After(now) {
 			return // the limit it met is over
 		}
 		res.resetsAt = &reset
@@ -627,7 +663,7 @@ func (s *Service) recordLauncherSessionLimit(ctx context.Context, machine string
 		if res.at.IsZero() || res.at.After(now) {
 			res.at = now
 		}
-		if now.Sub(res.at) >= healthStale {
+		if !agy && now.Sub(res.at) >= healthStale {
 			return
 		}
 	}
@@ -636,7 +672,7 @@ func (s *Service) recordLauncherSessionLimit(ctx context.Context, machine string
 	// reset known is new while the record's evidence is stale (another family's known reset holds it,
 	// familyResetAhead): the turn's families hold on that evidence alone.
 	if r, found := s.launcherHealth(ctx, machine, sess.Launcher); found && r.Kind == errKindUsageLimit && r.unusable() &&
-		!foldLimit(&r, limitFamilies(lim.TurnError), res.resetsAt) && (res.resetsAt != nil || time.Since(r.CheckedAt) < healthStale) {
+		!foldLimit(&r, sessionLimitModels(sess, lim.TurnError), res.resetsAt) && (res.resetsAt != nil || time.Since(r.CheckedAt) < healthStale) {
 		return
 	}
 	s.recordHealth(ctx, machine, sess.Launcher, res)
@@ -677,7 +713,8 @@ var startRequestErr = lazyre.New(`^directory .* does not exist$|^invalid launche
 var startRefusalCodes = []string{"bad_request", "codex_needs_prompt", "codex_resume", "codex_read_only", "orca_resume", "open_elsewhere", "runtime_session",
 	proto.CodeResumeUnknown, "identity_conflict", "ultracode_unsupported", "readonly_unsupported", proto.CodeDirectoryUntypable, proto.CodeNodeOutdated,
 	proto.CodeLauncherKindMissing, proto.CodeLauncherIncompatible, proto.CodeAgyCompanionOffline,
-	proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout}
+	proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout,
+	proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive}
 
 // startRefused: the start failed on the request, not the launcher: the node checked it and said no before running
 // anything (one of startRefusalCodes, or of startRequestErr).

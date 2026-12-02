@@ -146,6 +146,21 @@ describe("a page's words", () => {
       await initI18n("zh-Hans");
     }
   });
+  it("find the Meetings page for starting one, in either language (the iPhone's Start Meeting)", async () => {
+    const places = [
+      { key: "meetings", title: t("sidebar.nav_meetings"), icon: "users" as const, to: { name: "home" } as const, words: placeWords("meetings") },
+      { key: "kb", title: t("sidebar.nav_kb"), icon: "list" as const, to: { name: "home" } as const, words: placeWords("kb") },
+    ];
+    expect(placeHits(places, "开始会议").map((h) => h.key)).toEqual(["p:meetings"]);
+    expect(placeHits(places, "会议")[0]?.key).toBe("p:meetings");
+    await initI18n("en");
+    try {
+      expect(placeHits(places, "start meeting").map((h) => h.key)).toEqual(["p:meetings"]);
+      expect(placeHits(places, "minutes").map((h) => h.key)).toEqual(["p:meetings"]);
+    } finally {
+      await initI18n("zh-Hans");
+    }
+  });
 });
 
 // A Persona chat's line under its title said "Persona · ~/.persona/assistant", the same folder for every chat and an

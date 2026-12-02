@@ -48,6 +48,14 @@ type logicalInput struct {
 	Transport *devicewire.NodeCall `json:"transport,omitempty"`
 	Wake      *routedWake          `json:"card_wake,omitempty"`
 }
+
+// segmentHandoff adds preparation metadata to the private first-input handoff, which is dropped on delivery.
+type segmentHandoff struct {
+	mainHandoff
+	Clear               bool   `json:"clear,omitempty"`
+	PreparedSupervision string `json:"prepared_supervision,omitempty"`
+}
+
 type segmentTarget struct {
 	Registered        bool   `json:"registered"`
 	Engine            string `json:"engine"`
@@ -788,13 +796,24 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			}
 		}
 		method := "assistant.segment.receipt"
+		var policy string
 		if !claimed {
+			var policyErr error
+			policy, policyErr = s.supervisionInstructions(ctx, c.MachineID, c.SessionID)
+			var preparedPolicy string
+			if s.isLeader(ctx, c.SessionID) {
+				preparedPolicy = policy
+			}
 			var won bool
-			won, err = st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID)
+			won, err = st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, preparedPolicy)
 			if err != nil {
 				return err
 			}
 			if won {
+				if policyErr != nil {
+					_ = st.ResolveConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", "preparation unavailable")
+					return policyErr
+				}
 				method = "assistant.segment.prepare"
 			}
 		}
@@ -821,15 +840,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				return err
 			}
 			params["cwd"] = cwd
-			// The role's policy goes with the preparation, as the manager makes it (never from the app's request): the
-			// first input carries the same policy, so the prepared process is kept. A Codex thread with no turn yet
-			// cannot be resumed, so a restart for a policy arriving only with that input started a new thread under
-			// another id and lost the segment (a direction supervisor switched to Codex, live 2026-11-22).
-			policy, err := s.supervisionInstructions(ctx, c.MachineID, c.SessionID)
-			if err != nil {
-				_ = st.ResolveConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, "rejected", "preparation unavailable")
-				return err
-			}
+			// A policy change on the first send would recycle a prepared Codex thread before it has a resumable turn.
 			if policy != "" {
 				params["supervision_instructions"] = policy
 			}
@@ -1189,13 +1200,16 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if err != nil {
 		return err
 	}
-	if (c.Switch != nil || len(handoff) > 0) && string(handoff) != directionClearHandoff {
-		var h mainHandoff
+	if c.Switch != nil || len(handoff) > 0 {
+		var h segmentHandoff
 		if err = json.Unmarshal(handoff, &h); err != nil {
 			return err
 		}
-		text, _ := queued.Params["text"].(string)
-		queued.Params["text"] = renderLogicalHandoff(string(s.lang(ctx)), h, text)
+		s.applyPreparedLeadPolicy(ctx, c.SessionID, queued.Params, h)
+		if !h.Clear {
+			text, _ := queued.Params["text"].(string)
+			queued.Params["text"] = renderLogicalHandoff(string(s.lang(ctx)), h.mainHandoff, text)
+		}
 	}
 	// Claim -> lease -> RPC -> settle (#18578): the input_drain lease fences activation and the input's expiry while
 	// it goes, and no transaction is open during the node call.
@@ -1269,6 +1283,15 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	}
 	s.historyWake()
 	return sendErr
+}
+
+// Keep the prepared lead's policy for the first input. The current manager role still controls eligibility.
+func (s *Service) applyPreparedLeadPolicy(ctx context.Context, id string, params map[string]any, handoff segmentHandoff) bool {
+	if policy, _ := params["supervision_instructions"].(string); policy != "" && handoff.PreparedSupervision != "" && s.isLeader(ctx, id) {
+		params["supervision_instructions"] = handoff.PreparedSupervision
+		return true
+	}
+	return false
 }
 
 // An idle acceptance keeps the handoff until its first real input is accepted (#14488).

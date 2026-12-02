@@ -1,4 +1,4 @@
-Record a supervision verdict. accepted closes after the delivery gate; user_check holds it open until the owner's Pass. For accepted (outcome=done) list each done_when once in checks with evidence. For uncovered scope use needs_user or deferred_scope + open linked follow_up_todo_id. Confirm findings via verdict=findings before acceptance. needs_user needs headline, recommend, why_owner, options and cost_of_waiting; parked needs reason, waiting_on and evidence. Non-main reviewers of another supervisor's task may only accept/cancel. Field rules per verdict: persona-work references/task-review.md.{{template "shared/mcp_language" .}}
+Record a supervision verdict. accepted closes after the delivery gate; user_check holds it open until the owner's Pass. For accepted (outcome=done) list each done_when once in checks with evidence or artifacts. For uncovered scope use needs_user or deferred_scope + open linked follow_up_todo_id. Confirm findings via verdict=findings before acceptance. needs_user needs headline, recommend, why_owner, options and cost_of_waiting; parked needs reason, waiting_on and evidence. Non-main reviewers of another supervisor's task may only accept/cancel. Field rules per verdict: persona-work references/task-review.md.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -54,7 +54,8 @@ Record a supervision verdict. accepted closes after the delivery gate; user_chec
         "properties": {
           "criterion": {"type": "string", "description": "done_when entry"},
           "met": {"type": "boolean"},
-          "evidence": {"type": "string", "description": "proof or gap"}
+          "evidence": {"type": "string", "description": "proof or gap"},
+          "artifacts": {"type":"array","maxItems":8,"description":"Checked PR head_oid/deploy build; omit live fields.","items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
         }
       },
       "description": "per-criterion evidence"

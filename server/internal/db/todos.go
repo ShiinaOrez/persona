@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -99,8 +100,15 @@ type TodoRow struct {
 	// supervision (supervision.supervisor) and origin. Empty for ungrouped/legacy to-dos.
 	DirectionID     string `json:"direction_id,omitempty"`
 	DirectionStored bool   `json:"-"`
-	SplitFrom       string `json:"split_from,omitempty"`
-	MergedInto      string `json:"merged_into,omitempty"`
+	// ConversationID is the optional originating conversation linked to this to-do (1:N, supporting cross-direction
+	// rooms), decoupled from origin, direction_id, supervision, and todo_agents (#21058).
+	ConversationID string `json:"conversation_id,omitempty"`
+	// WaitingKind and WaitingOn record optional structured waiting-on state on the to-do, distinct from
+	// interaction-card execution_wait_actor and automated dependency blockers (#21058).
+	WaitingKind string `json:"waiting_kind,omitempty"`
+	WaitingOn   string `json:"waiting_on,omitempty"`
+	SplitFrom   string `json:"split_from,omitempty"`
+	MergedInto  string `json:"merged_into,omitempty"`
 	// ItemType is the optional explicit 2-type classification ("personal" or "task"), or "" (SQL NULL) when unset (#15758).
 	ItemType string `json:"item_type,omitempty"`
 	// Images are the to-do's pictures, in the order the client supplied them. CreateTodo stores Data atomically with
@@ -199,6 +207,47 @@ func nullableItemType(itemType string) any {
 	return itemType
 }
 
+// A todo's structured waiting-on kind besides unset ("") (#21058).
+const (
+	WaitingKindOwnerDecision = "owner_decision"
+	WaitingKindOwnerAction   = "owner_action"
+	WaitingKindExternal      = "external"
+	MaxTodoWaitingOnLen      = 500
+)
+
+var (
+	// ErrInvalidTodoWaitingKind is returned when waiting_kind is not "", "owner_decision", "owner_action", or "external".
+	ErrInvalidTodoWaitingKind = errors.New(`waiting_kind must be "", "owner_decision", "owner_action", or "external"`)
+	// ErrTodoWaitingOnTooLong is returned when waiting_on exceeds MaxTodoWaitingOnLen characters.
+	ErrTodoWaitingOnTooLong = errors.New("waiting_on must be at most 500 characters")
+	// ErrTodoWaitingOnRequiresKind is returned when waiting_on is non-empty while waiting_kind is empty.
+	ErrTodoWaitingOnRequiresKind = errors.New("waiting_on requires waiting_kind")
+)
+
+// ValidateTodoWaitingKind reports whether kind is "", WaitingKindOwnerDecision, WaitingKindOwnerAction, or WaitingKindExternal.
+func ValidateTodoWaitingKind(kind string) error {
+	switch kind {
+	case "", WaitingKindOwnerDecision, WaitingKindOwnerAction, WaitingKindExternal:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidTodoWaitingKind, kind)
+	}
+}
+
+// ValidateTodoWaiting validates waiting_kind and waiting_on together.
+func ValidateTodoWaiting(kind, on string) error {
+	if err := ValidateTodoWaitingKind(kind); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(on) > MaxTodoWaitingOnLen {
+		return ErrTodoWaitingOnTooLong
+	}
+	if kind == "" && on != "" {
+		return ErrTodoWaitingOnRequiresKind
+	}
+	return nil
+}
+
 // DoneByAuto marks a todo the hub closed because its task's work was judged finished (docs/assistant/todos.md "Automatic completion").
 const DoneByAuto = "auto"
 
@@ -232,13 +281,13 @@ type TodoAgentRow struct {
 }
 
 const todoColumns = `id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by, done_reason, reopened_at, quiet,
-	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, COALESCE(item_type, ''), split_from, merged_into, external_run`
+	due_at, due_date, remind_at, reminded_at, priority, project, kind, seen_at, auto_seen_undone, inbox_item, part_of, after_ids, restored_at, someday_until, require_accepted_after, responsible, audience, direction_id, direction_stored, conversation_id, waiting_kind, waiting_on, COALESCE(item_type, ''), split_from, merged_into, external_run`
 
 // todoDest is where a row of todoColumns is scanned to.
 func todoDest(r *TodoRow) []any {
 	dest := []any{&r.ID, &r.Title, &r.Notes, &r.DoneAt, &r.CreatedAt, &r.UpdatedAt, &r.Origin, &r.PlanID, &r.StartError, &r.DoneBy,
 		&r.DoneReason, &r.ReopenedAt, &r.Quiet, &r.DueAt, &r.DueDate, &r.RemindAt, &r.RemindedAt, &r.Priority, &r.Project, &r.Kind,
-		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ItemType, &r.SplitFrom, &r.MergedInto}
+		&r.SeenAt, &r.AutoSeenUndone, &r.InboxItem, &r.PartOf, &r.After, &r.RestoredAt, &r.SomedayUntil, &r.RequireAcceptedAfter, &r.Responsible, &r.Audience, &r.DirectionID, &r.DirectionStored, &r.ConversationID, &r.WaitingKind, &r.WaitingOn, &r.ItemType, &r.SplitFrom, &r.MergedInto}
 	return append(dest, &r.ExternalRun)
 }
 
@@ -399,6 +448,9 @@ func createTodo(ctx context.Context, executor interface {
 	if err := ValidateTodoItemType(t.ItemType); err != nil {
 		return err
 	}
+	if err := ValidateTodoWaiting(t.WaitingKind, strings.TrimSpace(t.WaitingOn)); err != nil {
+		return err
+	}
 	resp, err := responsibleParam(t.Responsible)
 	if err != nil {
 		return err
@@ -408,10 +460,10 @@ func createTodo(ctx context.Context, executor interface {
 		return err
 	}
 	_, err = executor.Exec(ctx, `INSERT INTO todos (id, title, notes, done_at, created_at, updated_at, origin, plan_id, start_error, done_by,
-		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, item_type, split_from, external_run, direction_stored)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, true)`,
+		done_reason, reopened_at, quiet, due_at, due_date, remind_at, reminded_at, priority, project, kind, inbox_item, part_of, after_ids, require_accepted_after, responsible, audience, direction_id, conversation_id, waiting_kind, waiting_on, item_type, split_from, external_run, direction_stored)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, true)`,
 		t.ID, t.Title, t.Notes, t.DoneAt, t.CreatedAt, t.UpdatedAt, t.Origin, t.PlanID, t.StartError, t.DoneBy, t.DoneReason, t.ReopenedAt, t.Quiet,
-		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), nullableItemType(t.ItemType), t.SplitFrom, externalRun)
+		t.DueAt, t.DueDate, t.RemindAt, t.RemindedAt, t.Priority, t.Project, t.Kind, t.InboxItem, t.PartOf, nonNilIDs(t.After), t.RequireAcceptedAfter, resp, t.Audience, strings.TrimSpace(t.DirectionID), strings.TrimSpace(t.ConversationID), t.WaitingKind, strings.TrimSpace(t.WaitingOn), nullableItemType(t.ItemType), t.SplitFrom, externalRun)
 	if err != nil {
 		return err
 	}
@@ -465,6 +517,13 @@ type TodoEdit struct {
 	// DirectionID updates organizational direction membership ("" clears it, trimmed of surrounding whitespace)
 	// without touching origin, supervision, or todo_agents (#14660).
 	DirectionID *string
+	// ConversationID updates the originating conversation link ("" clears it, trimmed of surrounding whitespace)
+	// without touching origin, direction_id, supervision, or todo_agents (#21058).
+	ConversationID *string
+	// WaitingKind and WaitingOn update structured waiting-on state (#21058). Clearing WaitingKind to "" also clears
+	// WaitingOn unless WaitingOn is explicitly supplied in the same edit.
+	WaitingKind *string
+	WaitingOn   *string
 	// ItemType updates explicit item_type ("" clears it to SQL NULL); validated against "", ItemTypePersonal, ItemTypeTask (#15758).
 	ItemType *string
 }
@@ -537,6 +596,18 @@ func (e TodoEdit) Apply(cur *TodoRow, at time.Time) {
 	if e.DirectionID != nil {
 		cur.DirectionID, cur.DirectionStored = strings.TrimSpace(*e.DirectionID), true
 	}
+	if e.ConversationID != nil {
+		cur.ConversationID = strings.TrimSpace(*e.ConversationID)
+	}
+	if e.WaitingKind != nil {
+		cur.WaitingKind = strings.TrimSpace(*e.WaitingKind)
+		if cur.WaitingKind == "" && e.WaitingOn == nil {
+			cur.WaitingOn = ""
+		}
+	}
+	if e.WaitingOn != nil {
+		cur.WaitingOn = strings.TrimSpace(*e.WaitingOn)
+	}
 	if e.ItemType != nil {
 		cur.ItemType = strings.TrimSpace(*e.ItemType)
 	}
@@ -582,6 +653,14 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 			return nil, err
 		}
 	}
+	if e.WaitingKind != nil {
+		if err := ValidateTodoWaitingKind(strings.TrimSpace(*e.WaitingKind)); err != nil {
+			return nil, err
+		}
+	}
+	if e.WaitingOn != nil && utf8.RuneCountInString(strings.TrimSpace(*e.WaitingOn)) > MaxTodoWaitingOnLen {
+		return nil, ErrTodoWaitingOnTooLong
+	}
 	cur, err := LockTodoTx(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -591,6 +670,9 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 	}
 	reopening := e.Done != nil && !*e.Done && (cur.DoneAt != nil || e.RestartWorkAt != nil)
 	e.Apply(cur, updatedAt)
+	if err := ValidateTodoWaiting(cur.WaitingKind, cur.WaitingOn); err != nil {
+		return nil, err
+	}
 	resp, err := responsibleParam(cur.Responsible)
 	if err != nil {
 		return nil, err
@@ -604,11 +686,13 @@ func EditTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 		due_at = $5, due_date = $6, remind_at = $7, reminded_at = $8,
 		priority = $9, project = $10, origin = $11, part_of = $12, after_ids = $13, inbox_item = $14,
 		require_accepted_after = $15, responsible = $16, audience = $17, direction_id = $18, item_type = $19,
-		direction_stored = direction_stored OR $20, quiet = $21
+		direction_stored = direction_stored OR $20, quiet = $21,
+		conversation_id = $22, waiting_kind = $23, waiting_on = $24
 		WHERE id = $1`,
 		cur.ID, cur.Title, cur.Notes, cur.UpdatedAt, cur.DueAt, cur.DueDate, cur.RemindAt, cur.RemindedAt,
 		cur.Priority, cur.Project, cur.Origin, cur.PartOf, nonNilIDs(cur.After), cur.InboxItem,
-		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil, cur.Quiet)
+		cur.RequireAcceptedAfter, resp, cur.Audience, cur.DirectionID, nullableItemType(cur.ItemType), e.DirectionID != nil, cur.Quiet,
+		cur.ConversationID, cur.WaitingKind, cur.WaitingOn)
 	if err != nil {
 		return nil, err
 	}

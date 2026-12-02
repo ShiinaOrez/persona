@@ -147,13 +147,14 @@ type Manager struct {
 	// extension's live view) for as long as it is open (Serving).
 	serving atomic.Int64
 
-	opts    Options
-	cfg     *Config
-	version string
-	build   update.Build
-	logger  *log.Logger
-	store   Store
-	secret  *secretkey.Box
+	opts          Options
+	cfg           *Config
+	version       string
+	build         update.Build
+	logger        *log.Logger
+	store         Store
+	sourceSyncNow func() time.Time // test clock for source observations
+	secret        *secretkey.Box
 
 	ctx context.Context
 

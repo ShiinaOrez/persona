@@ -377,6 +377,7 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 					if err == nil && inserted {
 						s.todos.writing.Unlock()
 						if item.source == "assistant_start" {
+							s.confirmPendingPlacement(ctx, item.todoID, item.machineID, item.sessionID)
 							s.retractStartUnknown(ctx, item.todoID)
 						}
 						continue
@@ -400,6 +401,7 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session) bool {
 			defer cancel()
 			for _, item := range pending {
 				if item.source == "assistant_start" {
+					s.confirmPendingPlacement(ctx, item.todoID, item.machineID, item.sessionID)
 					s.retractStartUnknown(ctx, item.todoID)
 				}
 			}

@@ -293,6 +293,19 @@ async function launchEntryAbilityAndEnterDemo(
     await demoBtn.click();
     await driver.delayMs(1000);
     await dismissSystemDialogs(driver, bundleName);
+    let tourBtn: Component | undefined = undefined;
+    try {
+      tourBtn = await driver.waitForComponent(ON.id('tour.demo'), 2500);
+    } catch (_) {}
+    if (!tourBtn) {
+      tourBtn = await scrollSearchContainers(driver, 'Scroll', ON.id('tour.demo'), 'launch_demo_tour');
+    }
+    if (tourBtn) {
+      logSmoke('clicking tour.demo');
+      await tourBtn.click();
+      await driver.delayMs(1200);
+      await dismissSystemDialogs(driver, bundleName);
+    }
   }
 
   await waitForId(driver, 'shell.quick.palette', 10000, 'launch_demo_shell');

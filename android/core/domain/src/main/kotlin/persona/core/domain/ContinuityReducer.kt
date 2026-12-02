@@ -147,30 +147,79 @@ class ContinuityReducer {
 
     private fun Item.promoted(): Item {
         val f = fold
+        // Already promoted: the same value, without a copy of every promoted item on every merge.
+        if (supervisionUser == true && (f == null || f.supervisionUser == true)) return this
         return copy(supervisionUser = true, fold = f?.copy(supervisionUser = true))
     }
 
+    /**
+     * Keeps at most [limit] of the newest items, for a chat nobody is looking at (#21189). Older items go as if never
+     * loaded: [hasMore] becomes true, so paging back reads them again, while history, coverage and [loadedOnce] stay and
+     * pushes and catch-up continue where they were. The cut never splits items sharing a seq (one transcript line) and
+     * never falls inside a fold's range, collapsed or opened, so a page read back joins the window without a hole and an
+     * opened fold's work stays whole. Returns whether anything was dropped.
+     */
+    fun trimOlder(limit: Int): Boolean {
+        require(limit > 0)
+        if (byId.size <= limit) return false
+        val sorted = items
+        var start = sorted.size - limit
+        while (true) {
+            while (start > 0 && sorted[start - 1].seq == sorted[start].seq) start--
+            if (start == 0) return false
+            val first = sorted[start]
+            // A fold before the cut whose range reaches the first kept item, still in the list or opened.
+            val spanning = (0 until start).firstOrNull { sorted[it].folds(first) }
+                ?: opened.values.filter { it.folds(first) }.minOfOrNull { fold -> sorted.indexOfFirst { !it.before(fold) } }
+                    ?.takeIf { it in 0 until start }
+                ?: break
+            start = spanning
+        }
+        val first = sorted[start]
+        for (index in 0 until start) byId.remove(sorted[index].id)
+        // An opened fold wholly before the cut lost its work: a page that brings it back shows it folded again.
+        opened.values.removeAll { it.before(first) && !it.folds(first) }
+        ordered = null
+        hasMore = true
+        return true
+    }
+
+    private fun Item.before(other: Item): Boolean = seq < other.seq || seq == other.seq && part(id) < part(other.id)
+
+    /**
+     * Runs on every page and push, so it never copies the whole chat: a long session holds thousands of items and a copy
+     * per fold or work item of a batch ran the heap out (#21189). The effect is the same as copying, promoting and
+     * filtering in place: [retain] never changes an id or seq, and the two removal passes remove disjoint kinds.
+     */
     private fun merge(new: List<Item>, backlog: Boolean = false, hasMore: Boolean? = null) {
-        if (byId.size != byId.keys.size) ordered = null
-        // A cache may repeat an id: the last copy is authoritative, and earlier promotion is retained.
-        val cached = LinkedHashMap<String, Item>()
-        for (item in byId.values) cached[item.id] = item
-        val evidence = (byId.values + opened.values + new).filter { it.supervisionUser == true || it.fold?.supervisionUser == true }
-        val promotedIDs = (evidence.filter { it.supervisionUser == true }.map { it.id } + cachedPromotionIds).toMutableSet()
+        val paging = hasMore != null && backlog
+        val firstBefore = if (paging) byId.values.minOfOrNull { it.seq } else null
+        // Promotion evidence from every copy (kept, opened and new); an id the cache marked is promoted once more.
+        val promotedIDs = HashSet<String>(cachedPromotionIds)
         cachedPromotionIds.clear()
-        val promotedFolds = evidence.filter { it.fold != null }
-        val promotedWork = evidence.filter { it.isWork() }
+        val promotedFolds = ArrayList<Item>()
+        val promotedWork = ArrayList<Item>()
+        fun note(item: Item) {
+            if (item.supervisionUser != true && item.fold?.supervisionUser != true) return
+            if (item.supervisionUser == true) promotedIDs += item.id
+            if (item.fold != null) promotedFolds += item
+            if (item.isWork()) promotedWork += item
+        }
+        byId.values.forEach(::note)
+        opened.values.forEach(::note)
+        new.forEach(::note)
+        val promoting = promotedIDs.isNotEmpty() || promotedFolds.isNotEmpty() || promotedWork.isNotEmpty()
         fun retain(item: Item): Item {
+            if (!promoting) return item
             val keep = promotedIDs.contains(item.id) ||
                 item.isWork() && promotedFolds.any { it.folds(item) } ||
                 item.kind == "fold" && promotedWork.any { item.folds(it) }
             return if (keep) item.promoted() else item
         }
-        byId.clear()
-        for (item in cached.values) byId[item.id] = retain(item)
+        if (promoting) for (entry in byId.entries) entry.setValue(retain(entry.value))
         val promoted = LinkedHashMap<String, Item>()
         new.forEach { promoted[it.id] = retain(it) }
-        val fresh = promoted.values.toList()
+        val fresh = promoted.values
         val batchWork = fresh.filter { it.isWork() && it.kind != "fold" }
         val incoming = fresh.filter { item ->
             val previous = opened[item.id]?.fold
@@ -181,18 +230,15 @@ class ContinuityReducer {
             !stillOpen && !(item.kind == "fold" && batchWork.any { item.folds(it) })
         }
         val folds = incoming.filter { it.kind == "fold" && byId[it.id]?.fold != it.fold }
-        for (fold in folds) {
-            for (old in byId.values.toList()) {
-                if (old.kind != "fold" && old.isWork() && fold.folds(old)) {
-                    byId.remove(old.id)
-                    ordered = null
-                }
-            }
-        }
-        for (work in batchWork) {
-            for (old in byId.values.toList()) {
-                if (old.kind == "fold" && old.folds(work)) {
-                    byId.remove(old.id)
+        // Changed folds replace the work they cover, and new work replaces the folds covering it: one pass, no copy.
+        if (folds.isNotEmpty() || batchWork.isNotEmpty()) {
+            val olds = byId.values.iterator()
+            while (olds.hasNext()) {
+                val old = olds.next()
+                val covered = if (old.kind == "fold") batchWork.any { old.folds(it) }
+                    else old.isWork() && folds.any { it.folds(old) }
+                if (covered) {
+                    olds.remove()
                     ordered = null
                 }
             }
@@ -201,10 +247,10 @@ class ContinuityReducer {
             if (byId[item.id] != item) ordered = null
             byId[item.id] = item
         }
-        val existingFirst = cached.values.minOfOrNull { it.seq } ?: incoming.firstOrNull()?.seq
-        val reachesStart = incoming.minOfOrNull { it.seq }?.let { it <= (existingFirst ?: it) } ?: false
-        if (hasMore != null && backlog && (!loadedOnce || byId.size <= new.size) && (hasMore || reachesStart)) {
-            this.hasMore = hasMore
+        if (paging) {
+            val existingFirst = firstBefore ?: incoming.firstOrNull()?.seq
+            val reachesStart = incoming.minOfOrNull { it.seq }?.let { it <= (existingFirst ?: it) } ?: false
+            if ((!loadedOnce || byId.size <= new.size) && (hasMore == true || reachesStart)) this.hasMore = hasMore
         }
         if (backlog) loadedOnce = true
     }

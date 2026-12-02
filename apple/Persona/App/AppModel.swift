@@ -3157,10 +3157,38 @@ final class AppModel {
     /// The chat's store if one is in memory (never creates one: background sync writes to the disk cache instead).
     func existingChat(_ key: SessionKey) -> ChatStore? { chats[key] }
 
+    private func applyClearBoundary(_ span: ItemSpan, to store: ChatStore, at floor: Date? = nil) {
+        let changed = store.adoptClearBoundary(span)
+        let key = store.key
+        if changed {
+            deltas.drop(key)
+            #if os(iOS)
+            pendingSpeechBacklog.remove(key)
+            #endif
+            #if DEBUG && os(iOS)
+            ProductionContinuityShadow.shared.close(store)
+            #endif
+        }
+        guard key.group == hub?.group, changed || floor != nil else { return }
+        let client = api(key.group)?.manager(feedManager(of: key.sessionID, group: key.group))
+        TasksStore.shared.resetFeedAfterClear(key.sessionID, group: key.group, at: floor, api: client)
+    }
+
+    func applyDirectionClear(_ receipt: DirectionClearReceipt, to key: SessionKey) async {
+        let span = ItemSpan(history: receipt.history, clearFloorSeq: receipt.clearFloorSeq)
+        let store = chat(key)
+        guard store.acceptsClearBoundary(span), store.acceptsClearReceipt(epoch: receipt.epoch) else { return }
+        applyClearBoundary(span, to: store, at: receipt.clearFloorAt)
+        await reload(key)
+        await refreshSessionDetail(key, force: true)
+    }
+
     /// Native continuity through its adapter. DEBUG instrumentation is isolated here; Release executes the same
     /// ChatStore methods directly and never carries the shadow's types or launch switches.
     private func applyBatch(_ store: ChatStore, kind: NativeContinuityInput.Kind, items: [Item], span: ItemSpan,
                             backlog: Bool = false, hasMore: Bool? = nil, moreAfter: Bool = false) -> ChatStore.Gap {
+        guard store.acceptsClearBoundary(span) else { return .none }
+        applyClearBoundary(span, to: store)
         #if DEBUG
         let gap = store.apply(.batch(kind, items: items, span: span, backlog: backlog,
                                      hasMore: hasMore, moreAfter: moreAfter)) ?? .none
@@ -3174,6 +3202,7 @@ final class AppModel {
     }
 
     private func replaceBatch(_ store: ChatStore, items: [Item], hasMore: Bool, span: ItemSpan) {
+        applyClearBoundary(span, to: store)
         #if DEBUG
         // Rust's reload retains strictly newer pushes of the same history, matching ChatStore.replace.
         _ = store.apply(.batch(.reloaded, items: items, span: span, hasMore: hasMore))
@@ -3209,6 +3238,7 @@ final class AppModel {
         do {
             let res = try await api.items(key, beforeSeq: nil)
             let store = chat(key)
+            guard store.acceptsClearBoundary(res.span) else { return }
             let gap = applyBatch(store, kind: .latest, items: res.items, span: res.span, backlog: true, hasMore: res.hasMore)
             store.applyBranchOverlay(items: res.items, tailBranches: res.tailBranches)
             settle(key, gap)
@@ -3225,6 +3255,7 @@ final class AppModel {
         let store = chat(key)
         do {
             let page = try await api.items(key, beforeSeq: nil)
+            guard store.acceptsClearBoundary(page.span) else { return }
             let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore)
             store.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
             settle(key, gap)
@@ -3265,8 +3296,7 @@ final class AppModel {
             guard shouldApply?() ?? true else { return }
             let response = try? await api.items(key, afterSeq: store.covered)
             guard shouldApply?() ?? true else { return }
-            guard let r = response else { return }
-            guard shouldApply?() ?? true else { return }
+            guard let r = response, store.acceptsClearBoundary(r.span) else { return }
             let gap = applyBatch(store, kind: .after, items: r.items, span: r.span, moreAfter: r.moreAfter == true)
             store.applyTailBranches(r.tailBranches, authoritative: false)
             switch gap {
@@ -3300,6 +3330,7 @@ final class AppModel {
             let page = try await api.items(key, beforeSeq: nil)
             guard shouldApply?() ?? true else { return }
             let targetStore = chat(key)
+            guard targetStore.acceptsClearBoundary(page.span) else { return }
             replaceBatch(targetStore, items: page.items, hasMore: page.hasMore, span: page.span)
             applied = true
             targetStore.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
@@ -3329,7 +3360,10 @@ final class AppModel {
             _ = try await running.value
             return
         }
-        let task = Task { try await api.foldedWork(key, fold) }
+        let store = chat(key)
+        let history = store.history
+        let includeEarlier = store.showingEarlierHistory && fold.seq <= (store.clearFloorSeq ?? 0)
+        let task = Task { try await api.foldedWork(key, fold, includeBeforeClear: includeEarlier) }
         // The transport helper returns the concatenated pages. One range event applies the same complete work to
         // both implementations, so a final empty page cannot erase the previous page in the mirror.
         #if DEBUG
@@ -3338,7 +3372,9 @@ final class AppModel {
         unfolding[id] = task
         defer { unfolding[id] = nil }
         do {
-            unfoldBatch(chat(key), fold: fold, items: try await task.value)
+            let items = try await task.value
+            guard store.history == history, !includeEarlier || store.showingEarlierHistory else { return }
+            unfoldBatch(store, fold: fold, items: items)
         } catch {
             #if DEBUG && os(iOS)
             ProductionContinuityShadow.shared.failed(.rangeFailed, in: chat(key), fold: fold)
@@ -3353,7 +3389,11 @@ final class AppModel {
     @discardableResult
     func loadOlder(_ key: SessionKey, turns: Int = 2) async -> Bool {
         let store = chat(key)
-        guard let api = api(key.group), store.hasMore, !store.isLoadingOlder, let first = store.items.first else { return false }
+        if !store.hasMore, store.showingEarlierHistory {
+            return await loadEarlierDirectionHistory(key, turns: turns)
+        }
+        guard let api = api(key.group), store.hasMore, !store.isLoadingOlder,
+              let first = store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) }) else { return false }
         let requestedHistory = store.history
         store.isLoadingOlder = true
         #if DEBUG && os(iOS)
@@ -3362,6 +3402,13 @@ final class AppModel {
         defer { store.isLoadingOlder = false }
         do {
             let res = try await api.items(key, beforeSeq: first.seq, turns: turns)
+            guard !Task.isCancelled, store.history == requestedHistory, store.acceptsClearBoundary(res.span) else { return false }
+            if store.adoptableClearChange(res.span) {
+                applyClearBoundary(res.span, to: store)
+                await reload(key)
+                return false
+            }
+            guard requestedHistory == nil || res.history == nil || requestedHistory == res.history else { return false }
             prependBatch(store, items: res.items, hasMore: res.hasMore)
             return true
         } catch {
@@ -3371,6 +3418,37 @@ final class AppModel {
             #endif
             if missing, store.history == requestedHistory { prependBatch(store, items: [], hasMore: false) }
             if !error.isOffline { show(error) } // scrolling up while offline: the title says why nothing comes
+            return false
+        }
+    }
+
+    @discardableResult
+    func loadEarlierDirectionHistory(_ key: SessionKey, turns: Int = 2) async -> Bool {
+        let store = chat(key)
+        guard !Task.isCancelled, !store.isLoadingOlder, let floor = store.clearFloorSeq,
+              floor >= 0, floor < Int.max else { return false }
+        if floor == 0 {
+            guard !store.showingEarlierHistory else { return false }
+            store.revealEarlierHistoryWithoutItems()
+            return true
+        }
+        guard let api = api(key.group), let history = store.history,
+              let before = store.showingEarlierHistory ? store.earlierBefore : floor + 1 else { return false }
+        store.isLoadingOlder = true
+        defer { store.isLoadingOlder = false }
+        do {
+            let page = try await api.items(key, beforeSeq: before, turns: turns, includeBeforeClear: true)
+            guard !Task.isCancelled, store.history == history else { return false }
+            if store.adoptableClearChange(page.span) {
+                applyClearBoundary(page.span, to: store)
+                await reload(key)
+                return false
+            }
+            guard page.history == history, page.clearFloorSeq == floor else { return false }
+            store.appendEarlierHistory(page, requestedBefore: before)
+            return true
+        } catch {
+            if !Task.isCancelled { show(error) }
             return false
         }
     }
@@ -4116,6 +4194,9 @@ final class AppModel {
                     .receiveSendReceipt(id, state: state)
             }
         case .items(let key, let items, let backlog, let hasMore, let span, let moreAfter, let tailBranches):
+            if backlog { connection.caughtUp(Self.catchUpPart(key)) }
+            let store = chat(key)
+            guard store.acceptsClearBoundary(span) else { break }
             #if os(iOS)
             if backlog {
                 if moreAfter, isSubscribed(key), UIDevice.current.userInterfaceIdiom == .phone { pendingSpeechBacklog.insert(key) }
@@ -4125,8 +4206,6 @@ final class AppModel {
                 replySpeech.received(items, backlog: backlog || pendingSpeechBacklog.contains(key))
             }
             #endif
-            if backlog { connection.caughtUp(Self.catchUpPart(key)) }
-            let store = chat(key)
             let hadTailBranches = !store.tailBranches.isEmpty
             let gap = applyBatch(store, kind: backlog && span.from == nil ? .latest : .pushed, items: items, span: span,
                                  backlog: backlog, hasMore: hasMore, moreAfter: moreAfter)

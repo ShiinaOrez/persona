@@ -47,6 +47,7 @@ var todoReceiptRoutes = map[string]string{
 	assistantwire.RouteTaskCreate:                     todoCreateOp,
 	assistantwire.RouteTaskAnswerAsk:                  todoAnswerOp,
 	"POST /api/v1/todos":                              todoCreateOp,
+	"POST /api/v1/todos/{id}/criteria/review":         todoAnswerOp,
 	"POST /api/v1/todos/{id}/asks/{ask}/answer":       todoAnswerOp,
 	"POST /api/v1/assistant/conversations/{id}/route": todoRouteOp,
 }

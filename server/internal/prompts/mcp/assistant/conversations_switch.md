@@ -1,4 +1,4 @@
-Preview switches. `fresh_segment` makes a clean same-execution segment when idle; non-idle refuses `busy`. Ordinary busy chats wait. Returns batch/restore IDs.{{template "shared/mcp_language" .}}
+Preview switches. `fresh_segment` needs idle (else `busy`); busy chats wait. Returns batch/restore IDs.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -12,6 +12,7 @@ Preview switches. `fresh_segment` makes a clean same-execution segment when idle
       "uniqueItems": true
     },
     "machine_id": {"type": "string"},
+    "target_machine_id": {"type": "string"},
     "runtime": {"type": "string"},
     "channel": {"type": "string"},
     "launcher": {"type": "string"},

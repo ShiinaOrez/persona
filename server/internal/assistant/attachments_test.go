@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +68,7 @@ func newFakeFiles(f *fakeHub, on map[string][]byte) *fakeFiles {
 
 // The tools take only absolute paths, at most attachmentsMost, repeats dropped.
 func TestCleanAttachments(t *testing.T) {
-	got, err := cleanAttachments([]string{" /a.png ", "/a.png", "", "~/b.txt"})
+	got, err := cleanAttachments([]string{" /a.png ", "/a.png", "~/b.txt"})
 	if err != nil || len(got) != 2 || got[0] != "/a.png" || got[1] != "~/b.txt" {
 		t.Fatalf("%q %v", got, err)
 	}
@@ -80,6 +81,91 @@ func TestCleanAttachments(t *testing.T) {
 	}
 	if _, err := cleanAttachments(many); err == nil {
 		t.Fatal("too many should be refused")
+	}
+}
+
+func TestCleanAttachmentsAcceptsOnlyAbsoluteRemotePaths(t *testing.T) {
+	valid := []string{
+		"/tmp/photo.jpg", `C:\Users\example\AppData\Local\Temp\photo-20261203-003848.jpg`,
+		"E:/uploads/photo.jpg", `\\server\share\photo.jpg`, `\\server\share`, "~/a.jpg", `~\b.jpg`,
+	}
+	if got, err := cleanAttachments(valid); err != nil || !slices.Equal(got, valid) {
+		t.Fatalf("cleanAttachments = %q, %v", got, err)
+	}
+	for _, bad := range []string{
+		"", " \t ", "photo.jpg", "../photo.jpg", "C:photo.jpg", "C:", `\photo.jpg`, `C:\`, `\\server`,
+		`\\server\\share\photo.jpg`, `\\?\C:\Temp\photo.jpg`, `\\.\share\photo.jpg`,
+		"\nC:/photo.jpg", "C:/bad\rphoto.jpg", "C:/bad\x00photo.jpg", "C:/photo.jpg\r",
+		`C:\uploads\..\photo.jpg`, `C:/uploads/../photo.jpg`, `\\server\share\..\photo.jpg`,
+		`C:\uploads\.. \photo.jpg`, `~\uploads\..\photo.jpg`,
+	} {
+		if _, err := cleanAttachments([]string{bad}); err == nil {
+			t.Errorf("cleanAttachments accepted %q", bad)
+		}
+	}
+}
+
+func TestWindowsAttachmentRulesPreserveDirectoryAndTextBoundaries(t *testing.T) {
+	r := attachmentRules{
+		home:    `C:\Users\example`,
+		uploads: "C:/Users/example/.persona/uploads/",
+		self:    "conv1",
+		said:    func() string { return `See E:/tmp/exact.jpg and ~\docs\report.txt and \\server\share\scan.jpg.bak` },
+	}
+	for _, allowed := range []string{
+		`c:/Users/example/.persona/uploads//photo.jpg`, `\\server\share\conv1\images\photo.jpg`,
+		`E:\tmp\exact.jpg`, `C:\Users\example\docs\report.txt`, `~/docs/report.txt`, `\\server\share\scan.jpg.bak`,
+	} {
+		if !r.given(allowed) {
+			t.Errorf("attachment rules refused %q", allowed)
+		}
+	}
+	for _, bad := range []string{
+		`C:\Users\example\.persona\uploads-other\photo.jpg`, `\\server\share\conv2\images\photo.jpg`,
+		`\\server\share\conv1\images\..\photo.jpg`, `~\docs\..\report.txt`,
+		`\\server\share\scan.jpg`, `E:\tmp\exact`, `/tmp/exact.jpg`,
+	} {
+		if r.given(bad) {
+			t.Errorf("attachment rules accepted %q", bad)
+		}
+	}
+	if got := r.resolve(`~\docs/report.txt`); got != `C:\Users\example\docs\report.txt` {
+		t.Errorf("resolved Windows home path = %q", got)
+	}
+	if got := r.resolve(`\\server\share\folder//photo.jpg`); got != `\\server\share\folder\photo.jpg` {
+		t.Errorf("resolved UNC path = %q", got)
+	}
+	unix := attachmentRules{home: "/home/example", said: func() string { return `~\docs\report.txt` }}
+	if unix.given("/home/example/docs/report.txt") {
+		t.Error("a POSIX filename containing a backslash must not authorize a different file")
+	}
+}
+
+func TestWindowsAttachmentsAreCopiedAndReplacedInAgentText(t *testing.T) {
+	s, f := newTaskService(t)
+	ctx := context.Background()
+	f.sessions["server"] = nil
+	const photo = `E:\uploads\photo-20261203-003848.jpg`
+	const photoInText = "E:/uploads/photo-20261203-003848.jpg"
+	const report = `\\server\share\report-20261203-003848.txt`
+	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: photoInText + " " + report})
+	ff := newFakeFiles(f, map[string][]byte{photo: []byte("picture"), report: []byte("report")})
+	named, err := s.checkAttachments(ctx, "server", "conv1", []string{photoInText})
+	if err != nil || !slices.Equal(named, []string{photo}) {
+		t.Fatalf("named = %q, %v", named, err)
+	}
+	text := "See " + photoInText + ", then " + report + "."
+	mentioned := s.mentionedAttachments(ctx, "server", "conv1", text, named)
+	if !slices.Equal(mentioned, []string{photoInText, report}) {
+		t.Fatalf("mentioned = %q", mentioned)
+	}
+	h := s.handAttachments(ctx, "server", "box", named, mentioned)
+	if len(h.Pictures) != 1 || len(h.Files) != 1 || len(h.Missing) != 0 || len(ff.uploads) != 2 {
+		t.Fatalf("handed = %+v, uploads = %v", h, ff.uploads)
+	}
+	want := "See " + h.Pictures[0] + ", then " + h.Files[0] + "."
+	if got := withAttachments(text, h); !strings.HasPrefix(got, want+"\n\n") {
+		t.Fatalf("sent %q, want prefix %q", got, want)
 	}
 }
 

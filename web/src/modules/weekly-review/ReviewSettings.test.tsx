@@ -99,6 +99,37 @@ describe("weekly review settings", () => {
     expect(hub.puts[2]).toEqual({ enabled: true, weekday: 5, time: "17:00", sources: { ...hub.settings.sources, assistant: false, chats: false } });
   });
 
+  it("offers the meeting's call, ring or notification only, where the hub's settings carry it", async () => {
+    act(() => root.render(<ReviewSettings tab="weekly-review" />));
+    await flush();
+    expect(host.querySelector('[data-testid="weekly-review-call-mode"]')).toBeNull(); // a module from before
+    act(() => root.unmount());
+    const before = hub.settings;
+    hub.settings = { ...before, call: "page_me" } as unknown as typeof before; // a newer mode: not shown as one it is not
+    root = createRoot(host);
+    act(() => root.render(<ReviewSettings tab="weekly-review" />));
+    await flush();
+    expect(host.querySelector('[data-testid="weekly-review-call-mode"]')).toBeNull();
+    act(() => root.unmount());
+    hub.settings = { ...before, call: "ring" } as typeof before;
+    try {
+      root = createRoot(host);
+      act(() => root.render(<ReviewSettings tab="weekly-review" />));
+      await flush();
+      const mode = host.querySelector<HTMLSelectElement>('[data-testid="weekly-review-call-mode"]')!;
+      expect(mode.value).toBe("ring");
+      expect(host.textContent).toContain(t("weekly-review.call_group"));
+      act(() => {
+        mode.value = "notify";
+        mode.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+      expect(hub.puts.at(-1)).toEqual({ ...before, call: "notify" });
+    } finally {
+      hub.settings = before;
+    }
+  });
+
   it("puts back a change the hub refuses", async () => {
     hub.refuse = true;
     act(() => root.render(<ReviewSettings tab="weekly-review" />));

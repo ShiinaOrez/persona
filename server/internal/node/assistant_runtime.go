@@ -574,6 +574,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	if supportsPolicy && !isGuest {
 		params["supervision_instructions"] = policy
 	}
+	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a && wake {
+		params["a2a_wake_on_send"] = true
+	}
 	var resumePendingOrigin *pendingOriginStart
 	if origin == originInbox && !isGuest {
 		params["origin"] = originInbox

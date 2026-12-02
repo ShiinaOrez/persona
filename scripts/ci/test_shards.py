@@ -185,6 +185,77 @@ class ServerShardCommandTests(unittest.TestCase):
         prefix = server.server_test_env(db)
         self.assertEqual(events[0][1], [*prefix, "go", "test", "-p", "4", "-list", "^$", *rest_pkgs])
 
+    def test_race_flag_forwards_cli_race_and_max_procs_caps_concurrency(self):
+        import threading
+
+        db = "/tmp/db.json"
+        rest_pkgs = [f"example/server/internal/pkg{i:02d}" for i in range(server.REST_BATCH_MIN)]
+        all_pkgs = rest_pkgs + ["example/server/internal/db"]
+        events = []
+        popen_kwargs = []
+        guard = threading.Lock()
+        running = 0
+        peak = 0
+        second_started = threading.Event()
+
+        def fake_check_output(command, **kwargs):
+            if command[:2] == ["go", "list"]:
+                return "\n".join(all_pkgs) + "\n"
+            events.append(("list", command))
+            return "\n".join(f"TestDB{i:03d}" for i in range(1200)) + "\nok  \texample/server/internal/db\t0.1s\n"
+
+        def fake_run(command, **kwargs):
+            events.append(("warm", command))
+            return mock.Mock(returncode=0)
+
+        class FakeProcess:
+            def __init__(self, command, **kwargs):
+                nonlocal running, peak
+                with guard:
+                    running += 1
+                    peak = max(peak, running)
+                    self.wait_for_peer = (running == 1 and not second_started.is_set())
+                    if running == 2:
+                        second_started.set()
+                popen_kwargs.append(kwargs)
+                events.append(("run", command))
+                self.stdout = io.StringIO("")
+                self.returncode = 0
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                nonlocal running
+                if self.wait_for_peer:
+                    second_started.wait(timeout=2)
+                with guard:
+                    running -= 1
+                return self.returncode
+
+        with mock.patch.object(sys, "argv", ["server-shards.py", "other", "--database-file", db, "--race", "--max-procs", "2"]), \
+                mock.patch.object(server.subprocess, "check_output", side_effect=fake_check_output), \
+                mock.patch.object(server.go_partitions.subprocess, "check_output", side_effect=fake_check_output), \
+                mock.patch.object(server.go_partitions.os, "cpu_count", return_value=64), \
+                mock.patch.object(server.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(server.subprocess, "Popen", side_effect=FakeProcess), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(server.main(), 0)
+        warm_calls = [cmd for kind, cmd in events if kind == "warm"]
+        list_calls = [cmd for kind, cmd in events if kind == "list"]
+        run_calls = [cmd for kind, cmd in events if kind == "run"]
+        self.assertEqual(len(warm_calls), 1)
+        self.assertIn("-race", warm_calls[0])
+        self.assertEqual(len(list_calls), 1)
+        self.assertIn("-race", list_calls[0])
+        # 4 rest batches + ceil(1200/280)=5 db partitions
+        self.assertEqual(len(run_calls), server.REST_BATCHES + 5)
+        for cmd in run_calls:
+            self.assertIn("-race", cmd)
+        self.assertLessEqual(peak, 2)
+        if server.os.name == "posix":
+            self.assertTrue(all(kw.get("start_new_session") is True for kw in popen_kwargs))
+
 
 def output(test, *lines, package="example/server/internal/node"):
     return [{"Action": "output", "Package": package, "Test": test, "Output": line} for line in lines]

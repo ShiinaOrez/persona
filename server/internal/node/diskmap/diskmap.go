@@ -463,6 +463,9 @@ func (m *Map) start(key string, roots []string, deep map[string]bool, deadline t
 	j := newJob(key, roots, deep, deadline, m.opt.Budget, m.opt.Walkers)
 	m.jobs[key] = j
 	go func() {
+		// Close j.done only after finish populates the cache and clears the running
+		// job entry so waiters waking on <-j.done observe KnownBytes and Cached hits.
+		defer close(j.done)
 		j.run(m.gate)
 		m.finish(j)
 	}()

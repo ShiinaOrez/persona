@@ -45,7 +45,7 @@ func (m *memStore) PlacementAudit(_ context.Context, since time.Time, limit int)
 			continue
 		}
 		selected = append(selected, rowAt{row: db.PlacementRow{
-			ID: strings.TrimPrefix(key, "placement."), TaskID: p.TaskID, Machine: p.Choice, SessionID: p.SessionID,
+			ID: strings.TrimPrefix(key, "placement."), TaskID: p.TaskID, Machine: firstNonEmpty(p.Choice, p.Target), SessionID: p.SessionID,
 			At: p.At, Decision: json.RawMessage(raw),
 		}, at: at})
 	}

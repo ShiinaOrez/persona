@@ -457,9 +457,53 @@
         "guide_url": {"type": "string", "format": "uri", "description": "Optional HTTPS page the App may open for the fix; never a secret."},
         "missing_scopes": {"type": "array", "items": {"type": "string"}, "description": "Permissions the connector can identify as absent."},
         "last_sync": {"type": "string", "format": "date-time"},
-        "last_event": {"type": "string", "format": "date-time"}
+        "last_event": {"type": "string", "format": "date-time"},
+        "sync_health": {"type": "array", "items": {"$ref": "#/$defs/SyncHealth"}, "description": "Latest observations of individual synchronization stages."}
       },
       "required": ["state"]
+    },
+    "SyncState": {
+      "description": "Synchronization outcome for one stage.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["healthy", "partial_failure", "reconnect", "disabled", "degraded"]
+    },
+    "SyncStage": {
+      "description": "Independently observed stage of a source's synchronization.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["inbox_accounts", "inbox_account", "inbox_folders", "inbox_summaries", "inbox_body",
+               "archive_accounts", "archive_account", "archive_folders", "archive_summaries", "archive_gap", "archive_body",
+               "full", "incremental", "subscription"]
+    },
+    "SyncReadCode": {
+      "description": "Redacted reason for a synchronization outcome.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["failed", "timeout", "rate_limited", "login_refused", "body_unavailable"]
+    },
+    "SyncSubject": {
+      "description": "Opaque account or binding identifier. It carries neither a display name nor an address.",
+      "type": "string",
+      "x-id": "SyncSubject"
+    },
+    "SyncHealth": {
+      "description": "Latest synchronization outcome for one stage of a source or one of its accounts or bindings.",
+      "type": "object",
+      "properties": {
+        "subject": {"$ref": "#/$defs/SyncSubject"},
+        "stage": {"$ref": "#/$defs/SyncStage"},
+        "state": {"$ref": "#/$defs/SyncState"},
+        "code": {"$ref": "#/$defs/SyncReadCode"},
+        "last_attempt_at": {"type": "string", "format": "date-time"},
+        "last_success_at": {"type": "string", "format": "date-time"},
+        "failure_since": {"type": "string", "format": "date-time"},
+        "failures": {"type": "integer", "minimum": 0, "description": "Consecutive blocking failures. A source can cap the count at its threshold."},
+        "sustained": {"type": "boolean", "description": "The stage has an active sustained outage or needs reconnection."},
+        "last_p0_at": {"type": "string", "format": "date-time", "description": "Latest P0 notification, if any."},
+        "last_p1_at": {"type": "string", "format": "date-time", "description": "Latest P1 notification, if any."}
+      },
+      "required": ["stage", "state"]
     },
     "ConnectorTool": {
       "description": "A read tool (tools.list) or a write (actions.list): its name starts with <connector id>_.",

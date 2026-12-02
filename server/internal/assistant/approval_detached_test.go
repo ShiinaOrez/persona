@@ -50,18 +50,31 @@ func (s *grantWriteFailStore) PutSetting(ctx context.Context, key string, value 
 
 type recoveryFailStore struct {
 	*restoreMem
+	mu     sync.Mutex
 	failID string
 }
 
+func (s *recoveryFailStore) setFailID(id string) {
+	s.mu.Lock()
+	s.failID = id
+	s.mu.Unlock()
+}
+
+func (s *recoveryFailStore) shouldFail(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return id == s.failID
+}
+
 func (s *recoveryFailStore) FinishInteraction(ctx context.Context, id, status string, r *proto.Resolution) error {
-	if id == s.failID {
+	if s.shouldFail(id) {
 		return errors.New("synthetic recovered interaction write failure")
 	}
 	return s.restoreMem.FinishInteraction(ctx, id, status, r)
 }
 
 func (s *recoveryFailStore) FinishInteractionOccurrence(ctx context.Context, ix proto.Interaction, status string, r *proto.Resolution) (bool, bool, error) {
-	if ix.ID == s.failID {
+	if s.shouldFail(ix.ID) {
 		return false, false, errors.New("synthetic recovered interaction write failure")
 	}
 	return s.restoreMem.FinishInteractionOccurrence(ctx, ix, status, r)
@@ -761,7 +774,7 @@ func TestRecoveryFinalizesWholeBatchBeforeDeliveringAnyResult(t *testing.T) {
 		t.Fatalf("recovery delivered %d results before the whole batch was durable", sent)
 	}
 
-	st.failID = ""
+	st.setFailID("")
 	restarted.recoverApprovalJournals(context.Background())
 	for _, ix := range []proto.Interaction{a, b} {
 		if status, _, _ := st.InteractionOutcome(context.Background(), ix.ID); status != "resolved" {
@@ -894,7 +907,7 @@ func TestLiveFinalizerRetainsItsJournalUntilHistoryIsDurable(t *testing.T) {
 		if got := awaitDetachedTest(t, done); got.err != nil || !got.res.Pending {
 			t.Fatalf("initial result = %+v, %v", got.res, got.err)
 		}
-		st.failID = ix.ID
+		st.setFailID(ix.ID)
 		allow := true
 		if err := ft.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
 			t.Fatal(err)
@@ -913,7 +926,7 @@ func TestLiveFinalizerRetainsItsJournalUntilHistoryIsDurable(t *testing.T) {
 		if sent != 0 {
 			t.Fatalf("result delivered without durable history: %d sends", sent)
 		}
-		st.failID = ""
+		st.setFailID("")
 		ft.s.deliverApprovalResults()
 		waitFakeApprovalResult(t, ft.f, ix.ID)
 		if status, _, _ := st.InteractionOutcome(context.Background(), ix.ID); status != "resolved" {

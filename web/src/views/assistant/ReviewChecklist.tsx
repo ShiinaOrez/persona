@@ -1,21 +1,25 @@
-import { lazy, Suspense, useState } from "react";
+import { TaskGoal } from "./TaskGoal";
+import TaskDeliverables from "./TaskDeliverables";
+import { lazy, Suspense, useId, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { resultExtras } from "../../lib/brief";
 import { useCachedDirectionNames } from "../../lib/direction-names";
 import { evidenceAuthorLabel, type EvidenceAuthorContext } from "../../lib/evidence-author";
 import { defaultManager, sameManager, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
-import { autoReviewLine, checklist, latestReview, type CheckMark, type Supervision } from "../../lib/supervision";
+import { autoReviewLine, checklist, latestReview, type CheckMark, type ChecklistEntry, type Supervision } from "../../lib/supervision";
 import { openMergePRs, triage } from "../../lib/todo-triage";
 import type { Todo, SessionLookup } from "../../lib/todos";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { AcceptanceEvidence } from "./AcceptanceEvidence";
 import { ReviewBadge } from "./Supervision";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 
 const BriefResultExtras = lazy(() => import("./TaskBrief").then((m) => ({ default: m.BriefResultExtras })));
 
 const MARK: Record<CheckMark, { icon: "check" | "x" | "clock" | "minus"; className: string; label: () => string }> = {
+  stale: { icon: "clock", className: "text-orange", label: () => t("criterion-review.acceptance_stale") },
   met: { icon: "check", className: "text-green", label: () => t("assistant-tasks.review_met") },
   missing: { icon: "x", className: "text-red", label: () => t("assistant-tasks.review_missing") },
   open: { icon: "clock", className: "text-ink-3", label: () => t("assistant-tasks.review_open") },
@@ -47,6 +51,7 @@ export function ReviewChecklist({
   const extras = todo.done_at ? resultExtras(todo) : undefined;
   const hasReviewNote = Boolean(review?.note && review.note !== todo.ask?.summary);
   const hasAutoReview = Boolean(autoReviewLine(sup));
+  if (todo.goal_review) return <section data-testid="review-goal" className="mt-3 text-meta"><TaskGoal todo={todo} /><TaskDeliverables todo={todo} /></section>;
   if (compact && list.length === 0 && !extras && !parked && !hasReviewNote && !hasAutoReview) {
     return (
       <section
@@ -75,7 +80,7 @@ export function ReviewChecklist({
     lookup,
   };
   return (
-    <section data-testid="review-checklist" className="mt-4 rounded-control bg-inset p-3.5 shadow-hairline">
+    <section data-testid="review-checklist" className="mt-4 rounded-control bg-surface p-3 shadow-hairline">
       <div className="flex items-center gap-2">
         <span className="text-[12.5px] font-semibold text-ink-2">{t("assistant-tasks.review_title")}</span>
         <ReviewBadge todo={todo} />
@@ -85,32 +90,8 @@ export function ReviewChecklist({
       {list.length === 0 ? (
         <p className="mt-2 text-[12.5px] text-ink-3">{t("assistant-tasks.review_none")}</p>
       ) : (
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {list.map((c) => {
-            const m = MARK[c.mark];
-            const author = evidenceAuthorLabel(c.by, authorCtx);
-            return (
-              <li key={c.criterion} className="flex items-start gap-2 text-[13px]">
-                <span role="img" aria-label={m.label()} title={m.label()} className={cx("mt-0.5 shrink-0", m.className)}>
-                  <Icon name={m.icon} size={13} stroke={2.4} />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-ink">{c.criterion}</span>
-                  {c.evidence && <span className="text-[12px] text-ink-3 select-text">{c.evidence}</span>}
-                  {(c.at || author) && (
-                    <span className="flex flex-wrap gap-x-1.5 text-[11px] text-ink-3">
-                      {author && <span data-testid="review-evidence-author">{author}</span>}
-                      {c.at && (
-                        <time dateTime={c.at} title={c.at}>
-                          {formatDate(c.at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                        </time>
-                      )}
-                    </span>
-                  )}
-                </span>
-              </li>
-            );
-          })}
+        <ul className="mt-2 divide-y divide-line">
+          {list.map((c) => <CriterionRow key={`${todo.manager ?? ""}/${todo.id}/${c.criterion}`} todo={todo} entry={c} authorCtx={authorCtx} />)}
         </ul>
       )}
       {extras && (
@@ -122,6 +103,42 @@ export function ReviewChecklist({
       {review?.note && review.note !== todo.ask?.summary && <p className="mt-2 text-[12.5px] leading-[1.6] text-ink-2 select-text">{t("assistant-tasks.review_note", { note: review.note })}</p>}
       <AutoReviewResult sup={sup} />
     </section>
+  );
+}
+
+/** Only an owner's current pass folds by default; unresolved or expired proof stays visible. */
+function CriterionRow({ todo, entry: c, authorCtx }: { todo: Todo; entry: ChecklistEntry; authorCtx: EvidenceAuthorContext }) {
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const passed = c.mark === "met" && c.by?.trim() === "user";
+  const open = !passed || expanded;
+  const m = MARK[c.mark];
+  const author = evidenceAuthorLabel(c.by, authorCtx);
+  const role = c.by?.trim().startsWith("agent:") ? t("criterion-review.acceptance_agent") : c.by?.trim().startsWith("supervisor:") ? t("criterion-review.acceptance_supervisor") : undefined;
+  return (
+    <li className="py-3 text-meta first:pt-2 last:pb-1">
+      <div className="flex items-baseline gap-2">
+        <span aria-label={m.label()} className={cx("inline-flex shrink-0 items-center gap-1 text-meta", m.className)}>{c.mark === "unchecked" && <Icon name="minus" size={13} stroke={2.4} />}{t(`criterion-review.acceptance_${c.mark}`)}</span>
+        {passed ? <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setExpanded(!expanded)} className="touch-hit flex min-w-0 items-center gap-1 text-left text-ink pointer-coarse:min-h-11">
+          <span className="min-w-0 [overflow-wrap:anywhere]">{c.criterion}</span><Icon name={open ? "chevron" : "chevronRight"} size={12} className="shrink-0 text-ink-3" />
+        </button> : <span className="min-w-0 text-ink [overflow-wrap:anywhere]">{c.criterion}</span>}
+      </div>
+      <div id={bodyId} hidden={!open}>
+        {open && <div className="mt-1.5">
+          <AcceptanceEvidence todo={todo} entry={c} />
+          {c.return_reason && <p className="mt-1 text-meta text-ink-2">{t("criterion-review.acceptance_return_reason", { reason: c.return_reason })}</p>}
+        </div>}
+      </div>
+      <div className="mt-2 flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+        {(c.at || author) && <span className="flex flex-wrap gap-x-1.5 text-submeta text-ink-3">
+          {passed ? <span data-testid="review-evidence-author" className="text-green">{t("criterion-review.acceptance_owner_passed")}</span> : <>
+            {role && <span>{role} ·</span>}
+            {author && <span data-testid="review-evidence-author">{author}</span>}
+          </>}
+          {c.at && <><span aria-hidden>·</span><time dateTime={c.at} title={c.at}>{formatDate(c.at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></>}
+        </span>}
+      </div>
+    </li>
   );
 }
 

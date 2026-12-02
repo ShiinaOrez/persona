@@ -834,14 +834,20 @@ func TestReadOnlySuppressesFiveSideEffectsAndFiltersData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("full ws dial: %v", err)
 	}
+	defer fullConn.CloseNow()
 	_, fullHelloRaw, err := fullConn.Read(wsCtx)
-	fullConn.CloseNow()
 	if err != nil {
 		t.Fatalf("read full ws hello: %v", err)
 	}
 	if strings.Contains(string(fullHelloRaw), `"read_only"`) || strings.Contains(string(fullHelloRaw), `"expires_at"`) {
 		t.Fatalf("full ws hello unexpectedly carried read_only/expires_at: %s", fullHelloRaw)
 	}
+	// Wait for the connect notification before closing fullConn; closing immediately can let dropClient run
+	// before the connect goroutine observes h.clients, coalescing AppOnline false->true->false into a no-op.
+	eventually(t, time.Second, "full ws connect fleetClientsChanged", func() bool {
+		return fleetClientEvents.Load() >= fleetBefore+1
+	})
+	fullConn.CloseNow()
 	// Side effect ④: full WS recorded 1 InsertDeviceSession; readonly WS recorded 0 (total stays 1).
 	eventually(t, time.Second, "full ws recorded exactly one device session", func() bool {
 		return store.insertSessionN.Load() == 1
@@ -1232,7 +1238,7 @@ func TestReadOnlyRevokeSingleAllAndSwitchCircuitBreaker(t *testing.T) {
 	if rec := doReadOnlyReq(t, mux, http.MethodGet, "/api/v1/machines", ro4.Token, "", "127.0.0.1:44000", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("ro4 before switch-off: %d", rec.Code)
 	}
-	h.cfg.Security.AllowReadOnlySessions = false
+	h.setAllowReadOnlySessions(false)
 	rec = doReadOnlyReq(t, mux, http.MethodGet, "/api/v1/machines", ro4.Token, "", "127.0.0.1:44000", nil, nil)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "readonly_sessions_disabled") {
 		t.Fatalf("ro4 HTTP after switch-off: got %d %s, want 403 readonly_sessions_disabled", rec.Code, rec.Body.String())
@@ -1240,10 +1246,10 @@ func TestReadOnlyRevokeSingleAllAndSwitchCircuitBreaker(t *testing.T) {
 	waitWSClosed(c4, wsCloseReadOnlyExpired)
 
 	// 4. Switch-off also disconnects a live idle readonly WS when an outbound broadcast arrives, even without HTTP traffic.
-	h.cfg.Security.AllowReadOnlySessions = true
+	h.setAllowReadOnlySessions(true)
 	ro5 := mintReadOnlySession(t, mux, h.cfg.Token, `{"label":"ro5"}`)
 	c5 := dialRO(ro5.Token)
-	h.cfg.Security.AllowReadOnlySessions = false
+	h.setAllowReadOnlySessions(false)
 	h.broadcastMachines()
 	waitWSClosed(c5, wsCloseReadOnlyExpired)
 }

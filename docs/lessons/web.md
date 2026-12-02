@@ -1,5 +1,28 @@
 # Lessons: web UI and interactions
 
+## Repository evidence has one identity across sources (#21008)
+
+A registered link and a PR snapshot can describe the same repository item even when their kind, computer or path
+metadata differs. Deduplicate that identity before rendering products; choose the latest dated observation and preserve
+terminal merge facts. Keep report query strings distinct. A failed image thumbnail keeps its file-preview action and
+one caption, following the existing document-card fallback, rather than exposing broken-image alternate text.
+
+A manager handler is not reachable through the hub until its pattern is in `assistantwire.Routes`. Register evidence
+refresh beside criterion review, keep its route-scope snapshot full-device-only, and test the real hub-to-manager
+relay as well as the manager handler. A component refresh test alone cannot catch a missing relay registration.
+
+Evidence IDs and observed states belong to the wire schema: use shared `x-id` definitions and a named closed state
+set, then regenerate the Go and TypeScript contracts. Check legacy JSON bytes, omitted fields and unknown future
+observation round trips before updating callers; adding a weak-type exception does not repair the contract.
+
+## Worktree creation must not require a secure context (#21315)
+
+LAN HTTP pages have `crypto.getRandomValues` but may not have `crypto.subtle`.
+Credential-partitioned worktree receipts must use the same SHA-256 bytes on HTTP and HTTPS;
+a weaker hash or a shared fallback partition breaks recovery or credential isolation.
+Test creation with SubtleCrypto absent, then reload under HTTPS and recover the same receipt.
+Verify the fallback against standard SHA-256 across UTF-8 input and block-padding boundaries.
+
 ## Inbox handoff previews need their item identity across a reload (#20746)
 
 A main-chat handoff can reach the queue with a hub-added Inbox write-back context before the submitted payload.
@@ -1821,3 +1844,50 @@ and use the existing message outline when the passage cannot be matched in the d
 ## Keep active rolling text in flex flow inside `<button>`
 
 In Chromium, placing a child with `position: absolute` inside a shrink-to-fit (`w-fit`) `<button>` alongside `min-w-0 shrink` makes `border-box` width measurement subtract the button's horizontal padding and collapse the active label box down to ~18 px, prematurely ellipsizing short labels during blur-roll transitions. Keep the active label (`TurnStatusVerb` in `web/src/views/chat/TurnStatusCapsuleBody.tsx`) in normal flex flow so the button measures its natural width, and position only the transient outgoing ghost text (`verb.outgoing`) absolutely (`top-0 left-0 pointer-events-none`) with no inline `width` freeze.
+
+## Reconcile queue ownership when dispatch metadata arrives (#20181)
+
+A queue push can arrive before a local send learns the queue that preceded its POST. Revisit unmatched server rows
+when the local candidates change, even if the queue snapshot is unchanged. Compare occurrence counts with the queue
+at dispatch so an older equal message never settles a new send. Transcript reconciliation must also inspect every
+loaded user segment: background supervision can push a real message beyond an arbitrary tail window before React
+observes its echo. Preserve exact `client_msg_id` matches and one-copy-per-send matching for untagged transcripts.
+
+Optimistic reconciliation does not reconcile two transcript records for the same send. When an accepted input is
+replayed under a different record ID, render its latest `client_msg_id`-owned record once, keeping its full set of
+blocks and the earlier work. Keep the transport items unchanged for history coverage. Never deduplicate historical
+inputs by their visible text: two deliberate sends can contain the same quote and comment. A browser sample that
+only observes a pending bubble becoming one history row does not exercise transcript-to-transcript replay; record
+both transcript IDs and their client message IDs before attributing a reported duplicate to that path.
+
+### Quote headings are not send identities
+
+A comment starts with a shared heading and selected passage. Matching only the first twelve normalized characters
+can bind a later comment to an older unmatched send, leaving the actual send as a second optimistic bubble. Compare
+every available normalized character while preserving prefix compatibility for clipped records and pages. Exercise
+the node receipt binding as well as the Web projection: client-side reconciliation correctly rejects an authoritative
+tag naming a different send, so removing that identity check would hide independent messages.
+
+## Targeted quota checks must not fan out to other collectors (#19387)
+
+After a native launcher query has collected its windows, read back the hub's stored windows with GET. Do not follow it
+with the all-account Refresh action: another provider's collector can time out and keep the target's successful query
+waiting. Propagate readback failures to the check button instead of swallowing them and reporting success. Preserve the
+shared reading sequence and credential fence so stale polls or another sign-in cannot overwrite the new result. Regress
+both a successful native check followed by changed readings and a successful check followed by a failed readback.
+
+## New Agent directory labels are not launch paths (#21085)
+
+Inbox forwards context without a directory preset. New Agent restores the computer's last folder from browser storage;
+nonempty text there is not proof of an absolute path. Gate both the Start button and keyboard admission, and send the
+resolved directory through normal starts, worktree preparation and comparisons. A tilde expansion belongs to the matching
+computer, manager, credential and directory request. Keep discovery failures and blocked-start recovery visible even when
+Advanced options is collapsed.
+
+
+## Cached discovery and acknowledged mutations (#21085)
+
+A quick snapshot read is not a refresh-after-write barrier. Keep ordinary polling fast, but explicitly request bounded
+fresh discovery after a workspace mutation or a user's refresh. An already-running poll can have captured the host
+before the mutation: finish it, then read again within the same deadline. Mark timeout fallback stale, and never
+mutate a shared flight's response map to annotate one caller.

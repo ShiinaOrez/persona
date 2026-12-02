@@ -60,17 +60,18 @@ func supervisionRoleWord(role supervisionrole.Role) string {
 
 // supervisionPolicy is the guided supervision policy for role: the common policy with only that role's own paragraphs.
 func supervisionPolicy(role supervisionrole.Role) string {
-	return supervisionPolicyFor(role, false)
+	return (Settings{}).supervisionPolicyFor(role)
 }
 
 // supervisionPolicyFor returns the supervision policy for role under either guided or model_led orchestration.
-func supervisionPolicyFor(role supervisionrole.Role, modelLed bool) string {
+func (v Settings) supervisionPolicyFor(role supervisionrole.Role) string {
 	return prompts.RenderSupervisionInstructionsFor(prompts.SupervisionParts{
-		Main:          role.IsMain(),
-		Leader:        role.IsLeader(),
-		Background:    role.IsBackground(),
-		StartRemedies: !role.IsBackground(),
-		ModelLed:      modelLed,
+		Main:             role.IsMain(),
+		Leader:           role.IsLeader(),
+		Background:       role.IsBackground(),
+		StartRemedies:    !role.IsBackground(),
+		ModelLed:         v.modelLedOn(),
+		LeaderAcceptance: v.LeaderAcceptancePrompt,
 	})
 }
 

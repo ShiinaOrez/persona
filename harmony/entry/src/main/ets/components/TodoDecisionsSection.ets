@@ -288,8 +288,9 @@ export struct TodoDecisionsSection {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .fontWeight(FontWeight.Medium)
           .fontColor(Colors.link)
-          .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
-          .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+          .constraintSize({ minWidth: 28, minHeight: 28 })
+          .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+          .responseRegion(ButtonStyles.touchRegion(28))
           .backgroundColor(Color.Transparent)
           .onClick(() => this.openAddSheet(d))
           .id('todo.decision.revise.' + d.id)
@@ -303,9 +304,10 @@ export struct TodoDecisionsSection {
             }
           }
           .buttonStyle(ButtonStyleMode.TEXTUAL)
-          .width(Tokens.controlBar)
-          .height(Tokens.controlBar)
+          .width(28)
+          .height(28)
           .padding(0)
+          .responseRegion(ButtonStyles.touchRegion(28))
           .backgroundColor(Color.Transparent)
           .accessibilityText(tr('more'))
           .bindMenu(this.decisionMenu(d))
@@ -320,9 +322,10 @@ export struct TodoDecisionsSection {
     Column({ space: Tokens.spaceXs }) {
       if (this.env.fontScale >= 1.3) {
         Text(d.question)
-          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyUi'))
-          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('cardTitle'))
+          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.env.fontScale, this.env.isCompactSlab))
           .fontWeight(600)
           .fontColor(isDecisionCurrent(d) ? Colors.ink : Colors.tertiary)
           .decoration({ type: isDecisionCurrent(d) ? TextDecorationType.None : TextDecorationType.LineThrough })
@@ -331,9 +334,10 @@ export struct TodoDecisionsSection {
       } else {
         Row({ space: Tokens.spaceS }) {
           Text(d.question)
-            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyUi'))
-            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('cardTitle'))
+            .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+            .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.env.fontScale, this.env.isCompactSlab))
             .fontWeight(600)
             .fontColor(isDecisionCurrent(d) ? Colors.ink : Colors.tertiary)
             .decoration({ type: isDecisionCurrent(d) ? TextDecorationType.None : TextDecorationType.LineThrough })
@@ -345,25 +349,28 @@ export struct TodoDecisionsSection {
       }
 
       Text(tr('todo_decision_chose') + ' ' + d.choice)
-        .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('secondary'))
-        .maxFontScale(Tokens.typeMaxScale('secondary'))
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi'))
+        .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+        .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
         .fontColor(isDecisionCurrent(d) ? Colors.ink : Colors.tertiary)
         .decoration({ type: isDecisionCurrent(d) ? TextDecorationType.None : TextDecorationType.LineThrough })
 
       if (d.reason) {
         Text(tr('todo_decision_reason_prefix') + ' ' + d.reason)
-          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
           .fontColor(isDecisionCurrent(d) ? Colors.secondary : Colors.tertiary)
           .decoration({ type: isDecisionCurrent(d) ? TextDecorationType.None : TextDecorationType.LineThrough })
       }
 
       Text(this.decisionMeta(d))
-        .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('label'))
-        .maxFontScale(Tokens.typeMaxScale('label'))
+        .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('caption'))
+        .maxFontScale(Tokens.typeMaxScale('caption'))
+        .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
         .fontFeature(Tokens.tabularNumerals)
         .fontColor(Colors.secondary)
         .maxLines(2)
@@ -506,15 +513,23 @@ export struct TodoDecisionsSection {
             .layoutWeight(1)
 
           if (this.editable) {
-            Button(tr('add'), { type: ButtonType.Normal })
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: Tokens.spaceXs }) {
+                SymbolGlyph(Symbols.plus)
+                  .fontSize('13vp')
+                  .fontColor([Colors.link])
+                Text(tr('add'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontWeight(600)
+                  .fontColor(Colors.link)
+              }
+            }
               .buttonStyle(ButtonStyleMode.TEXTUAL)
-              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.link)
-              .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
+              .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlCompact })
               .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+              .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
               .backgroundColor(Color.Transparent)
               .onClick(() => this.openAddSheet(undefined))
               .id('todo.decisions.add')
@@ -527,9 +542,10 @@ export struct TodoDecisionsSection {
                 .fontColor([Colors.link])
             }
             .buttonStyle(ButtonStyleMode.TEXTUAL)
-            .width(Tokens.controlBar)
-            .height(Tokens.controlBar)
+            .width(Tokens.controlCompact)
+            .height(Tokens.controlCompact)
             .padding(0)
+            .responseRegion(ButtonStyles.touchRegion(Tokens.controlCompact))
             .backgroundColor(Color.Transparent)
             .accessibilityText(tr(this.folded ? 'expand_all' : 'collapse_all'))
             .onClick(() => {
@@ -565,7 +581,7 @@ export struct TodoDecisionsSection {
           .width('100%')
           .padding(Tokens.spaceM)
           .backgroundColor(Colors.surface)
-          .borderRadius(Tokens.radiusCard)
+          .borderRadius(PhoneStyle.cardRadius)
         } else if (this.all === undefined || this.loading && this.all === undefined) {
           Row({ space: Tokens.spaceS }) {
             LoadingProgress().width(20).height(20)
@@ -578,7 +594,7 @@ export struct TodoDecisionsSection {
           .width('100%')
           .padding(Tokens.spaceM)
           .backgroundColor(Colors.surface)
-          .borderRadius(Tokens.radiusCard)
+          .borderRadius(PhoneStyle.cardRadius)
         } else if (!this.folded) {
           Column({ space: Tokens.spaceXs }) {
             if (this.shown.length === 0) {
@@ -656,8 +672,8 @@ export struct TodoDecisionsSection {
           .alignItems(HorizontalAlign.Start)
           .padding(Tokens.spaceL)
           .backgroundColor(Colors.surface)
-          .borderRadius(Tokens.radiusCard)
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: Tokens.radiusCard })
+          .borderRadius(PhoneStyle.cardRadius)
+          .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: PhoneStyle.cardRadius })
           .shadow(PhoneStyle.cardElevation(this.env.dark))
         }
       }

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,7 +31,18 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := update.PublishPackages(staged, dir, h.build); err != nil {
+	h.cfg.AutoUpdateNodes = true
+	const preflight = `{"format":1,"manager_from_generation":1}`
+	pending := update.Pending{ToVersion: version, ToBuild: number, Nodes: staged, HubPreflight: json.RawMessage(preflight)}
+	path := update.PendingPath(h.upd.dir)
+	if err := update.Save(path, pending); err != nil {
+		t.Fatal(err)
+	}
+	var resumed update.Pending
+	if ok, err := update.Load(path, &resumed); err != nil || !ok {
+		t.Fatalf("pending package publication = %t, %v", ok, err)
+	}
+	if err := h.upd.updateNodes(resumed); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -56,6 +68,9 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 	manifest, err := update.ParseManifest([]byte(request("manifest.json", token, http.StatusOK)))
 	if err != nil || manifest.Version != version || manifest.Commit != commit || manifest.Build != number {
 		t.Fatalf("manifest %+v, %v", manifest, err)
+	}
+	if got := string(manifest.HubPreflight); got != preflight {
+		t.Fatalf("ordinary package directory served preflight %q, want %q", got, preflight)
 	}
 	name := manifest.Programs["persona-manager"]["linux-amd64"].Name
 	if got := request(name, token, http.StatusOK); name == "" || got != name {
@@ -85,6 +100,9 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 	daemonName := "personad-linux-amd64"
 	if err != nil || index.Files["linux-amd64"].Name != daemonName || index.Files["linux-amd64"].Size != int64(len(daemonName)) {
 		t.Fatalf("immutable package index %+v, %v", index, err)
+	}
+	if got := string(index.HubPreflight); got != preflight {
+		t.Fatalf("managed package directory served preflight %q, want %q", got, preflight)
 	}
 	if got := request(daemonName, token, http.StatusOK); got != daemonName {
 		t.Fatalf("immutable program = %q", got)

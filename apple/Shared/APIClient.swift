@@ -742,9 +742,10 @@ nonisolated struct APIClient: Sendable {
         var enabled: Bool
         var epoch: Int
         var supervisionRequired: Bool?
+        var directionClear: Bool?
         enum CodingKeys: String, CodingKey {
             case enabled, epoch
-            case supervisionRequired = "supervision_required"
+            case supervisionRequired = "supervision_required", directionClear = "direction_clear"
         }
     }
 
@@ -774,11 +775,14 @@ nonisolated struct APIClient: Sendable {
         var hasMore: Bool
         var history: String?
         var toSeq: Int?
+        var clearFloorSeq: Int?
+        var fromSeq: Int?
         var tailBranches: [BranchSummary]?
         /// A page counted back from the end (no from: it does not continue anything).
-        var span: ItemSpan { ItemSpan(history: history, from: nil, to: toSeq) }
+        var span: ItemSpan { ItemSpan(history: history, from: nil, to: toSeq, clearFloorSeq: clearFloorSeq) }
         enum CodingKeys: String, CodingKey {
             case items, history
+            case fromSeq = "from_seq", clearFloorSeq = "clear_floor_seq"
             case hasMore = "has_more", toSeq = "to_seq", tailBranches = "tail_branches"
         }
     }
@@ -1016,6 +1020,21 @@ nonisolated struct APIClient: Sendable {
         try await get(conversationSwitchPath(conversation, suffix: "segments"), query: ["machine_id": machine],
                       as: ConversationSwitchState.self)
     }
+    nonisolated enum DirectionClearAnswer: Sendable {
+        case receipt(DirectionClearReceipt)
+        case refused(DirectionClearRefusal)
+    }
+
+    func clearDirection(_ k: SessionKey, request body: DirectionClearRequest) async throws -> DirectionClearAnswer {
+        do {
+            let data = try await request("POST", conversationSwitchPath(k.sessionID, suffix: "clear"), body: body, timeout: 60)
+            return .receipt(try JSON.decoder.decode(DirectionClearReceipt.self, from: data))
+        } catch let error as APIError where error.status == 409 {
+            guard let details = error.details else { throw error }
+            return .refused(try JSON.decoder.decode(DirectionClearRefusal.self, from: JSON.encoder.encode(details)))
+        }
+    }
+
     /// Submits the explicit operation prepared from `conversationSwitchState`; the response may only acknowledge staging.
     func switchConversation(machine: String, conversation: String, request body: ConversationSwitchRequest) async throws {
         _ = try await post(conversationSwitchPath(conversation, suffix: "switch"), body: body, timeout: 60)
@@ -1191,8 +1210,10 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// Genuine user-input identities and full-history ordinals, without loading transcript bodies.
-    func userInputIndex(_ k: SessionKey) async throws -> ChatUserInputIndex {
-        let index = try await getDecodedOffMain(sp(k) + "/items", query: ["user_inputs": "1", "meta_only": "1", "lazy_images": "1"], as: ChatUserInputIndex.self)
+    func userInputIndex(_ k: SessionKey, includeBeforeClear: Bool = false) async throws -> ChatUserInputIndex {
+        var query = ["user_inputs": "1", "meta_only": "1", "lazy_images": "1"]
+        if includeBeforeClear { query["include_before_clear"] = "1" }
+        let index = try await getDecodedOffMain(sp(k) + "/items", query: query, as: ChatUserInputIndex.self)
         guard index.isValid else { throw APIError(status: 0, message: "incomplete user input index") }
         return index
     }
@@ -1205,13 +1226,25 @@ nonisolated struct APIClient: Sendable {
 
     /// A page of history going back `turns` whole exchanges (user prompt + answer) before beforeSeq (nil: the latest
     /// page, with no before_seq at all: an empty one reached runtimes as 0, which some refuse).
-    func items(_ k: SessionKey, beforeSeq: Int?, turns: Int = 2) async throws -> ItemsResponse {
+    func items(_ k: SessionKey, beforeSeq: Int?, turns: Int = 2, includeBeforeClear: Bool = false) async throws -> ItemsResponse {
         var query = ["turns": String(turns), "limit": "80", "lazy_images": "1", "fold_work": "1"]
         if let beforeSeq { query["before_seq"] = String(beforeSeq) }
+        if includeBeforeClear { query["include_before_clear"] = "1" }
         let data = try await request("GET", sp(k) + "/items", query: query, extraHeaders: toolViewsHeaders)
         // Images come without their bytes (`image(ref:)` fetches one when it is shown); a page is still worth
         // decoding off the main thread, which called us.
         return try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(ItemsResponse.self, from: data) }.value
+    }
+
+    /// A targeted link can resolve a retired segment without opening that segment in the default transcript.
+    func linkedItems(_ k: SessionKey, itemID: String, history: String) async throws -> [Item] {
+        let item = try await fullItem(k, id: itemID)
+        let query = ["around_seq": String(item.seq), "history": history, "lazy_images": "1"]
+        let data = try await request("GET", sp(k) + "/items", query: query, extraHeaders: toolViewsHeaders)
+        struct Window: Decodable, Sendable { let items: [Item] }
+        let window = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(Window.self, from: data) }.value
+        guard window.items.contains(where: { $0.id == itemID }) else { return [item] }
+        return window.items.map { $0.id == itemID ? item : $0 }
     }
 
     /// One range of a transcript (`from_seq` through `through_seq`), a single page. A child card reads the head for
@@ -1226,15 +1259,15 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// The work a fold stands for (`Item.fold`): its lines, a page (about 1000 items) at a time.
-    func foldedWork(_ k: SessionKey, _ fold: Item) async throws -> [Item] {
+    func foldedWork(_ k: SessionKey, _ fold: Item, includeBeforeClear: Bool = false) async throws -> [Item] {
         struct Range: Decodable, Sendable { var items: [Item]; var more: Bool? }
         guard let through = fold.fold?.throughSeq else { return [] }
         var out: [Item] = []
         var from = fold.seq
         for _ in 0..<100 {
-            let data = try await request("GET", sp(k) + "/items",
-                                         query: ["from_seq": String(from), "through_seq": String(through), "lazy_images": "1"],
-                                         extraHeaders: toolViewsHeaders)
+            var query = ["from_seq": String(from), "through_seq": String(through), "lazy_images": "1"]
+            if includeBeforeClear { query["include_before_clear"] = "1" }
+            let data = try await request("GET", sp(k) + "/items", query: query, extraHeaders: toolViewsHeaders)
             let page = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(Range.self, from: data) }.value
             out += page.items
             guard page.more == true, let last = page.items.last else { break }
@@ -1273,7 +1306,8 @@ nonisolated struct APIClient: Sendable {
             return try await routed.fullItem(k, id: id)
         }
         if config.isDemo || transport != nil {
-            return try JSON.decoder.decode(Item.self, from: try await request("GET", sp(k) + "/items/\(id)/full"))
+            let segment = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
+            return try JSON.decoder.decode(Item.self, from: try await request("GET", sp(k) + "/items/\(segment)/full"))
         }
         var req = URLRequest(url: itemURL(machine: k.machineID, session: k.sessionID, item: id, "full"), timeoutInterval: 60)
         config.authorize(&req)
@@ -1307,9 +1341,11 @@ nonisolated struct APIClient: Sendable {
         var fromSeq: Int?
         var toSeq: Int?
         var tailBranches: [BranchSummary]?
-        var span: ItemSpan { ItemSpan(history: history, from: fromSeq, to: toSeq) }
+        var clearFloorSeq: Int?
+        var span: ItemSpan { ItemSpan(history: history, from: fromSeq, to: toSeq, clearFloorSeq: clearFloorSeq) }
         enum CodingKeys: String, CodingKey {
             case items, history
+            case clearFloorSeq = "clear_floor_seq"
             case moreAfter = "more_after", fromSeq = "from_seq", toSeq = "to_seq", tailBranches = "tail_branches"
         }
     }
@@ -2165,9 +2201,13 @@ nonisolated struct APIClient: Sendable {
         var permissionMode: String?
         var effort: String?
         var includesModelSettings = true
+        /// Whether `encode(to:)` writes `push`. On PUT, editors and models set this to `false` when `push` is
+        /// unchanged from the hub's saved task so existing tasks keep their stored setting untouched.
+        var includesPush = true
         /// Push When Done (hubs with the task_push feature, docs/assistant/assistant.md「Push after running」): nil or "" every run's answer is pushed,
-        /// "asked" only what a run sends with notify_user. Such a task always runs in its own conversation. Sent only when
-        /// set: a hub keeps it when left out, and an older hub never gets it.
+        /// "asked" only what a run sends with notify_user. Such a task always runs in its own conversation.
+        /// Newly created recurring tasks default to "asked" and always send `push` explicitly on POST (including "" for Every Run);
+        /// new one-offs omit "" on POST, and PUT sends `push` only when changed.
         var push: String?
         /// When Done, Put It in the Inbox (hubs with the task_inbox feature, docs/assistant/assistant.md「Put it in the Inbox when done」): nil or ""
         /// nothing, "worthy" a row only when a run finds something worth a look, "every" a row after every run. Independent of `push`.
@@ -2194,6 +2234,11 @@ nonisolated struct APIClient: Sendable {
         /// Push When Done is Only Its Alerts: a run's answer is not pushed, only what it sends with notify_user.
         var pushesOnlyAsked: Bool { push == Self.pushAsked }
         static let pushAsked = "asked"
+        /// Default push mode for a newly created task: recurring tasks (daily, interval, cron) push only what a run
+        /// sends with notify_user ("asked"), while one-shot follow-ups keep pushing every run ("").
+        static func defaultNewTaskPush(for repeats: Repeat) -> String {
+            repeats == .once ? "" : pushAsked
+        }
         /// The hub feature that says it takes `push`; without it the editor leaves the setting out.
         static let pushFeature = "task_push"
         /// The hub feature that says it takes `inbox`; without it the editor leaves the setting out.
@@ -2205,9 +2250,10 @@ nonisolated struct APIClient: Sendable {
             return SessionKey(machineID: m, sessionID: s)
         }
         init(id: String = "", title: String, prompt: String, repeats: Repeat = .daily, at: Date? = nil, time: String = "09:00",
-             weekdays: [Int] = [], everyMinutes: Int = 30, enabled: Bool = true) {
+             weekdays: [Int] = [], everyMinutes: Int = 30, enabled: Bool = true, push: String? = nil) {
             self.id = id; self.title = title; self.prompt = prompt; self.repeats = repeats; self.at = at; self.time = time
             self.weekdays = weekdays; self.everyMinutes = everyMinutes; self.enabled = enabled
+            self.push = push ?? (id.isEmpty && repeats != .once ? Self.pushAsked : nil)
         }
         init(from d: Decoder) throws {
             let c = try d.container(keyedBy: CodingKeys.self)
@@ -2243,7 +2289,19 @@ nonisolated struct APIClient: Sendable {
             if !cron.isEmpty { try c.encode(cron, forKey: .cron) } // only a cron task has one: an older hub never gets it
             try c.encode(enabled, forKey: .enabled); try c.encode(sessionID ?? "", forKey: .sessionID)
             try c.encode(permissionMode ?? "", forKey: .permissionMode)
-            try c.encodeIfPresent(push, forKey: .push)
+            if includesPush {
+                if id.isEmpty {
+                    // Creating (POST): recurring tasks always send push explicitly (including "" for Every Run so it
+                    // overrides the hub's "asked" default); one-offs omit "" and send push only when set to "asked".
+                    if repeats != .once {
+                        try c.encode(push ?? "", forKey: .push)
+                    } else if let push, !push.isEmpty {
+                        try c.encode(push, forKey: .push)
+                    }
+                } else {
+                    try c.encodeIfPresent(push, forKey: .push)
+                }
+            }
             try c.encodeIfPresent(inbox, forKey: .inbox)
             if includesModelSettings {
                 try c.encode(launcher ?? "", forKey: .launcher)

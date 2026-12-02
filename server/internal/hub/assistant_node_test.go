@@ -143,8 +143,10 @@ func newAssistantNode(t *testing.T, h *Hub) *assistantNode {
 	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
 	n.m = newMachine(h, MachineConfig{ID: "server", Name: "server", Kind: "local"})
 	n.m.peer = hubSide
+	h.fleet.mu.Lock()
 	h.machines = append(h.machines, n.m)
 	h.byID["server"] = n.m
+	h.fleet.mu.Unlock()
 	return n
 }
 

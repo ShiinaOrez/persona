@@ -45,9 +45,13 @@ import {
   TASK_REVISION_HEADER,
 } from "./types";
 
+import type { TaskListApiFilter } from "./cache";
+
 export interface TasksListReadOptions {
   /** Target a specific manager via X-Persona-Manager; omit to follow the current scope. */
   manager?: string;
+  /** Optional server-side tab filter (`active` | `needs_you` | `closed`); older servers safely ignore it. */
+  filter?: TaskListApiFilter;
   limit?: number;
   cursor?: string;
   etag?: string;
@@ -166,6 +170,7 @@ function newOpId(prefix = "task"): string {
 
 export async function listTasks(opts: TasksListReadOptions = {}): Promise<TasksListReadResult> {
   const query: Record<string, string> = {};
+  if (opts.filter) query.filter = opts.filter;
   if (opts.limit !== undefined) query.limit = String(opts.limit);
   if (opts.cursor) query.cursor = opts.cursor;
   const headers: Record<string, string> = { ...(managerHeaders(opts.manager) ?? {}) };

@@ -2,7 +2,7 @@
 // one gateway serving several runtimes is one channel, and choices that don't fit grey out with a reason instead of
 // disappearing.
 import { describe, expect, it } from "vitest";
-import { axisChoices, effortChoicesFor, NATIVE_CHANNEL, routeAxes, routeWords, sourceFor, type AxisSource } from "./route-axes";
+import { axisChoices, effortChoicesFor, NATIVE_CHANNEL, pairSource, routeAxes, routeWords, sourceFor, type AxisSource } from "./route-axes";
 
 // What a computer's launcher list looks like in the field: native runtimes mixed with gateway launchers.
 const sources: AxisSource[] = [
@@ -33,7 +33,8 @@ describe("routeAxes", () => {
     expect(labels[0]).toBe("原生登录");
     const aster = axes.channels.find((c) => c.label.toLowerCase() === "relaygate");
     expect(aster?.runtimes.sort()).toEqual(["agy", "claude", "codex"]);
-    expect(labels).toContain("relaygate_api");
+    // a direct API launcher is its own channel, labelled as one, never a second "relaygate"
+    expect(labels).toContain("RelayGate（直接 API）");
     const native = axes.channels.find((c) => c.id === NATIVE_CHANNEL);
     expect(native?.runtimes).toEqual(["claude", "codex", "agy"]);
   });
@@ -58,7 +59,7 @@ describe("axisChoices", () => {
   it("greys a channel the chosen engine has no route on, with which engines it serves", () => {
     const axes = routeAxes(sources);
     const { channels } = axisChoices(axes, { runtime: "codex", channel: NATIVE_CHANNEL });
-    const api = channels.find((c) => c.label === "relaygate_api");
+    const api = channels.find((c) => c.label === "RelayGate（直接 API）");
     expect(api?.disabled).toBe(true);
     expect(api?.reason).toContain("当前引擎不支持此渠道");
     expect(api?.reason).toContain("Claude Code");
@@ -94,5 +95,78 @@ describe("linkage", () => {
     const out = effortChoicesFor(["low", "medium", "high", "xhigh"], ["low", "high"]);
     expect(out.filter((e) => e.disabled).map((e) => e.id)).toEqual(["medium", "xhigh"]);
     expect(out.find((e) => e.id === "medium")?.reason).toBe("此模型不支持该强度");
+  });
+});
+
+// The shape a live hub sends (synthetic names): each runtime's own sign-in, one gateway's CLI launchers, its direct API
+// launcher under the same display name, and the execution catalog's `execution:<channel>:<runtime>` routes for the same
+// gateway, Oh My Pi among them.
+const live: AxisSource[] = [
+  { id: "claude", name: "Claude Code", engine: "claude" },
+  { id: "codex", name: "Codex", engine: "codex" },
+  { id: "agy", name: "Antigravity", engine: "agy" },
+  { id: "omp", name: "Oh My Pi", engine: "omp" },
+  { id: "relaygate", name: "RelayGate", engine: "claude" },
+  { id: "relaygate_api", name: "RelayGate", engine: "claude" },
+  { id: "relaygate-codex", name: "RelayGate Codex", engine: "codex" },
+  { id: "execution:relaygate:claude", name: "RelayGate · Claude Code", engine: "claude", runtime: "claude", channel: "relaygate" },
+  { id: "execution:relaygate:codex", name: "RelayGate · Codex", engine: "codex", runtime: "codex", channel: "relaygate" },
+  { id: "execution:relaygate:agy", name: "RelayGate · Antigravity", engine: "agy", runtime: "agy", channel: "relaygate" },
+  { id: "execution:relaygate:omp", name: "RelayGate · Oh My Pi", engine: "omp", runtime: "omp", channel: "relaygate" },
+];
+
+describe("live data: launchers, hub routes and a direct API together", () => {
+  it("keeps three channels: the native sign-in, the gateway and its direct API, never one per route", () => {
+    const axes = routeAxes(live);
+    expect(axes.channels.map((c) => c.label)).toEqual(["原生登录", "RelayGate", "RelayGate（直接 API）"]);
+    expect(axes.channels.some((c) => c.id.startsWith("gw:execution"))).toBe(false);
+    expect(axes.channels.some((c) => /Claude Code|Codex|Antigravity|Oh My Pi/.test(c.label))).toBe(false);
+    expect(axes.channels.find((c) => c.label === "RelayGate")?.runtimes.sort()).toEqual(["agy", "claude", "codex", "omp"]);
+    expect(axes.runtimes.map((r) => r.id)).toEqual(["claude", "codex", "agy", "omp"]);
+  });
+
+  it("chooses the launcher over the hub's route for the same engine and channel, and the route where no launcher is", () => {
+    const axes = routeAxes(live);
+    const gw = axes.entries.find((e) => e.id === "relaygate")!.channel;
+    expect(axes.entries.find((e) => e.id === "execution:relaygate:claude")).toMatchObject({ channel: gw, alias: true });
+    expect(sourceFor(axes, "claude", gw)).toBe("relaygate");
+    expect(sourceFor(axes, "codex", gw)).toBe("relaygate-codex");
+    expect(pairSource(axes, "codex", gw)).toBe("relaygate-codex");
+    expect(sourceFor(axes, "omp", gw)).toBe("execution:relaygate:omp");
+    expect(sourceFor(axes, "agy", gw)).toBe("execution:relaygate:agy");
+    // the route stays a valid side: it maps to the same options
+    expect(routeWords(axes, "execution:relaygate:claude")).toBe("Claude Code · RelayGate");
+  });
+
+  it("keeps the launcher even when the route comes first, and the route when the launcher can't start", () => {
+    const first = routeAxes([live[7], live[4]]);
+    expect(sourceFor(first, "claude", first.entries[0].channel)).toBe("relaygate");
+    const off = routeAxes([{ ...live[4], unavailable: "未登录" }, live[7]]);
+    expect(sourceFor(off, "claude", off.entries[0].channel)).toBe("execution:relaygate:claude");
+  });
+
+  it("strips Oh My Pi from a gateway's name like every other runtime", () => {
+    const axes = routeAxes([{ id: "relaygate-omp", name: "RelayGate Oh My Pi", engine: "omp" }, { id: "relaygate-codex", name: "RelayGate Codex", engine: "codex" }]);
+    expect(axes.channels.map((c) => c.label)).toEqual(["RelayGate"]);
+    expect(axes.channels.map((c) => c.id)).toEqual(["gw:relaygate"]);
+    expect(routeAxes([{ id: "relay-for-omp", name: "OMP (RelayGate)", engine: "omp" }]).channels.map((c) => c.id)).toEqual(["gw:relaygate"]);
+    // Oh My Pi's launcher named runtime first and the hub's route named gateway first are one channel, not two
+    const both = routeAxes([
+      { id: "relaygate-pi", name: "Oh My Pi · RelayGate", engine: "omp" },
+      { id: "execution:relaygate:omp", name: "RelayGate · Oh My Pi", engine: "omp", runtime: "omp", channel: "relaygate" },
+    ]);
+    expect(both.channels.map((c) => [c.id, c.label])).toEqual([["gw:relaygate", "RelayGate"]]);
+    expect(sourceFor(both, "omp", "gw:relaygate")).toBe("relaygate-pi");
+  });
+
+  it("marks a declared direct API without the naming convention, and tells same-named launchers apart", () => {
+    const axes = routeAxes([
+      { id: "relaygate", name: "RelayGate", engine: "claude" },
+      { id: "gateway-direct", name: "RelayGate", engine: "claude", direct: true },
+      { id: "relaygate-2", name: "RelayGate", engine: "claude" },
+    ]);
+    const labels = axes.channels.map((c) => c.label);
+    expect(labels).toEqual(["RelayGate", "RelayGate（直接 API）", "RelayGate (relaygate-2)"]);
+    expect(new Set(labels.map((l) => l.toLowerCase())).size).toBe(labels.length);
   });
 });

@@ -127,7 +127,16 @@ func normalSnapshot(t *testing.T, s string) string {
 }
 
 func snapshotHub(t *testing.T, full bool) *Hub {
+	t.Helper()
+	return snapshotHubOn(t, full, nil)
+}
+
+func snapshotHubOn(t *testing.T, full bool, store Store) *Hub {
+	t.Helper()
 	h := newTestHub(t)
+	if store != nil {
+		h.store = store
+	}
 	h.cfg.PublicURL = "http://hub.example.com:18660" // the default names this machine, and it shows in the links
 	putAssistantSettings(t, h, assistant.Settings{Timezone: "Asia/Shanghai"})
 	goldenMachines(h)
@@ -190,12 +199,15 @@ func TestGoldenAssistantSnapshot(t *testing.T) {
 func TestGoldenAssistantContextMain(t *testing.T) {
 	store := testDB(t)
 	ctx := context.Background()
-	if err := store.PutSetting(ctx, "assistant", assistant.Settings{Main: "main-session", Timezone: "Asia/Shanghai"}); err != nil {
-		t.Fatal(err)
+	clearAssistantSettings(store)
+	if list, err := store.ListTodos(ctx); err == nil {
+		for _, r := range list {
+			_ = store.DeleteTodo(ctx, r.ID)
+		}
 	}
-	t.Cleanup(func() { _ = store.PutSetting(ctx, "assistant", nil) })
-	h := snapshotHub(t, false)
-	h.store = store
+	t.Cleanup(func() { clearAssistantSettings(store) })
+	h := snapshotHubOn(t, false, store)
+	putAssistantSettings(t, h, assistant.Settings{Main: "main-session", Timezone: "Asia/Shanghai"})
 	setManagerJSON(t, h, "assistant.owner", "示例用户")
 	raw, _ := json.Marshal(map[string]string{"session_id": "main-session"})
 	res, err := nodeAsks(ctx, h.byID["server"], "assistant.context", raw)
@@ -432,8 +444,7 @@ func TestTodoDecisionsGolden(t *testing.T) {
 func TestAssistantContextViewErrorsAreTheConnectionsMachine(t *testing.T) {
 	store := testDB(t)
 	ctx := context.Background()
-	h := snapshotHub(t, false)
-	h.store = store
+	h := snapshotHubOn(t, false, store)
 	helloChanged(t, h)
 	conv := "view-errors-hub-" + randomHex(4)
 	if err := store.RecordAssistantViewErrors(ctx, conv, "server", "item-a", []string{"fallback: include a plain text summary of the card"}, time.Now().UTC()); err != nil {

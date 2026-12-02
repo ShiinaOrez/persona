@@ -57,6 +57,13 @@ import PersonaWire
         patrol.effort = nil
         let saved = try await api.saveTask(patrol)
         #expect(!saved.enabled && saved.effort == nil && saved.nextRun == nil)
+
+        let createdAsked = try await api.saveTask(APIClient.ScheduledTask(title: "巡检", prompt: "看看", repeats: .interval, everyMinutes: 30))
+        #expect(createdAsked.pushesOnlyAsked)
+        let createdEvery = try await api.saveTask(APIClient.ScheduledTask(title: "早报", prompt: "写早报", repeats: .daily, push: ""))
+        #expect(!createdEvery.pushesOnlyAsked)
+        let createdOnce = try await api.saveTask(APIClient.ScheduledTask(title: "", prompt: "提醒我", repeats: .once, at: .now.addingTimeInterval(600)))
+        #expect(!createdOnce.pushesOnlyAsked)
         #expect(!(try await api.scheduleRuns()).isEmpty)
         #expect(!(try await api.assistantMemory()).isEmpty)
         #expect(!(try await api.todos()).isEmpty, "task samples are bundled, not just scheduled routines")

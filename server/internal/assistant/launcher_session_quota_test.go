@@ -13,14 +13,14 @@ import (
 func TestTierSkipsCachedSessionQuotaUntilReset(t *testing.T) {
 	for _, launcher := range []string{"agy", "codex"} {
 		t.Run(launcher, func(t *testing.T) {
-			s, f := pickerService(t, map[string]ModelTier{"dev": {Candidates: []TierCandidate{{Launcher: launcher}, {Launcher: "fast"}}}})
+			s, f := pickerService(t, map[string]ModelTier{"dev": {Candidates: []TierCandidate{{Launcher: launcher, Model: "gemini-4-carbon"}, {Launcher: "fast"}}}})
 			f.launcherList = append(f.launcherList, proto.Launcher{Name: launcher})
 			d := newFleetDevs()
 			d.add("server", "server")
 			s.devs = d
 			now := time.Now().UTC()
 			reset := now.Add(72 * time.Hour)
-			sess := proto.Session{SessionID: "limited", Launcher: launcher, UpdatedAt: now.Add(-time.Hour), TurnError: "Individual quota reached. Resets in 72h.", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
+			sess := proto.Session{SessionID: "limited", Launcher: launcher, Agent: launcher, Model: "gemini-4-carbon", UpdatedAt: now.Add(-time.Hour), TurnError: "Individual quota reached. Resets in 72h.", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
 			d.setSessions("server", []proto.Session{sess})
 			ctx := context.Background()
 			pick, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server"})
@@ -40,7 +40,7 @@ func TestTierSkipsCachedSessionQuotaUntilReset(t *testing.T) {
 				t.Fatalf("receipt lacks skip/reset: %s", raw)
 			}
 			// A pace-ranked tier may put the healthy fallback first; the later exhausted candidate still needs a reason.
-			prof := ModelProfile{ID: "reverse", Tiers: map[string]ModelTier{"dev": {Candidates: []TierCandidate{{Launcher: "fast"}, {Launcher: launcher}}}}}
+			prof := ModelProfile{ID: "reverse", Tiers: map[string]ModelTier{"dev": {Candidates: []TierCandidate{{Launcher: "fast"}, {Launcher: launcher, Model: "gemini-4-carbon"}}}}}
 			reverse, err := s.pickTierCandidate(ctx, "dev", tierFacts{Machine: "server", Profile: &prof})
 			if err != nil || reverse.Tier.Launcher != "fast" || !strings.Contains(taskPlanRoutingNotes([]PlanTask{{Dispatch: reverse.dispatch()}}), "usage_limit") {
 				t.Fatalf("later exhausted candidate has no receipt: %+v %v", reverse, err)
@@ -52,7 +52,10 @@ func TestTierSkipsCachedSessionQuotaUntilReset(t *testing.T) {
 			past := now.Add(-time.Minute)
 			sess.TurnErrorResetsAt = &past
 			d.setSessions("server", []proto.Session{sess})
-			editHealth(s, "server", launcher, func(r *LauncherHealth) { r.ResetsAt = &past })
+			editHealth(s, "server", launcher, func(r *LauncherHealth) {
+				r.ResetsAt = &past
+				r.LimitResets = map[string]time.Time{"model:gemini-4-carbon": past}
+			})
 			if _, bad := s.launcherUnusable(ctx, "server", launcher); bad {
 				t.Fatal("expired limit blocks start")
 			}

@@ -91,8 +91,12 @@ struct AssistantDeps {
     /// a failure reports and reloads what the hub has.
     func save(_ t: Item) async -> Item? {
         guard let api else { return nil }
-        if let i = tasks.firstIndex(where: { $0.id == t.id && !t.id.isEmpty }) {
-            withAnimation(Theme.Motion.standard) { tasks[i] = t }
+        let existingIndex = tasks.firstIndex { $0.id == t.id && !t.id.isEmpty }
+        let previous = existingIndex.map { tasks[$0] }
+        if let i = existingIndex {
+            var optimistic = t
+            optimistic.includesPush = true
+            withAnimation(Theme.Motion.standard) { tasks[i] = optimistic }
         }
         do {
             if centralModels == nil {
@@ -103,7 +107,11 @@ struct AssistantDeps {
                     centralModels = false
                 }
             }
-            let saved = try await api.saveTask(t, includesModelSettings: centralModels != true)
+            var outbound = t
+            if let previous {
+                outbound.includesPush = (t.push ?? "") != (previous.push ?? "")
+            }
+            let saved = try await api.saveTask(outbound, includesModelSettings: centralModels != true)
             if let i = tasks.firstIndex(where: { $0.id == saved.id }) { tasks[i] = saved } else { tasks.append(saved) }
             return saved
         } catch {

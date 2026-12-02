@@ -30,10 +30,12 @@ export function inboxConversationPage(sid: string, mid: string, manager: string 
  *  assistants), an agent's is /s/<machine>/<sid>. Use a session summary when that's where the caller found the row. */
 export function conversationRoute(mid: string, sid: string, sessions: Record<string, Session[]>, assistant: AssistantInfo | null, row = sessions[mid]?.find((x) => x.session_id === sid)): Route {
   if (row?.assistant && row.space) return spacePage(row.space, sid);
-  const own = assistant?.machine_id === mid && assistant.conversations.some((c) => c.session_id === sid);
+  const own = Boolean(assistant?.conversations.some((c) => c.session_id === sid && (c.machine_id || assistant.machine_id) === mid));
   if (!row?.assistant && !own) return { name: "session", mid, sid };
   const owner = row?.manager ?? (own ? chosenManager() ?? undefined : undefined);
-  return row?.origin === "inbox" ? inboxConversationPage(sid, mid, owner, assistant?.machine_id) : conversationPage(sid, mid, owner);
+  return row?.origin === "inbox"
+    ? inboxConversationPage(sid, mid, owner, assistant?.machine_id)
+    : conversationPage(sid, mid, owner, undefined, Boolean(mid && assistant?.machine_id && mid !== assistant.machine_id));
 }
 
 /** A space's conversation's page: its track's `/tracks/<slug>/<sid>` (the health space's too, which the health module's

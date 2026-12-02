@@ -125,7 +125,7 @@ func (s *Service) keepTierCandidate(ctx context.Context, p *ModelProfile, machin
 		}
 		scope = status.scope
 		if c.Model != "" {
-			resolved, offered := s.resolveLauncherModel(ctx, machine, c.Launcher, c.Model)
+			resolved, offered := s.resolveCandidateModel(ctx, machine, c.Launcher, c.Model)
 			if !offered {
 				return false
 			}

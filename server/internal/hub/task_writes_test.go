@@ -241,7 +241,13 @@ func TestCoreTaskWriteReceiptsAndLegacyClientsOverPostgres(t *testing.T) {
 	// envelope. iOS image creates keep their original durable replay.
 	const textOp = "d0000000-0000-4000-8000-000000000022"
 	harmony := do(http.MethodPost, "/todos", textOp, `{"title":"From a share action","notes":"Shared content"}`, http.StatusOK)
-	if !strings.Contains(harmony, `"todo":{"id":"todo_`) || !strings.Contains(harmony, "Shared content") {
+	var legacy struct {
+		Todo struct {
+			ID    string `json:"id"`
+			Notes string `json:"notes"`
+		} `json:"todo"`
+	}
+	if err := json.Unmarshal([]byte(harmony), &legacy); err != nil || !strings.HasPrefix(legacy.Todo.ID, "todo_") || legacy.Todo.Notes != "Shared content" {
 		t.Fatalf("legacy text create: %s", harmony)
 	}
 	if receipt, err := hubStore.ClientOp(ctx, textOp); err != nil || receipt != nil {

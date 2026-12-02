@@ -991,10 +991,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		decision := newPlacement(am.ID, "enforce")
 		ctx = context.WithValue(ctx, placementKey{}, decision)
+		laid, _ := run["model"].(string) // the caller's, the tier's or Model configuration's, before the fit
 		swapped, fit, err := s.fitNewLauncher(ctx, am, own, run)
 		if err != nil {
 			if len(decision.candidate(am.ID).Hits) > 0 {
 				decision.ReasonKey = "launcher_missing"
+				decision.markFailed(am.ID, err.Error())
 				s.savePlacement(ctx, decision)
 			}
 			return "", fmt.Errorf("%w; no agent was started", err)
@@ -1008,6 +1010,13 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		a.Speed, _ = run["speed"].(string)
 		if err := checkStartSpeed(run, fit, ""); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)
+		}
+		// The model as fitted on this computer, whether or not the launcher was swapped: a bare family name
+		// ("gemini") the caller, a tier or Model configuration gave is now a model the launcher runs, or left out
+		// for its own default (fitStartModel), and that is what the node is sent below, never the bare name.
+		_, bareLaid := bareModelFamily(laid)
+		if bareLaid {
+			a.Model, _ = run["model"].(string)
 		}
 		if swapped != "" {
 			a.Launcher, _ = run["launcher"].(string)
@@ -1036,6 +1045,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		// The admission gate refuses a too-busy computer before the user is asked to approve anything.
 		gated, _ := run["launcher"].(string)
 		if err := s.checkAgentStartInPool(ctx, am.ID, s.startLauncher(ctx, gated), a.Pool); err != nil {
+			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
@@ -1085,6 +1095,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		params := map[string]any{"cwd": a.Cwd, "launcher": a.Launcher, "model": a.Model, "effort": a.Effort, "speed": a.Speed, "permission_mode": a.PermissionMode, "tab_name": title, "title": title}
 		if own.model != "" {
 			params["explicit_model"] = own.model
+			if _, bare := bareModelFamily(own.model); bare {
+				params["explicit_model"] = a.Model // as fitted above; "" with the launcher's own default
+				if a.Model == "" {
+					delete(params, "explicit_model")
+				}
+			}
 		}
 		if len(a.ModelAliases) != 0 {
 			params["model_aliases"] = a.ModelAliases
@@ -1099,7 +1115,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if a.Ultracode {
 			params["ultracode"] = true
 		}
-		if err := s.applyModel(sctx, "agent.new", params); err != nil {
+		// A bare family name left out for the launcher's own default stays out: Model configuration does not fill it in.
+		if err := s.applyModelBinding(sctx, "agent.new", params, bareLaid && a.Model == ""); err != nil {
 			return "", err
 		}
 		// A launcher that failed its health check here runs on a machine where it works (launcher_health_check.go).
@@ -1111,7 +1128,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		decision.Reason = note
 		if moved {
-			decision.Choice = alt.ID
+			decision.markPending(alt.ID)
 			a.Cwd = rehome(a.Cwd, am, alt)
 			params["cwd"], am = a.Cwd, alt
 			// The same launcher name may mean a different agent on the destination. Reuse its list before choosing permissions.
@@ -1227,6 +1244,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		decision.TaskID = task.ID
 		params["creation_id"], params["incarnation"] = task.ID, "start_"+randomHex(8)
+		params["op_id"] = "op_" + randomHex(12)
 		// The to-do is there before the start, so the Agent's model requests name it from their first one: the headers are
 		// fixed when the Agent starts, and linking it to the to-do afterwards does not reach them.
 		params["model_source"] = planModelSource(PlanTask{TodoID: task.ID})
@@ -1260,6 +1278,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		final, _ := params["launcher"].(string)
 		release, err := s.admitAgentStartInPool(sctx, am.ID, s.startLauncher(ctx, final), a.Pool)
 		if err != nil {
+			decision.markFailed(am.ID, err.Error())
 			s.savePlacement(ctx, decision)
 			failBeforeStart(err.Error())
 			return "", fmt.Errorf("%w; no agent was started", err)
@@ -1512,7 +1531,7 @@ var liveSendWait = 90 * time.Second
 func (s *Service) startedWithoutAnswer(ctx context.Context, decision *placement, m Device, launcher, launcherKind, cwd, note, expectID string, knownIDs map[string]bool, task Todo, told, requestedName, nameFrom string, run *db.TodoRun) string {
 	confirmed := func(sess proto.Session, source string) string {
 		// The machine confirmed this identity even if linking its task fails.
-		decision.SessionID = sess.SessionID
+		decision.markChosen(m.ID, sess.SessionID)
 		s.savePlacement(ctx, decision)
 		s.nameAgentTabLater(agentTabNameStart(m.ID, sess, requestedName, nameFrom))
 		closed, linkErr := s.linkStartedAgentTask(ctx, task, m, cwd, sess.SessionID, cmp.Or(sess.Agent, launcherKind), run)
@@ -1765,6 +1784,9 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	}
 	s.questions.m[ix.ID] = q
 	s.questions.mu.Unlock()
+	if ix.ToolName == "ask_user" && ix.Kind == proto.IxQuestion {
+		s.clearConversationReply(ctx, ix.MachineID, ix.SessionID)
+	}
 	s.publish(context.WithoutCancel(ctx))
 	defer func() {
 		s.questions.mu.Lock()

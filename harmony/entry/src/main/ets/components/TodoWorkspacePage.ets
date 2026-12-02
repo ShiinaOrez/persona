@@ -385,12 +385,12 @@ export struct TodoWorkspacePage {
 
   private waitRowSummary(todo: TodoWorkspaceItem): TodoWaitRowSummary | undefined {
     const input = this.waitInput(todo);
-    return input ? rowSummary(input, this.clock, this.todoWaitLabels()) : undefined;
+    return input ? rowSummary(input, this.clock, this.todoWaitLabels(), this.dateLocale()) : undefined;
   }
 
   private waitDetailModel(todo: TodoWorkspaceItem): TodoWaitDetailModel | undefined {
     const input = this.waitInput(todo);
-    return input ? detailLines(input, this.clock, this.todoWaitLabels()) : undefined;
+    return input ? detailLines(input, this.clock, this.todoWaitLabels(), this.dateLocale()) : undefined;
   }
 
   private listCompact(): boolean {
@@ -412,6 +412,7 @@ export struct TodoWorkspacePage {
             .fontSize(Tokens.typeSize('caption', this.listCompact()))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', nativeEnvironment.fontScale, this.listCompact()))
             .fontColor(Colors.ink)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -420,6 +421,7 @@ export struct TodoWorkspacePage {
               .fontSize(Tokens.typeSize('caption', this.listCompact()))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
+              .lineHeight(Tokens.typeLineHeightVp('caption', nativeEnvironment.fontScale, this.listCompact()))
               .fontFeature(Tokens.tabularNumerals)
               .fontColor(this.waitRowSummary(todo)!.isDue ? Colors.working : Colors.secondary)
               .maxLines(2)
@@ -1008,7 +1010,7 @@ export struct TodoWorkspacePage {
         Text(tr(binding.value.phone.statusKey)).fontSize(Tokens.typeSize('label', this.listCompact()))
           .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontWeight(600).maxLines(1)
           .lineHeight(this.phoneMeasure(14.3,21.7)+'vp').fontColor(this.phoneStateInk(binding.value.phone.shownState)).id('todos.status.'+binding.value.lead.id)
-        if (binding.value.phone.showAgentMetadata && binding.value.phone.activeAgents) Text(this.leadMetadata(binding.value))
+        if (binding.value.phone.showAgentMetadata && binding.value.phone.activeAgents && this.leadMetadata(binding.value)) Text('· ' + this.leadMetadata(binding.value))
           .fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
           .lineHeight(this.phoneMeasure(15.7,23.4)+'vp').fontColor(Colors.secondary).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).flexShrink(1)
         if (binding.value.phone.showAgentMetadata && binding.value.phone.lead && binding.value.phone.activeAgents>1) Text('+'+String(binding.value.phone.activeAgents-1))
@@ -1016,10 +1018,11 @@ export struct TodoWorkspacePage {
           .fontFeature(Tokens.tabularNumerals)
           .lineHeight(this.phoneMeasure(15.7,23.4)+'vp').fontColor(Colors.secondary).maxLines(1)
         if (binding.value.phone.reviewKey) Text(this.phoneReviewCaption(binding.value))
-          .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-          .fontFeature(Tokens.tabularNumerals)
-          .lineHeight(this.phoneMeasure(14.3,21.7)+'vp').maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
-          .fontColor(this.phoneReviewInk(binding.value.phone.reviewTone)).padding({left:6,right:6,top:1,bottom:1})
+          .fontSize(Tokens.typeSize('badge', this.listCompact())).minFontScale(Tokens.typeMinScale('badge')).maxFontScale(Tokens.typeMaxScale('badge'))
+          .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Medium)
+          .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
+          .fontColor(this.phoneReviewInk(binding.value.phone.reviewTone))
+          .padding({left:Tokens.spaceS,right:Tokens.spaceS,top:Tokens.spaceXxs+1,bottom:Tokens.spaceXxs+1})
           .backgroundColor(binding.value.phone.reviewTone==='caution' ? $r('app.color.todo_review_caution_fill') :
             binding.value.phone.reviewTone==='positive' ? $r('app.color.todo_review_positive_fill') :
               binding.value.phone.reviewTone==='danger' ? $r('app.color.todo_review_danger_fill') : $r('app.color.todo_review_neutral_fill'))
@@ -1058,23 +1061,22 @@ export struct TodoWorkspacePage {
         Span(parts.slice(1).join('{count}'))
       }
     }.fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontWeight(FontWeight.Medium)
-      .fontFeature(Tokens.proportionalNumerals).letterSpacing(/[\u3400-\u9fff]/.test(parts.join('')) ? this.phoneMeasure(0,-0.2)+'vp' : 0)
+      .fontFeature(Tokens.proportionalNumerals)
       .fontColor(Colors.secondary).maxLines(1)
   }
   @Builder phoneRowWords(binding:BoundRow<TodoWorkspaceGroup>) {
     Column({space:4}) {
-      Row({space:5}) {
+      Flex({direction:FlexDirection.Row,alignItems:ItemAlign.Baseline,space:{main:LengthMetrics.vp(5)}}) {
         Text(binding.value.lead.title).fontSize(Tokens.typeSize('cardTitle', this.listCompact()))
           .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600)
-          .letterSpacing(/[\u3400-\u9fff]/.test(binding.value.lead.title) ? this.phoneMeasure(-0.35,-0.96)+'vp' : 0)
-          .lineHeight(this.phoneMeasure(20.3,28.3)+'vp').fontColor(this.rowClosed(binding.value.lead) ? Colors.secondary : Colors.ink)
+          .lineHeight(Tokens.typeLineHeightVp('cardTitle', nativeEnvironment.fontScale, this.listCompact())).fontColor(this.rowClosed(binding.value.lead) ? Colors.secondary : Colors.ink)
           .decoration({type:this.rowClosed(binding.value.lead) ? TextDecorationType.LineThrough : TextDecorationType.None})
-          .layoutWeight(1).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+          .layoutWeight(1).maxLines(nativeEnvironment.fontScale >= 1.3 ? 3 : 2).textOverflow({overflow:TextOverflow.Ellipsis})
         if (this.since(binding.value.lead)) Text(this.since(binding.value.lead))
           .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
           .fontFeature(Tokens.tabularNumerals)
-          .letterSpacing(this.phoneMeasure(0,-0.45)+'vp').lineHeight(this.phoneMeasure(14.3,21.7)+'vp').fontColor(Colors.secondary).margin({top:5}).maxLines(1)
-      }.width('100%').alignItems(VerticalAlign.Top)
+          .lineHeight(Tokens.typeLineHeightVp('label', nativeEnvironment.fontScale, this.listCompact())).fontColor(Colors.secondary).flexShrink(0).maxLines(1)
+      }.width('100%')
       if (binding.value.phone.canFileSeen && this.workspace.supportsSeen()) {
         Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{cross:LengthMetrics.vp(4)}}) {
           this.phoneStatusWords(binding)
@@ -1130,9 +1132,10 @@ export struct TodoWorkspacePage {
             else Column({space:4}) {
               Row({space:5}) {
                 Text(binding.value.lead.title).fontSize(Tokens.typeSize('cardTitle', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(FontWeight.Medium).layoutWeight(1)
+                  .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                  .lineHeight(Tokens.typeLineHeightVp('cardTitle', nativeEnvironment.fontScale, this.listCompact())).fontWeight(FontWeight.Medium).layoutWeight(1)
                   .fontColor(this.rowClosed(binding.value.lead) ? Colors.secondary : Colors.ink)
-                  .decoration({type:this.rowClosed(binding.value.lead) ? TextDecorationType.LineThrough : TextDecorationType.None}).maxLines(2)
+                  .decoration({type:this.rowClosed(binding.value.lead) ? TextDecorationType.LineThrough : TextDecorationType.None}).maxLines(nativeEnvironment.fontScale >= 1.3 ? 3 : 2)
                 if (nativeEnvironment.fontScale<1.5 && this.since(binding.value.lead))
                   Text(this.since(binding.value.lead)).fontSize(Tokens.typeSize('badge', this.listCompact()))
                     .minFontScale(Tokens.typeMinScale('badge')).maxFontScale(Tokens.typeMaxScale('badge')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
@@ -1198,8 +1201,8 @@ export struct TodoWorkspacePage {
         }
         if (this.todoColumns() === 1 && this.phoneList && !this.hubMode() && section.rows[section.rows.length-1]!==binding) Divider().strokeWidth(0.5).color(Colors.divider).margin({left:20})
       }.width('100%').backgroundColor(Colors.surface).borderRadius(this.todoColumns() === 1 && this.phoneList && !this.hubMode() ?
-        {topLeft:section.rows[0]===binding ? 26 : 0,topRight:section.rows[0]===binding ? 26 : 0,
-          bottomLeft:section.rows[section.rows.length-1]===binding ? 26 : 0,bottomRight:section.rows[section.rows.length-1]===binding ? 26 : 0} : PhoneStyle.cardRadius)
+        {topLeft:section.rows[0]===binding ? PhoneStyle.cardRadius : 0,topRight:section.rows[0]===binding ? PhoneStyle.cardRadius : 0,
+          bottomLeft:section.rows[section.rows.length-1]===binding ? PhoneStyle.cardRadius : 0,bottomRight:section.rows[section.rows.length-1]===binding ? PhoneStyle.cardRadius : 0} : PhoneStyle.cardRadius)
         .border(this.todoColumns() === 1 && this.phoneList && !this.hubMode() ?
           {width:{left:PhoneStyle.surfaceEdgeWidth(0.5),right:PhoneStyle.surfaceEdgeWidth(0.5),
             top:section.rows[0]===binding ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
@@ -1716,7 +1719,7 @@ export struct TodoWorkspacePage {
         .backgroundColor($r('app.color.todo_notice_fill'))
         .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(nativeEnvironment.dark),radius:Tokens.radiusCard})
         .shadow(PhoneStyle.cardElevation(nativeEnvironment.dark)).id('todos.due.hidden')
-    }.width('100%').padding({left:32,right:32,top:this.phoneMeasure(10,8),bottom:this.hiddenWaitingCount ? 8 : this.phoneMeasure(10.3,8)})
+    }.width('100%').padding({left:this.todoSidePadding(),right:this.todoSidePadding(),top:this.phoneMeasure(10,8),bottom:this.hiddenWaitingCount ? 8 : this.phoneMeasure(10.3,8)})
   }
   @Builder listContent() {
     Column() {
@@ -1861,6 +1864,10 @@ export struct TodoWorkspacePage {
       : this.detailFooterHeight() + 28;
     return footerSpan + 32 + this.footerInset;
   }
+  private detailFooterFogHeight(): number {
+    const footerSpan = this.stackFooter() ? this.detailFooterHeight() * 2 : this.detailFooterHeight();
+    return footerSpan + 26 + this.footerInset;
+  }
   private footerWords(handoff:boolean):string {
     if (handoff) return tr('todo_detail_hand_to_agent');
     return tr(this.workspace.selected.isDone() && !this.workspace.selected.startError ? 'reopen' : 'todo_detail_done');
@@ -1933,7 +1940,8 @@ export struct TodoWorkspacePage {
                 .minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader'))
                 .fontWeight(600).fontColor(Colors.secondary).layoutWeight(1)
               Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.edit).fontSize('16vp').fontColor([Colors.link]) }
-                .padding(0).width(Tokens.controlBar).height(Tokens.controlBar).backgroundColor(Color.Transparent).accessibilityText(tr('edit')).id('todo.notes.edit')
+                .padding(0).width(28).height(28).responseRegion(ButtonStyles.touchRegion(28))
+                .backgroundColor(Color.Transparent).accessibilityText(tr('edit')).id('todo.notes.edit')
                 .enabled(this.workspace.detailEditable() && !this.workspace.saving).onClick(() => this.workspace.beginEdit(this.workspace.selected))
             }.width('100%')
             if (this.workspace.selected.notes) MarkdownText({text:this.workspace.selected.notes,chatReply:true,onLink:(address:string) => this.onLink(address)})
@@ -2021,12 +2029,12 @@ export struct TodoWorkspacePage {
       if (this.workspace.selected.id) {
         Row()
           .width('100%')
-          .height(this.detailBottomReserve())
+          .height(this.detailFooterFogHeight())
           .linearGradient({
             direction: GradientDirection.Bottom,
             colors: [
               [Colors.groupedTransparent, 0],
-              [Colors.grouped, 0.28],
+              [Colors.grouped, 0.48],
               [Colors.grouped, 1]
             ]
           })

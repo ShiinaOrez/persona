@@ -27,6 +27,7 @@ import { refreshAssistant, useStore } from "../../lib/store";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Disclosure, Group, Pill, Row, settingsInputClass, Switch } from "../settings/SettingsParts";
+import { MeetingGlossaryRow, MeetingServiceRow } from "./MeetingTranscriptionRows";
 import { SettingsChapter } from "./SettingsToc";
 import { SkillsGroup } from "./Skills";
 import { lazyPage } from "../../lib/lazy-page";
@@ -85,6 +86,11 @@ interface AssistantState extends AgentAutoNamingState {
   /** The role a meeting recording pre-selects (#2981, docs/assistant/meeting-minutes.md "Attendance fields"); only from a hub
    *  that attends meetings. */
   meeting_attendance_default?: string;
+  /** Which speech service transcribes meetings on the hub ("" Built-In) and the glossary it prefers (phase 5); only from
+   *  a hub that transcribes meetings (MeetingTranscriptionRows). */
+  meeting_transcription_extension?: string;
+  meeting_glossary?: string[];
+  meeting_transcription_ready?: boolean;
   /** How many days recordings stay (#3235), in effect; the phone drops its own older ones too. From a hub with
    *  `recording_audio_days` it is that value's old name. */
   recording_days?: number;
@@ -231,13 +237,32 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
   useEffect(() => {
     if (info && info.manager === manager && manager === defaultId && owner === credentialOwner()) applyAssistantDictationConfig(info);
   }, [info?.manager, info?.dictation_transcription_mode, info?.dictation_transcription_extension, info?.dictation_transcription_ready, manager, defaultId, owner]);
+  const transcriptionRows = typeof info?.dictation_transcription_mode === "string" || typeof info?.meeting_transcription_extension === "string";
   useEffect(() => {
-    if (typeof info?.dictation_transcription_mode !== "string") return;
+    if (!transcriptionRows) return;
     let live = true;
     void scopedApi<{ extensions?: HubExtension[] }>("/extensions").then(r => { if (live) setSpeechServices(r.extensions ?? []); }, () => { if (live) setSpeechServices([]); });
     return () => { live = false; };
   // The page remounts when its manager changes.
-  }, [info?.dictation_transcription_mode !== undefined]);
+  }, [transcriptionRows]);
+  const [meetingTxBusy, setMeetingTxBusy] = useState(false);
+  // the meeting transcription's service and glossary: the hub's answer is what shows (it trims and drops repeats)
+  const saveMeetingTranscription = async (patch: { meeting_transcription_extension?: string; meeting_glossary?: string[] }): Promise<boolean> => {
+    setMeetingTxBusy(true);
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: patch });
+      if (r.manager !== manager || (patch.meeting_transcription_extension !== undefined && r.meeting_transcription_extension !== patch.meeting_transcription_extension)) {
+        throw new Error(t("settings-assistantsettings.meeting_attendance_unconfirmed")); // "this meeting setting", as attendance's
+      }
+      setInfo((i) => i ? { ...i, meeting_transcription_extension: r.meeting_transcription_extension, meeting_glossary: r.meeting_glossary, meeting_transcription_ready: r.meeting_transcription_ready } : i);
+      return true;
+    } catch (e) {
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      return false;
+    } finally {
+      setMeetingTxBusy(false);
+    }
+  };
   const setDictation = async (field: "dictation_transcription_mode" | "dictation_transcription_extension", value: string) => {
     setDictationBusy(true);
     try {
@@ -705,6 +730,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
 
   const hasMeetingsOrRecordings =
     typeof info?.dictation_transcription_mode === "string" || typeof info?.meeting_attendance_default === "string" ||
+    typeof info?.meeting_transcription_extension === "string" || Array.isArray(info?.meeting_glossary) ||
     (typeof info?.recording_text_days === "number" && typeof info.recording_audio_days === "number") ||
     typeof info?.recording_days === "number";
   const cacheKeepaliveCustomized = info?.cache_keepalive === false ||
@@ -1126,6 +1152,18 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                   {MEETING_ROLES.map((role) => <option key={role} value={role}>{t(`settings-assistantsettings.meeting_attendance_${role}`)}</option>)}
                 </select>
               </Row>
+            </Group>
+          )}
+          {/* the meeting transcription's service and glossary (M12): the hub's, shared with the iPhone */}
+          {(typeof info?.meeting_transcription_extension === "string" || Array.isArray(info?.meeting_glossary)) && (
+            <Group anchor="meeting-transcription" title={t("settings-assistantsettings.meeting_transcription_title")}>
+              {typeof info?.meeting_transcription_extension === "string" && (
+                <MeetingServiceRow value={info.meeting_transcription_extension} services={speechServices} manager={manager} disabled={info.manager !== manager || meetingTxBusy}
+                  onChange={(v) => void saveMeetingTranscription({ meeting_transcription_extension: v })} />
+              )}
+              {Array.isArray(info?.meeting_glossary) && (
+                <MeetingGlossaryRow terms={info.meeting_glossary} disabled={info.manager !== manager || meetingTxBusy} onSave={(terms) => saveMeetingTranscription({ meeting_glossary: terms })} />
+              )}
             </Group>
           )}
 

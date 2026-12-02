@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,26 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
         for flag in ("--hub-url", "--database-url", "--persona-home"):
             with self.subTest(flag=flag), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 drill.parse_args([flag, "unused"])
+
+    def test_regressions_can_run_individually(self):
+        for scenario in ("legacy-backup", "plain-packages", "dev-confirm-restart"):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(drill.parse_args(["--scenario", scenario]).scenario, scenario)
+
+    def test_web_cleanup_blocker_releases_detached_directory_after_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            web = Path(directory) / "web"
+            child = web / "assets"
+            child.mkdir(parents=True)
+            child.chmod(0o750)
+            (child / "index").touch()
+            detached = web.with_name("web-previous")
+            with self.assertRaises(drill.DrillError), drill.block_web_cleanup(child):
+                self.assertEqual(stat.S_IMODE(child.stat().st_mode), 0)
+                web.rename(detached)
+                raise drill.DrillError("interrupted")
+            self.assertEqual(stat.S_IMODE((detached / child.name).stat().st_mode), 0o750)
+            self.assertTrue((detached / child.name / "index").is_file())
 
     def test_report_and_cleanup_on_success_failure_and_interrupt(self):
         for error in (None, drill.DrillError("failed fixture"), TimeoutError(), KeyboardInterrupt()):

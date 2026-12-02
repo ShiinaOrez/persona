@@ -88,6 +88,10 @@ internal val IntervalRange = 5..7 * 24 * 60
 internal const val BypassMode = "bypassPermissions"
 internal val TaskPermissionModes = listOf("", "acceptEdits", "plan", "auto", BypassMode)
 
+/** Default "Push when done" for a newly created task: recurring tasks notify only on alert, one-offs push every run. */
+internal fun defaultNewTaskPush(repeat: TaskRepeat): String =
+    if (repeat == TaskRepeat.Once) "" else ScheduledTask.PUSH_ASKED
+
 /**
  * The fields a person edits (iOS AssistantTaskEditor). Everything else on a task belongs to the hub and is never
  * changed here. [continues] is "Continue the original chat": runs go into the conversation the task came from. [push] is "Push when done"
@@ -104,7 +108,7 @@ internal data class TaskDraft(
     val enabled: Boolean = true,
     val continues: Boolean = false,
     val permissionMode: String = "",
-    val push: String = "",
+    val push: String = defaultNewTaskPush(repeat),
     val inbox: String = "",
     val cron: String = "",
 ) {
@@ -141,13 +145,16 @@ internal data class TaskDraft(
     /** Same schedule and words, ignoring surrounding spaces, "9:00" against "09:00" and how "every day" is spelled. */
     fun sameAs(other: TaskDraft) = key() == other.key()
 
-    /** Switching to "Once" picks the next full hour an hour from now; to "Every", half an hour; to "Cron", weekdays at 09:00. */
-    fun repeating(next: TaskRepeat, now: Instant, zone: ZoneId): TaskDraft = copy(
+    /**
+     * Switching to "Once" picks the next full hour an hour from now; to "Every", half an hour; to "Cron", weekdays at 09:00.
+     * When [followPushDefault] is true (a new task whose push choice hasn't been touched yet), push tracks [defaultNewTaskPush].
+     */
+    fun repeating(next: TaskRepeat, now: Instant, zone: ZoneId, followPushDefault: Boolean = false): TaskDraft = copy(
         repeat = next,
         at = if (next == TaskRepeat.Once && (at == null || at.isBefore(now))) nextHour(now, zone) else at,
         everyMinutes = if (next == TaskRepeat.Interval && everyMinutes !in IntervalRange) DefaultInterval else everyMinutes,
         cron = if (next == TaskRepeat.Cron && cron.isBlank()) DefaultCronExpression else cron,
-    )
+    ).let { if (followPushDefault) it.pushing(defaultNewTaskPush(next)) else it }
 }
 
 /** The start of the hour an hour from [now]. */
@@ -177,8 +184,10 @@ internal fun ScheduledTask.draft() = TaskDraft(
 )
 
 /**
- * [draft] written onto the task; turning "Continue the original chat" off clears the conversation (the hub only lets it be cleared). A
- * task that never had "Push when done" keeps it unset while it pushes every run, so a hub without it is never sent one.
+ * [draft] written onto the task; turning "Continue the original chat" off clears the conversation (the hub only lets it be cleared).
+ * On creation (`id.isBlank()`), recurring tasks always send `push` (including explicit `""` so Every Run overrides the hub's
+ * `"asked"` default), while one-offs omit `""`. On an existing task that never had "Push when done", `push` stays unset while it
+ * pushes every run, so a hub without `task_push` is never sent one.
  */
 internal fun ScheduledTask.applying(draft: TaskDraft): ScheduledTask = draft.normalized().let {
     copy(
@@ -187,7 +196,10 @@ internal fun ScheduledTask.applying(draft: TaskDraft): ScheduledTask = draft.nor
         time = it.time.takeIf { _ -> it.repeat == TaskRepeat.Daily }, weekdays = if (it.repeat == TaskRepeat.Daily) it.weekdays else emptyList(),
         everyMinutes = if (it.repeat == TaskRepeat.Interval) it.everyMinutes else 0, enabled = it.enabled,
         sessionId = sessionId.takeIf { _ -> it.continues && !it.pushesOnlyAsked }, permissionMode = it.permissionMode.ifBlank { null },
-        push = it.push.takeIf { p -> p.isNotEmpty() || push != null },
+        push = it.push.takeIf { p ->
+            if (id.isBlank()) it.repeat != TaskRepeat.Once || p.isNotEmpty()
+            else p.isNotEmpty() || push != null
+        },
         inbox = it.inbox.takeIf { p -> p.isNotEmpty() || inbox != null },
         cron = when {
             it.repeat == TaskRepeat.Cron -> it.cron
@@ -215,8 +227,11 @@ internal fun ScheduledTask.patched(from: TaskDraft, to: TaskDraft): ScheduledTas
         inbox = pick { it.inbox },
         cron = if (ruleChanged) after.cron else pick { it.cron },
     ))
-    // Unlike the other task fields, the hub's contract is to send inbox only when this edit changed it.
-    return patched.copy(inbox = patched.inbox.takeIf { before.inbox != after.inbox })
+    // Unlike the other task fields, the hub's contract is to send push and inbox only when this edit changed them.
+    return patched.copy(
+        push = after.push.takeIf { before.push != after.push },
+        inbox = patched.inbox.takeIf { before.inbox != after.inbox },
+    )
 }
 
 /** One edit to a task, written with its own request. */
@@ -236,8 +251,11 @@ internal sealed interface TaskChange {
             val wanted = current.patched(from, to)
             val expected = wanted.draft()
             val actual = current.draft()
-            // Null omits an unchanged inbox in the request, so the value the hub kept cannot contradict this edit.
-            expected.copy(inbox = actual.inbox.takeIf { wanted.inbox == null } ?: expected.inbox).sameAs(actual)
+            // Null omits an unchanged push/inbox in the request, so the value the hub kept cannot contradict this edit.
+            expected.copy(
+                push = actual.push.takeIf { wanted.push == null } ?: expected.push,
+                inbox = actual.inbox.takeIf { wanted.inbox == null } ?: expected.inbox,
+            ).sameAs(actual)
         } == true
     }
 
@@ -420,7 +438,7 @@ internal class ProactiveStore(
                         val latest = attempt { api.tasks() }.getOrNull()
                             ?.also { list -> mutable.update { it.copy(tasks = Loadable(list), readAt = clock()) } }
                         val base = (latest ?: mutable.value.tasks.value)?.firstOrNull { it.id == change.id } ?: throw TaskGoneException()
-                        val next = if (change is TaskChange.Toggle) base.copy(enabled = change.enabled, inbox = null)
+                        val next = if (change is TaskChange.Toggle) base.copy(enabled = change.enabled, push = null, inbox = null)
                             else (change as TaskChange.Edit).let { base.patched(it.from, it.to) }
                         api.saveTask(next).also(::put)
                     }

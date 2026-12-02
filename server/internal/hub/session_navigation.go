@@ -138,6 +138,7 @@ func (h *Hub) sessionItemsWindow(ctx context.Context, w http.ResponseWriter, r *
 		writeErr(w, http.StatusNotFound, i18n.Err("chat-navigation.target_missing"))
 		return
 	}
+	h.noteInlineViewPage(m.cfg.ID, string(p.SessionID), out.Items, out.History, out.MoreAfter || p.BeforeSeq > 0)
 	lang := h.requestLang(r)
 	out.Items = clientItemsCompat(lang, h.requestWants(r, featureCardRing), h.requestWants(r, featureMarkdownCloseout), h.requestWants(r, proto.FeatureToolViews), localizedItems(lang, h.withInjected(out.Items)))
 	h.ttft.annotate(m.cfg.ID, string(p.SessionID), out.Items, false)

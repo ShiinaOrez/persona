@@ -260,6 +260,12 @@ const (
 	// the hub's clock and the user's time zone. The Lark bot's nudges (#6084) wait for it to turn false.
 	NotifyQuietGet = "notify.quiet"
 
+	// AppDevices is the hub's signed-in devices: DevicesDescribeMethod (DevicesDescribe → DevicesDescribed) names the
+	// owner's devices by their credential ids, so a call going on now says which device it is on (#21320). An older hub
+	// has no such method: the device goes by its id alone.
+	AppDevices            = "devices"
+	DevicesDescribeMethod = "devices.describe"
+
 	// AppTool: {name, arguments, machine_id, session_id, call_id?} → proto.ToolResult, one of the assistant's tools that
 	// is the app's to run (persona_settings).
 	AppTool = "app.tool"

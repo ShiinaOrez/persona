@@ -37,7 +37,11 @@ from server_test_env import PROXY_VARIABLES, clean_environment
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 FIXTURE = HERE / "testdata/upgrade_cutover_drill"
-SCENARIOS = ("normal", "controlled", "pre-commit-rollback", "post-commit-restore")
+WEBDEV_HELPER = Path("server/internal/update/webdev.py")
+# The parent of #19911, before personad could fence writes by database generation.
+LEGACY_REVISION = "32c1e23dd28bfcb3558960190800c81f199568cf"
+SCENARIOS = ("normal", "controlled", "pre-commit-rollback", "post-commit-restore",
+             "legacy-backup", "plain-packages", "dev-confirm-restart")
 DATABASES = {"hub": "hub", "hub_manager": "manager", "external": "manager"}
 POLICY = {"format": 1, "hub_from_generation": 1, "manager_from_generation": 1,
           "config": [{"path": "token", "warning": True}]}
@@ -54,7 +58,7 @@ def parse_args(argv):
     parser.add_argument("--scenario", choices=("all", *SCENARIOS), default="all")
     parser.add_argument("--from-bin", type=Path, help="trusted predecessor personad release binary")
     parser.add_argument("--to-bin", type=Path,
-                        help="trusted candidate for the selected scenario (controlled candidate for all)")
+                        help="trusted candidate for the selected scenario (controlled release candidate for all)")
     parser.add_argument("--keep-on-fail", action="store_true", help="keep private sandbox files after a failed run")
     return parser.parse_args(argv)
 
@@ -82,6 +86,19 @@ def require(condition, label):
 def check(condition, label):
     require(condition, label)
     emit(assertion=label, status="PASS")
+
+
+@contextmanager
+def block_web_cleanup(directory):
+    mode = stat.S_IMODE(directory.stat().st_mode)
+    # The installer renames the Web directory, so keep a handle to restore access.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fchmod(fd, 0)
+        yield
+    finally:
+        os.fchmod(fd, mode)
+        os.close(fd)
 
 
 def stop_process(process):
@@ -197,8 +214,15 @@ def prepare(root, args, scenarios):
     # Resolve build caches before moving HOME. Only the compiler uses those
     # paths and the caller's network route for fetching Go dependencies.
     env.update({key: value for key, value in host.items() if key.upper() in PROXY_VARIABLES})
-    def run(name, argv, **kwargs):
-        return command(argv, root / (name + ".log"), cwd=ROOT / "server", env=env, **kwargs)
+
+    def run(name, argv, *, cwd=ROOT / "server", **kwargs):
+        return command(argv, root / (name + ".log"), cwd=cwd, env=env, **kwargs)
+
+    def build_binary(kind, build, *, cwd=ROOT / "server", extra=()):
+        flags = " ".join(["-s -w -X main.channel=release",
+                          *(f"-X main.{key}={value}" for key, value in build.items())])
+        run("build-" + kind, ["go", "build", "-trimpath", *extra, "-ldflags", flags,
+                             "-o", root / kind, "./cmd/personad"], cwd=cwd, timeout=600)
 
     caches = json.loads(run("go-env", ["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH"], capture=True))
     build_home = root / "build-home"
@@ -214,22 +238,36 @@ def prepare(root, args, scenarios):
     variants = {"old": build_metadata("v0.0.1", 200001010000, commit)}
     if "normal" in scenarios:
         variants["normal"] = build_metadata("v0.0.2", 209901010000, commit)
-    if any(scenario != "normal" for scenario in scenarios):
+    if any(scenario not in ("normal", "dev-confirm-restart") for scenario in scenarios):
         variants["controlled"] = build_metadata("v0.0.2", 209901010000, commit)
+    if "dev-confirm-restart" in scenarios:
+        number = 209901010001
+        variants["development"] = build_metadata(f"web-dev-{commit[:12]}-{number}", number, commit)
+        shutil.copyfile(ROOT / WEBDEV_HELPER, root / "webdev.py")
+    policy_overlay = None
     for kind, build in variants.items():
         with timing("prepare_binary", binary=kind):
-            destination = root / kind
             source = supplied.get("from" if kind == "old" else "to")
-            if source and (kind != "normal" or args.scenario == "normal"):
-                copy_program(source[0], destination)
+            if source and (kind in ("old", "controlled") or args.scenario != "all"):
+                copy_program(source[0], root / kind)
                 variants[kind] = source[1]
             else:
-                flags = " ".join(["-s -w -X main.channel=release",
-                                  *(f"-X main.{key}={value}" for key, value in build.items())])
-                extra = ["-overlay", overlay(root)] if kind == "controlled" else []
-                run("build-" + kind, ["go", "build", "-trimpath", *extra,
-                                      "-ldflags", flags, "-o", destination, "./cmd/personad"], timeout=600)
-    if "controlled" in variants:
+                extra = []
+                if kind in ("controlled", "development"):
+                    policy_overlay = policy_overlay or overlay(root)
+                    extra = ["-overlay", policy_overlay]
+                build_binary(kind, build, extra=extra)
+    if "legacy-backup" in scenarios:
+        variants["legacy"] = build_metadata("v0.0.0", 199901010000, LEGACY_REVISION)
+        with timing("prepare_binary", binary="legacy"), tempfile.TemporaryDirectory(dir=root) as temporary:
+            source = Path(temporary)
+            archive = source / "source.tar"
+            run("archive-legacy", ["git", "-C", ROOT, "archive", "--output", archive, LEGACY_REVISION,
+                                   "server", "sdk/go"], timeout=120)
+            run("extract-legacy", ["tar", "-xf", archive], cwd=source, timeout=120)
+            build_binary("legacy", variants["legacy"], cwd=source / "server")
+            shutil.copyfile(source / WEBDEV_HELPER, root / "legacy-webdev.py")
+    if any(scenario in ("controlled", "plain-packages") for scenario in scenarios):
         run("build-ws-observer", ["go", "build", "-trimpath", "-buildvcs=false", "-o", root / "watch",
                                   FIXTURE / "watch.go"], timeout=120)
     pg_bin = Path(run("pg-config", ["pg_config", "--bindir"], capture=True).strip()).resolve()
@@ -243,7 +281,7 @@ def namespace(root, scenario):
     # The caller's home, service sockets and network routes are unreachable.
     command = ["bwrap", "--unshare-user", "--unshare-net", "--unshare-pid", "--unshare-ipc",
                "--unshare-uts", "--hostname", "upgrade-drill", "--die-with-parent", "--new-session"]
-    for path in ("/usr", "/bin", "/lib", "/lib64"):
+    for path in ("/usr", "/bin", "/sbin", "/lib", "/lib64"):
         if Path(path).is_dir():
             command.extend(["--ro-bind", path, path])
     return [*command, "--proc", "/proc", "--dev", "/dev", "--dir", "/run",
@@ -259,6 +297,10 @@ def execute(root, args):
     (root / "etc").mkdir()
     (root / "etc/passwd").write_text(f"drill:x:{os.getuid()}:{os.getgid()}:Upgrade drill:{root}:/bin/sh\n")
     (root / "etc/group").write_text(f"drill:x:{os.getgid()}:\n")
+    # The Web backup helper discovers libpq through the system library cache.
+    library_cache = Path("/etc/ld.so.cache")
+    if library_cache.is_file():
+        shutil.copyfile(library_cache, root / "etc/ld.so.cache")
     with timing("build"):
         prepare(root, args, scenarios)
     for scenario in scenarios:
@@ -318,8 +360,10 @@ class Lab:
     def __init__(self, root, directory, scenario, source, *, external_fault=False):
         self.root, self.directory, self.scenario, self.source = root, directory, scenario, source
         self.builds = read_json(root / "builds.json")
-        self.controlled = scenario != "normal"
-        self.candidate = "controlled" if self.controlled else "normal"
+        self.candidate = {"normal": "normal", "dev-confirm-restart": "development"}.get(scenario, "controlled")
+        self.controlled = self.candidate != "normal"
+        self.publisher_packages = scenario in ("controlled", "pre-commit-rollback", "post-commit-restore")
+        self.platform = {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]
         self.pg_bin = Path(self.builds["pg_bin"])
         self.password, self.token = secrets.token_hex(24), secrets.token_hex(24)
         self.home = directory / "hub"
@@ -327,6 +371,10 @@ class Lab:
         self.hub_bin = self.home / "bin/personad"
         self.manager_bin = self.manager / "bin/personad"
         self.node_bin = directory / "node/personad"
+        self.packages = self.hub_bin.parent / "nodes"
+        self.attempt = self.home / "controlled-upgrade/attempt.json"
+        self.pending = self.home / "update/pending.json"
+        self.adopting = self.home / "update/development/adopting.json"
         self.dumps = directory / "dumps.log"
         self.health_port = free_port()
         self.pg_port = free_port()
@@ -428,11 +476,12 @@ class Lab:
         # The local stdio relay reaches the resident socket, using a separate
         # executable so the Hub's exclusive-program cutover check can pass.
         (self.hub_bin.parent / "persona-node").symlink_to(self.node_bin)
-        if self.controlled:
+        if self.publisher_packages:
             empty = self.directory / "packages/previous"
             empty.mkdir(parents=True)
-            self.packages = self.hub_bin.parent / "nodes"
             self.packages.symlink_to(empty)
+        else:
+            self.packages.mkdir()
         (self.home / "secret.key").write_bytes(secrets.token_bytes(32))
         pwfile = self.directory / "pg-password"
         pwfile.write_text(self.password + "\n")
@@ -473,7 +522,7 @@ class Lab:
             self.sql(database, f"INSERT INTO upgrade_drill_entries VALUES (1, '{database}-first')")
 
     def release(self, directory):
-        name = {"x86_64": "linux-amd64", "aarch64": "linux-arm64"}[platform.machine()]
+        name = self.platform
         binary = self.root / self.candidate
         filename = "personad-" + name + ".gz"
         archive = directory / filename
@@ -491,7 +540,7 @@ class Lab:
         version.mkdir()
         os.link(archive, version / filename)
         os.link(directory / "latest.json", version / "manifest.json")
-        if self.controlled:
+        if self.publisher_packages:
             # The existing private publisher path retains the complete
             # release manifest, including the Manager's cutover declaration.
             self.published = self.directory / "packages/candidate"
@@ -516,10 +565,52 @@ class Lab:
         else:
             check(not response.get("upgrade"), "local release has no controlled declaration")
 
-    def update(self):
+    def seed_last_rows(self):
         for database in DATABASES:
             self.sql(database, f"INSERT INTO upgrade_drill_entries VALUES (2, '{database}-last') ON CONFLICT DO NOTHING")
+
+    def update(self):
+        self.seed_last_rows()
         self.api(UPDATE, {"now": True})
+
+    def save_program_backup(self, role, build):
+        # The real snapshot helper captures a stopped, disposable installation.
+        # Applying it later must consume only the program, never this database.
+        runtime = self.directory / "saved-install"
+        runtime.mkdir()
+        self.sql("postgres", "CREATE DATABASE saved_install")
+        write_json(runtime / "hub.json", {"database_url": self.dsn("saved_install")})
+        store = self.home / "update/development-backups"
+        result = self.directory / "saved-backup.json"
+        request = {
+            "operation": "backup", "result": str(result), "runtime": str(runtime),
+            "config": {"backup": {"builtin": True, "directory": str(store)}},
+            "candidate": {"commit": self.old["commit"]}, "platform": self.platform,
+            "executables": {"personad": str(self.root / role)},
+            "from_version": build["version"], "from_commit": build["commit"], "from_build": build["build"],
+        }
+        helper = "legacy-webdev.py" if role == "legacy" else "webdev.py"
+        if role == "development":
+            request["from_hub_preflight"] = POLICY
+        request_path = self.directory / "snapshot-request.json"
+        write_json(request_path, request)
+        with request_path.open("rb") as source:
+            process = start([sys.executable, self.root / helper], self.directory / "make-backup.log",
+                            cwd=self.directory, env=self.env, stdin=source)
+            require(finish_command(process, 30) == 0, "saved program backup creation succeeded")
+        backup_id = read_json(result)["id"]
+        manifest = read_json(store / backup_id / "manifest.json")
+        require(manifest["programs"]["personad"]["sha256"] == digest(self.root / role),
+                "saved program checksum matches the built binary")
+        if role == "legacy":
+            check("hub_preflight" not in manifest, "the historical snapshot helper saved a program without a declaration")
+        return backup_id
+
+    def apply_backup(self, backup_id):
+        self.api(UPDATE + "/settings", {"source": "web-dev", "auto": False}, method="PUT")
+        versions = self.api(UPDATE + "/backups")["backups"]
+        require(any(version["id"] == backup_id for version in versions), "saved version listed by Web development")
+        self.api(UPDATE + "/backups/" + backup_id + "/apply", method="POST")
 
     def snapshots(self, home):
         return sorted((home / "controlled-upgrade/backups").glob("snapshot-*/manifest.json"))
@@ -621,7 +712,7 @@ class Lab:
 
     def rollback_ready(self):
         old_digest = digest(self.root / "old")
-        return digest(self.hub_bin) == old_digest and not (self.home / "update/pending.json").exists()
+        return digest(self.hub_bin) == old_digest and not self.pending.exists()
 
     def normal(self):
         # Make the ordinary standby fail before accepting traffic. The active
@@ -650,8 +741,25 @@ class Lab:
         self.watch()
         self.check_release()
         self.update()
-        self.activate_packages()
+        if self.publisher_packages:
+            self.activate_packages()
+        else:
+            wait("confirmed Hub package index", lambda: self.hub_ready(self.new))
+            index = read_json(self.packages / "package-manifest.json")
+            check(self.packages.is_dir() and not self.packages.is_symlink()
+                  and index.get("hub_preflight") == POLICY and index["build"] == self.new["build"],
+                  "PublishPackages preserved the preflight declaration in the rebuilt plain-directory index")
         self.connected(self.new, self.new)
+        if not self.publisher_packages:
+            manager_update = self.manager / "update/development-manager"
+            wait("standalone Manager cutover resolved",
+                 lambda: read_json(self.manager / "controlled-upgrade/attempt.json")["phase"] == "resolved")
+            current = read_json(manager_update / "state.json")["current"]
+            check(current["from_generation"] == POLICY["manager_from_generation"]
+                  and index["build"] == current["target"]["build"] == self.new["build"]
+                  and index["files"][self.platform]["binary_sha256"] == current["sha256"]
+                  == digest(manager_update / self.new["version"] / "persona-manager"),
+                  "standalone Manager promoted the indexed program with its declared predecessor generation")
         self.verify_archive(self.home, ("hub", "hub_manager"))
         self.verify_archive(self.manager, ("external",))
         self.verify_dumps(DATABASES)
@@ -663,6 +771,88 @@ class Lab:
         emit(assertion="private exact backups preceded may_commit and single-transaction splits in all three databases",
              status="PASS")
         self.verify_public_status()
+
+    def legacy_backup(self, *, advanced):
+        if advanced:
+            self.check_release()
+            self.update()
+            wait("resolved controlled Hub upgrade", lambda: self.hub_ready(self.new))
+            resolved = read_json(self.attempt)
+            require(resolved["phase"] == "resolved", "cutover resolved before the legacy restore")
+            for database in ("hub", "hub_manager"):
+                self.verify_data(database, migrated=True)
+        else:
+            self.seed_last_rows()
+        legacy = self.identity("legacy")
+        backup_id = self.save_program_backup("legacy", legacy)
+        installed = self.hub_bin.stat()
+        self.apply_backup(backup_id)
+        if advanced:
+            def failed():
+                status = self.api(UPDATE)
+                return status if status["state"] == "failed" else None
+
+            status = wait("legacy restore rejected by the running installer", failed)
+            findings = status["upgrade"]["checks"]
+            affected = {part for finding in findings
+                        if (finding["category"], finding["severity"], finding["code"])
+                        == ("db", "blocking", "database_incompatible") for part in finding["affected"]}
+            check(affected == {"hub_database", "manager_database"}
+                  and os.path.samestat(installed, self.hub_bin.stat())
+                  and digest(self.hub_bin) == digest(self.root / self.candidate)
+                  and read_json(self.attempt) == resolved and not self.pending.exists()
+                  and not self.adopting.exists() and self.hub_ready(self.new),
+                  "generation 2 refused the historical backup before any program replacement")
+        else:
+            wait("generation 1 Web backup confirmation", lambda: self.hub_ready(legacy) and not self.adopting.exists())
+            check(digest(self.hub_bin) == digest(self.root / "legacy")
+                  and not self.pending.exists() and not self.attempt.exists(),
+                  "generation 1 applied and served the same historical program through Web development")
+        for database in ("hub", "hub_manager"):
+            self.verify_data(database, migrated=advanced)
+
+    def dev_confirm_restart(self):
+        self.seed_last_rows()
+        backup_id = self.save_program_backup("development", self.new)
+        blocker = self.home / "web/assets"
+        blocker.mkdir(parents=True)
+        (blocker / "drill").touch()
+        hub_log = self.directory / "hub.log"
+
+        def slot_pid():
+            return int(re.findall(r"hub edge: slot [ab] started .* pid (\d+)\)", hub_log.read_text())[-1])
+
+        def history():
+            return [item for item in self.api(UPDATE + "/history")["history"] if item["to_build"] == self.new["build"]]
+
+        with block_web_cleanup(blocker):
+            self.apply_backup(backup_id)
+            wait("post-Resolve Web cleanup", lambda: "update: confirmation Web cleanup:" in hub_log.read_text())
+            resolved = read_json(self.attempt)
+            receipt = read_json(self.adopting)
+            previous_web = Path(receipt["web_prev"])
+            confirmed = history()
+            installed = self.hub_bin.stat()
+            check(resolved["phase"] == "resolved" and resolved["attempt_id"] == receipt["controlled_attempt"]
+                  and receipt["install_complete"] and not self.pending.exists()
+                  and previous_web.is_dir() and digest(self.hub_bin.with_suffix(".prev")) == digest(self.root / "old")
+                  and [(item["source"], item["result"]) for item in confirmed] == [("web-dev", "updated")],
+                  "Web confirmation resolved the cutover and recorded success before cleanup was interrupted")
+            pid = slot_pid()
+
+        # The finalizer returned after the blocked removal. The Edge now has to
+        # restart the candidate with its resolved adoption receipt still present.
+        os.killpg(pid, signal.SIGKILL)
+        wait("restarted candidate completed Web cleanup",
+             lambda: slot_pid() != pid and not self.adopting.exists() and self.hub_ready(self.new))
+        wait("restarted built-in Manager", lambda: self.manager_ready("assistant", self.new))
+        for database in ("hub", "hub_manager"):
+            self.verify_data(database, migrated=True)
+        check(os.path.samestat(installed, self.hub_bin.stat())
+              and digest(self.hub_bin) == digest(self.root / self.candidate)
+              and read_json(self.attempt) == resolved and history() == confirmed
+              and not previous_web.exists() and not (self.home / "web").exists() and not self.pending.exists(),
+              "restart finished Web cleanup without reinstalling the predecessor or duplicating history")
 
     def precommit(self):
         self.check_release()
@@ -750,24 +940,33 @@ class Lab:
         self.verify_data("external", migrated=False)
 
 
-def run_case(root, scenario, *, external_fault=False):
-    directory = root / ("case-" + scenario + ("-external" if external_fault else ""))
+def run_case(root, scenario, variant):
+    directory = root / "-".join(filter(None, ("case", scenario, variant)))
     directory.mkdir()
     releases = directory / "release"
     releases.mkdir()
+    labels = {"scenario": scenario}
+    if variant:
+        labels["variant"] = variant
+    external_fault = variant == "external"
     with publish(releases) as url, Lab(root, directory, scenario, url, external_fault=external_fault) as lab:
-        with timing("start_fleet", scenario=scenario, external_fault=external_fault):
+        with timing("start_fleet", **labels):
             lab.boot()
-            lab.release(releases)
-        with timing("cutover", scenario=scenario, external_fault=external_fault):
+            if scenario != "dev-confirm-restart":
+                lab.release(releases)
+        with timing("cutover", **labels):
             if scenario == "normal":
                 lab.normal()
-            elif scenario == "controlled":
+            elif scenario in ("controlled", "plain-packages"):
                 lab.forward()
             elif scenario == "pre-commit-rollback":
                 lab.precommit()
-            else:
+            elif scenario == "post-commit-restore":
                 lab.postcommit(external_fault=external_fault)
+            elif scenario == "legacy-backup":
+                lab.legacy_backup(advanced=variant == "generation-2")
+            else:
+                lab.dev_confirm_restart()
 
 
 def main(args):
@@ -797,9 +996,9 @@ def sandbox_main():
     os.umask(0o077)
     root, scenario = Path(sys.argv[1]), sys.argv[2]
     try:
-        run_case(root, scenario)
-        if scenario == "post-commit-restore":
-            run_case(root, scenario, external_fault=True)
+        variants = {"post-commit-restore": ("hub", "external"), "legacy-backup": ("generation-1", "generation-2")}
+        for variant in variants.get(scenario, ("",)):
+            run_case(root, scenario, variant)
     except DrillError as failure:
         emit(phase="assertion", status="FAIL", reason=str(failure))
         raise

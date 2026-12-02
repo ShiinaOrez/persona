@@ -286,6 +286,17 @@ function isUserMessage(i: Item) {
   return i.role === "user" && (i.kind === "text" || (i.kind === "image" && !i.tool_use_id));
 }
 
+/** A runtime can replay one accepted input under a new transcript record. Keep its latest record for display,
+ *  without deleting the earlier work or treating equal words from distinct sends as the same input. All blocks
+ *  of a record stay together; a queued record may also contain separate sends with their own client IDs. */
+function withoutReplayedInputs(items: Item[]): Item[] {
+  const records = new Map<string, string>();
+  for (const it of items) {
+    if (isUserMessage(it) && it.client_msg_id && !injectedOf(it)) records.set(it.client_msg_id, it.id.split("#")[0]);
+  }
+  return items.filter((it) => !isUserMessage(it) || !it.client_msg_id || injectedOf(it) || records.get(it.client_msg_id) === it.id.split("#")[0]);
+}
+
 export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Segment[] {
   const attached = attachedAgentNotices(items);
   const out: Segment[] = [];
@@ -299,7 +310,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
     return s;
   };
 
-  for (const it of items) {
+  for (const it of withoutReplayedInputs(items)) {
     if (attached.has(it.id)) continue; // what its subagent used: chatLines counts it where it was launched
     const entry = it.id.split("#")[0];
     if (viewFeedbackOnly(it)) continue;
@@ -1081,7 +1092,7 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
 /** The chat as lines (iOS ChatLines.lines): exchanges, the notices that opened or closed them, recaps, API errors as cards. */
 export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[] {
   const attached = attachedAgentNotices(items);
-  const feed = items.filter((i) => !attached.has(i.id));
+  const feed = withoutReplayedInputs(items).filter((i) => !attached.has(i.id));
   const background = opts.background === true;
   const blocks = buildBlocks(foldCompactions(feed), background);
   const source = feed.at(-1);

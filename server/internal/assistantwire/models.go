@@ -223,6 +223,7 @@ var modelRoutes = []string{
 	"POST /api/v1/launchers/{name}/refresh-key", // ask a key's provider extension again (launcher_secrets.go)
 	"GET /api/v1/launchers/health",
 	"POST /api/v1/launchers/health/check",
+	"POST /api/v1/launchers/health/quota/check",
 	"POST /api/v1/launchers/{name}/restore",
 	"GET /api/v1/launchers/{name}/uses", // what still names it, for the hide confirmation (#4661)
 	"GET /api/v1/launchers/{name}/quota",

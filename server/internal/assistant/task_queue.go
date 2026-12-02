@@ -299,14 +299,25 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 		s.logf("task %s: admission queue: fail: %v", pt.TodoID, err)
 		return
 	}
+	var failedPlacement *placement
 	if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) {
 		t.Queue = nil
 		t.Error = reason
+		if t.Placement != nil {
+			cp := *t.Placement
+			cp.Candidates = t.Placement.cloneCandidates()
+			cp.markFailed(firstNonEmpty(t.Machine, cp.Target), reason)
+			t.Placement = &cp
+			failedPlacement = t.Placement
+		}
 		if remedied && t.Start != nil {
 			t.Start.State, t.Start.Pane, t.Start.At = remedyFailed, "", time.Now().UTC()
 		}
 	}); err != nil {
 		s.logf("plan %s: task %d's queue timeout: %v", p.ID, i, err)
+	}
+	if failedPlacement != nil {
+		s.savePlacement(ctx, failedPlacement)
 	}
 	s.tasks.mu.Lock()
 	s.tasks.receipted[pt.TodoID] = time.Now()

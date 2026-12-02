@@ -256,6 +256,7 @@ func (s *Service) retitleTodo(ctx context.Context, id, from, to string) (Todo, b
 	t, doneKeys, ok := s.setTodoRow(id, row, still)
 	s.todos.writing.Unlock()
 	if ok {
+		s.categoryAfterTodoWrite(ctx, id)
 		s.todoRowSet(ctx, doneKeys)
 	}
 	return t, ok, nil

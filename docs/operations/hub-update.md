@@ -355,10 +355,17 @@ the package source when the assistant reports whether it used a Hub package or a
 #### Development recovery
 
 Build, backup and known adoption failures leave the running build unchanged or restore it
-through the existing transaction. A migration/startup failure uses the existing binary rollback;
-**it never automatically overwrites databases with a snapshot**. Database migrations may require
-the following operator recovery. **Apply backup** is program-only and does not perform this data
-recovery procedure; use the offline procedure only when data recovery is actually intended.
+through the existing transaction. A stopped cutover past `may_commit` may need the offline data
+recovery below. Restoring database snapshots is an offline operator action. **Apply backup** restores
+programs only and checks the live database generations before replacing them. After a Hub or
+built-in Manager database advances beyond generation 1,
+the installer refuses a saved program with no preflight declaration, even after the cutover is
+resolved. Generation 1 still accepts ordinary program restores.
+
+If confirmation stops after the cutover resolves, keep
+`update/development/adopting.json`. The installed candidate uses that receipt to resume
+package publication, history recording and detached Web cleanup. Serving continues on the
+confirmed build.
 
 1. Disable development automation. Stop every data writer and the Hub through their original
    service controls (including its socket/edge), and preserve the failed attempt's markers/logs.
@@ -1072,11 +1079,12 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
 2. **Verify**:
    - Continue only if both sha256 values match the manifest; otherwise delete the download and report an error, leaving the current binary untouched;
    - After decompression, run `<new> version` once; it must report the manifest's version and the `release` channel.
-3. **Prepare**:
-   - Put node binaries in `~/.persona/bin/nodes/`: publicly installed hubs can now **Redeploy** too;
-   - Write `~/.persona/update/pending.json`: from/to versions, previous version's path, start time, machines online before restart, startup count.
-   - This is the only exception to "all server state goes into Postgres": rollback must work even when the new version cannot connect to the database or cannot start at all, so the marker sits beside the binary and is deleted when the update ends.
-     Update history and bad versions still go into Postgres.
+3. **Prepare** the installation.
+   - Stage verified node binaries under `~/.persona/update/<build>/`. On confirmation, a plain `bin/nodes/` directory
+     receives a package index with the new build and its preflight declaration, which standalone Managers read when following the Hub.
+   - Before replacing any program on an ordinary release, save the preimages for every swapped program and sync
+     `~/.persona/update/pending.json`. The installer marks the installation complete after all replacements. A restart
+     before that point uses the saved preimages to recover the previous program set. Update history and bad versions live in Postgres.
 4. **Wait for idle** (check every 30 seconds; also do not restart while redeploying a machine): automatic and manual are the same: **restart only when the assistant and every Agent are idle**, with no time-of-day restriction (user, 2026-11-02).
    - Idle = no session working or waiting for the user's answer (both assistant chats and Agents in herdr count). If they never become idle, never install; keep the download ready.
    - A chat that waits only on the assistant's `ask_user` cards asked without waiting (`wait: false`, or a question that let go of its turn) is idle for this: no turn waits on them and they outlive a restart, so a card that is up for two hours does not hold the update (`hub/selfupdate_install.go` `updateBusy`, #7392; `docs/assistant/assistant.md`, "Asking without holding the turn"). A running turn, a blocked terminal, any other card of that chat, or a card the hub was not shown still holds it.
@@ -1130,7 +1138,7 @@ cutover, the candidate publishes the backup after the previous writers have stop
 
 | Record | Meaning for the installation entry point |
 | --- | --- |
-| No active attempt | Use the ordinary update flow. A resolved record serves as evidence of a previous attempt. |
+| No active attempt | Use the live database generations for admission. A resolved record retains the previous attempt ID. |
 | `prepared` | The switch intent and previous program paths are durable. Claim the rollback before restoring the previous programs. |
 | `quiesced` | The previous Hub finished its shutdown writes and closed its database. The candidate still needs to finish the backup before it can claim commit permission. |
 | `rolling_back` | The same attempt can resume its rollback. Commit permission is fenced out. |
@@ -1144,9 +1152,10 @@ To retire an attempt, first confirm a compatible candidate or the completed pre-
 supervisor instructions. A stale caller presenting a retired attempt ID receives no permission.
 
 `controlled-upgrade/recovery.json` is the private checklist. It holds the backup location, the affected databases,
-the saved program paths and instructions for the operator or their Agent. It is written before the attempt starts so
-that an unreadable attempt can still be diagnosed. If startup is blocked, keep the writers stopped, preserve the two
-files, and verify all affected database generations or restore the complete matching backup before starting a program.
+the saved program paths and instructions for the operator or their Agent. The installer syncs the prepared attempt
+before publishing this checklist. If a restart leaves only the attempt, use it as the authority. If startup is blocked,
+keep the writers stopped, preserve the available records, and verify all affected database generations or restore
+the complete matching backup before starting a program.
 The journal stays on the installation when an upgrade snapshot is restored.
 
 ## 9. Three ways to run
@@ -1262,16 +1271,24 @@ the old Hub's release. A built-in Manager running as a separate service drains o
 at the same journal before opening its database. While clients reconnect, the Hub replays progress with only the
 opaque attempt ID, phase, and percentage.
 
-The Hub confirms its own switch and the built-in Manager's machines independently of standalone Managers.
-Standalone Managers can then obtain the confirmed package and act on their local install journals. Their machines
-can reconnect during that separate trial. See [Standalone Manager controlled updates](../assistant/managers.md#standalone-manager-controlled-updates).
+The Hub confirms the switch once it is listening, its database answers, and the local built-in Manager has connected
+on the new version if one is configured. Node reconnects are recorded separately and can happen later. Standalone
+Managers can then obtain the confirmed package and act on their local install journals.
+See [Standalone Manager controlled updates](../assistant/managers.md#standalone-manager-controlled-updates).
+
+The Edge gives both a hot handoff and a cold controlled start the maintenance window. The candidate checks how
+much time remains after the backup and before it acquires `may_commit`, while program rollback is still available.
+If the confirmation timer expires and the journal refuses rollback, the Edge keeps a healthy committed slot serving
+while confirmation finishes.
 
 The private `controlled-upgrade/backups/` directory retains the three newest complete cutover backups. Each
 snapshot has one custom-format PostgreSQL archive per affected database, the local configuration and key files
 available at the cutover, restricted restore connection files, and a `manifest.json` with versions, database
-identities, generations, and SHA-256 checksums. The backup disk space check uses this directory. The journal
-points to the current snapshot and to the saved previous programs. A later update can replace those program
-preimages, so verify their version before recovery.
+identities, generations, and SHA-256 checksums. A controlled snapshot stops if an affected database has enabled
+PostgreSQL logical subscriptions or active apply workers. Pause those subscriptions and wait for their workers to
+exit before retrying. Under the backup lock, the next attempt removes abandoned `.partial-*` staging directories
+before checking free space. The journal points to the current snapshot and to the saved previous programs.
+A later update can replace those program preimages, so verify their version before recovery.
 
 Before `may_commit`, a failed attempt can restore the previous programs automatically. After `may_commit`, stop
 the Hub, its built-in Manager, and their supervisors and open the local recovery checklist. Verify the selected
@@ -1288,7 +1305,11 @@ and restart of the previous reference processes.
 
 For a PR that introduces a controlled breaking migration unit, run the
 [isolated cutover drill](testing.md#controlled-upgrade-cutover-drill) and include its results in the PR. It
-exercises the full Hub, built-in Manager, standalone Manager and Node topology with disposable data.
+exercises the full Hub, built-in Manager, standalone Manager and Node topology with disposable data. The
+`legacy-backup` scenario needs the pre-#19911 revision in local Git history. It exercises the same historical
+program backup through **Apply backup** against generation 1 and a resolved generation 2. The `plain-packages`
+scenario follows the Hub's rebuilt package index through a standalone Manager's cutover. The
+`dev-confirm-restart` scenario kills the candidate after resolution and verifies completion on restart.
 
 ## 12. API (draft)
 

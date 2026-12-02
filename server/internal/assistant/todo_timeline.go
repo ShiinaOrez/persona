@@ -189,6 +189,29 @@ func (s *Service) readTodoHistory(ctx context.Context, raw json.RawMessage, sess
 	if err := json.Unmarshal(raw, &in.Todo); err != nil {
 		return timeline.Derived{}, nil, err
 	}
+	if in.Todo.Brief != nil && len(in.Todo.Brief.Log) > 0 {
+		var meta struct {
+			Brief *struct {
+				Log []struct {
+					TitleFrom string `json:"title_from,omitempty"`
+					TitleTo   string `json:"title_to,omitempty"`
+				} `json:"log"`
+			} `json:"brief"`
+		}
+		if json.Unmarshal(raw, &meta) == nil && meta.Brief != nil {
+			for i := 0; i < len(in.Todo.Brief.Log) && i < len(meta.Brief.Log); i++ {
+				m := meta.Brief.Log[i]
+				if m.TitleFrom != "" && m.TitleTo != "" {
+					rename := m.TitleFrom + " -> " + m.TitleTo
+					if in.Todo.Brief.Log[i].Change != "" {
+						in.Todo.Brief.Log[i].Change += " (" + rename + ")"
+					} else {
+						in.Todo.Brief.Log[i].Change = rename
+					}
+				}
+			}
+		}
+	}
 	var err error
 	if in.Feed, err = s.todoFeed(ctx, in.Todo.ID, ext); err != nil {
 		return timeline.Derived{}, nil, err

@@ -181,12 +181,12 @@ describe("an agent's row with 「Agent 行显示详情」 (#2430)", () => {
   });
   it("is byte for byte the same as before while the setting is off", () => {
     expect(render(detailed)).toBe(render(session)); // the model and context change nothing
-    expect(render(detailed)).not.toContain("opus 5.5");
+    expect(render(detailed)).not.toContain("Opus 5.5");
   });
   it("adds a second line with folder, model and labelled context used when on", () => {
     setAgentDetails(true);
     const html = render(detailed);
-    expect(html).toContain("opus 5.5");
+    expect(html).toContain("Opus 5.5");
     expect(html).toContain("上下文 39%");
     expect(html).toContain("code");
   });
@@ -211,7 +211,7 @@ describe("an agent's row with 「Agent 行显示详情」 (#2430)", () => {
     setAgentDetails(true);
     const plain = { ...session, cwd: "" };
     expect(render(plain)).not.toContain("flex-col");
-    expect(render(detailed, { showState: false })).not.toContain("opus 5.5");
+    expect(render(detailed, { showState: false })).not.toContain("Opus 5.5");
   });
 });
 

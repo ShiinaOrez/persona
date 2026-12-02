@@ -582,6 +582,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
+  const criterionReview = useStore((s) => s.features.includes("todo_criterion_review"));
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
@@ -704,7 +705,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {decisionPanel}
       {tray && (
         <Suspense fallback={<Loading />}>
-          <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]} expanded={expanded}
+          <LazyAssistantTray tray={tray} id={trayId} label={tray === "verify" && criterionReview ? labels.needs : labels[tray]} expanded={expanded}
             toggleExpanded={() => setExpanded((value) => !value)} openBoard={() => setBoard(true)} close={() => setTray(null)}
             conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
             needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}

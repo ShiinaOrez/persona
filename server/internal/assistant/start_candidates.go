@@ -100,8 +100,8 @@ func (s *Service) availabilityOn(machine string) *launcherAvailability {
 
 // check says whether launcher can start on the machine now, why not, and the agent it runs (configured metadata;
 // "" unknown).
-func (a *launcherAvailability) check(ctx context.Context, launcher string) (available bool, reason, agent string) {
-	status := a.checkQuota(ctx, launcher)
+func (a *launcherAvailability) check(ctx context.Context, launcher string, model ...string) (available bool, reason, agent string) {
+	status := a.checkQuota(ctx, launcher, model...)
 	return status.available, status.reason, status.agent
 }
 
@@ -114,7 +114,7 @@ type launcherAvailabilityResult struct {
 	reset     time.Time
 }
 
-func (a *launcherAvailability) checkQuota(ctx context.Context, launcher string) launcherAvailabilityResult {
+func (a *launcherAvailability) checkQuota(ctx context.Context, launcher string, model ...string) launcherAvailabilityResult {
 	result := launcherAvailabilityResult{label: launcher}
 	if err := a.s.launcherScopeErr(ctx, a.machine, launcher); err != nil {
 		result.reason = err.Error()
@@ -157,16 +157,25 @@ func (a *launcherAvailability) checkQuota(ctx context.Context, launcher string) 
 		result.label = target.DisplayName
 	}
 	result.scope = target.QuotaScope
-	if r, bad := a.s.candidateLauncherHealth(ctx, a.machine, launcher, target.QuotaScope); bad {
+	r, bad := a.s.candidateLauncherHealth(ctx, a.machine, launcher, target.QuotaScope)
+	if !bad && len(model) > 0 {
+		r, bad = a.s.modelQuotaUnavailable(ctx, a.machine, launcher, model[0])
+	}
+	if bad {
 		reason := launcher + " is not available yet"
 		if r.Kind == errKindUsageLimit {
 			reason += " (usage_limit"
 			if note := r.resetNote(); note != "" {
+				if r.agyQuota() {
+					note = "estimated " + note
+				}
 				reason += "; " + note
 			}
 			reason += ")"
 		}
-		result.reset, _ = r.limitReset()
+		if !r.agyQuota() {
+			result.reset, _ = r.limitReset()
+		} // AGY estimates must not drive dispatch decisions.
 		result.reason = reason
 		return result
 	}
@@ -200,7 +209,7 @@ func (p profileCandidateSource) candidates(ctx context.Context, machine string, 
 		if tier.policy() == candidatePolicyOrdered || len(list) <= 1 {
 			var c startCandidate
 			for i, cand := range list {
-				available, reason, agent := avail.check(ctx, cand.Launcher)
+				available, reason, agent := avail.check(ctx, cand.Launcher, cand.Model)
 				if i == 0 || available {
 					c = startCandidate{Name: name, Launcher: cand.Launcher, Agent: agent, Available: available, Reason: reason}
 				}
@@ -214,7 +223,7 @@ func (p profileCandidateSource) candidates(ctx context.Context, machine string, 
 		var first startCandidate
 		var availableList []startCandidate
 		for i, cand := range list {
-			available, reason, agent := avail.check(ctx, cand.Launcher)
+			available, reason, agent := avail.check(ctx, cand.Launcher, cand.Model)
 			row := startCandidate{Name: name, Launcher: cand.Launcher, Agent: agent, Available: available, Reason: reason}
 			if i == 0 {
 				first = row

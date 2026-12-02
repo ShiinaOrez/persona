@@ -21,6 +21,8 @@ import { AssistantSettings } from "./AssistantSettings";
 let root: Root;
 let host: HTMLDivElement;
 let roles: Record<string, string | undefined>;
+/** The hub's meeting transcription settings, when it has them (phase 5). */
+let transcription: { meeting_transcription_extension: string; meeting_glossary: string[] } | undefined;
 let writes: { manager: string; body: Record<string, unknown> }[];
 /** What a PUT answers instead of the stored state, when set. */
 let answer: ((manager: string, body: Record<string, unknown>) => Response) | undefined;
@@ -31,14 +33,14 @@ async function choose(node: HTMLSelectElement, value: string) {
   await act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); });
   await flush();
 }
-const state = (manager: string) => ({ manager, notes: "", ...(roles[manager] === undefined ? {} : { meeting_attendance_default: roles[manager] }) });
+const state = (manager: string) => ({ manager, notes: "", ...(roles[manager] === undefined ? {} : { meeting_attendance_default: roles[manager] }), ...(transcription ?? {}) });
 beforeEach(async () => {
   await initI18n("en");
   history.replaceState(null, "", "/settings?tab=persona");
   resetManagerChoice(); setRosterDefault("assistant");
   vi.mocked(toast).mockClear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  roles = { assistant: "off", work: undefined }; writes = []; answer = undefined;
+  roles = { assistant: "off", work: undefined }; writes = []; answer = undefined; transcription = undefined;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     const manager = new Headers(init?.headers).get("X-Persona-Manager")!;
@@ -46,6 +48,10 @@ beforeEach(async () => {
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body)); writes.push({ manager, body });
         if (answer) return answer(manager, body);
+        if (transcription && Array.isArray(body.meeting_glossary)) {
+          transcription = { ...transcription, meeting_glossary: [...new Set((body.meeting_glossary as string[]).map((x) => x.trim()))] };
+          return json(state(manager));
+        }
         if (!["off", "listener", "participant"].includes(body.meeting_attendance_default)) return json({ error: "Unknown role" }, 400);
         roles[manager] = body.meeting_attendance_default;
       }
@@ -114,4 +120,39 @@ it("cannot write without the manager's identity, and shows an unknown role as it
   expect(meeting()!.value).toBe("observer");
   expect(meeting()!.options[0].disabled).toBe(true);
   expect(writes).toEqual([]);
+});
+
+it("shows the meeting transcription's service and glossary where the hub has them, and saves the glossary as the hub answers it", async () => {
+  transcription = { meeting_transcription_extension: "", meeting_glossary: ["Persona"] };
+  await render();
+  expect(host.querySelector('[data-testid="meeting-service"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="meeting-glossary-count"]')?.textContent).toBe(t("settings-assistantsettings.meeting_glossary_count", { count: 1 }));
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="meeting-glossary-edit"]')!.click());
+  const input = document.querySelector<HTMLInputElement>('[data-testid="meeting-glossary-input"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "OKR");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => input.form!.requestSubmit());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="meeting-glossary-save"]')!.click());
+  await flush();
+  expect(writes.at(-1)).toEqual({ manager: "assistant", body: { meeting_glossary: ["Persona", "OKR"] } });
+  expect(host.querySelector('[data-testid="meeting-glossary-count"]')?.textContent).toBe(t("settings-assistantsettings.meeting_glossary_count", { count: 2 }));
+});
+
+it("names the meeting setting when the hub does not confirm a transcription change", async () => {
+  transcription = { meeting_transcription_extension: "", meeting_glossary: ["Persona"] };
+  answer = () => json({ manager: "work", ...transcription });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="meeting-glossary-edit"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="meeting-glossary-save"]')!.click());
+  await flush();
+  expect(toast).toHaveBeenCalledWith(t("settings-assistantsettings.save_failed", { error: t("settings-assistantsettings.meeting_attendance_unconfirmed") }), "error");
+  expect(document.querySelector('[data-testid="meeting-glossary-terms"]')).not.toBeNull(); // still open
+});
+
+it("has no transcription rows on a hub without them", async () => {
+  await render();
+  expect(host.querySelector('[data-testid="meeting-service"]')).toBeNull();
+  expect(host.querySelector('[data-testid="meeting-glossary-count"]')).toBeNull();
 });

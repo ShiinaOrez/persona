@@ -7,7 +7,7 @@ import { parse } from "../lib/router";
 import { getState, reset, subscribe } from "../lib/store";
 
 const setState = (patch: Partial<ReturnType<typeof getState>>) => Object.assign(getState(), patch);
-import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, enabledSettingsTabs, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, settingsRowFillers, standaloneAt, standaloneOn, subscribeModules, TASKS_SLOTS, tasksSlotFillers, type ModuleDescriptor } from "./module-host";
+import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, enabledSettingsTabs, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, settingsRowFillers, standaloneAt, standaloneOn, subscribeModules, takeAnsweredCall, TASKS_SLOTS, tasksSlotFillers, type ModuleDescriptor } from "./module-host";
 import { forgetModuleSwitches, moduleSwitchedOff, setModuleSwitchedOff } from "./module-switch";
 
 const code = vi.fn(async () => ({ Page: () => null }));
@@ -363,6 +363,31 @@ describe("chat slots, Settings categories and card renderers", () => {
     code.mockImplementationOnce(async () => ({}) as never);
     registerModule(garden({ feature: undefined, shellSlots: ["shell.live"] }));
     await expect(loadModule("garden")).rejects.toThrow(/the shell slot "shell.live", which its code does not draw/);
+  });
+
+  // #19127: a call answered here goes to the module that takes its kind, which loads its code only then
+  it("hands an answered call to the module that takes its kind, else leaves it to the shell", async () => {
+    const call = { id: "call_1", kind: "review", machineId: "m1", conversationId: "c1", info: { review: "2026-W49" } };
+    expect(await takeAnsweredCall(call)).toBe(false); // no module takes it
+    const take = vi.fn(() => true);
+    code.mockImplementationOnce(async () => ({ Page: () => null, calls: { review: take } }) as never);
+    registerModule(garden({ feature: undefined, callKinds: ["review"] }));
+    expect(code).not.toHaveBeenCalled();
+    expect(await takeAnsweredCall({ ...call, kind: "urgent" })).toBe(false);
+    expect(await takeAnsweredCall(call)).toBe(true);
+    expect(take).toHaveBeenCalledWith(call);
+    take.mockReturnValueOnce(false);
+    expect(await takeAnsweredCall(call)).toBe(false); // it declined
+    setModuleSwitchedOff("garden", true);
+    expect(await takeAnsweredCall(call)).toBe(false);
+    setModuleSwitchedOff("garden", false);
+    expect(() => registerModule(garden({ id: "orchard", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["review"] }))).toThrow(/takes the call kind "review", which "garden" has/);
+    expect(() => registerModule(garden({ id: "meadow", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["Review!"] }))).toThrow(/not a call kind/);
+    resetModulesForTest();
+    code.mockImplementationOnce(async () => ({ Page: () => null }) as never);
+    registerModule(garden({ feature: undefined, callKinds: ["review"] }));
+    expect(await takeAnsweredCall(call)).toBe(false); // its code takes no call: refused, and the shell keeps the call
+    await expect(loadModule("garden")).rejects.toThrow(/the call kind "review", which its code does not draw/);
   });
 
   it("refuses code that leaves out a slot, a category or a card kind its descriptor names, naming it", async () => {

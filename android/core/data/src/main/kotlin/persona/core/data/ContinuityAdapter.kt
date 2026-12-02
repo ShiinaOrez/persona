@@ -63,6 +63,11 @@ interface ContinuityAdapter {
     val parallelFolds: Boolean get() = false
     /** Null means queued: the frame delivers the applied view through the adapter's callback. */
     suspend fun accept(input: Input, operation: Long? = null): Applied?
+    /**
+     * Keeps about [limit] of the newest items of a chat nobody is looking at ([ContinuityReducer.trimOlder], #21189);
+     * false when it kept everything, as an adapter that cannot trim always does.
+     */
+    fun trimOlder(limit: Int): Boolean = false
     fun close() {}
 }
 
@@ -80,6 +85,8 @@ class KotlinContinuityAdapter(private val chat: String) : ContinuityAdapter {
     private val sync = ContinuitySync(reducer)
     override val state get() = ContinuityAdapter.State(reducer.items, reducer.history, reducer.covered, reducer.hasMore, reducer.loadedOnce)
     override val behind get() = sync.behind
+    // Not while an older page or a fold's range is on its way: it would land below the kept window and leave a hole.
+    override fun trimOlder(limit: Int) = !sync.reachingBack && reducer.trimOlder(limit)
 
     override suspend fun accept(input: ContinuityAdapter.Input, operation: Long?): ContinuityAdapter.Applied {
         var gap = Gap.None

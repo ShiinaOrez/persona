@@ -49,7 +49,11 @@ type conversation struct {
 	// the language the hub answers it in ("" when not said: the hub's own).
 	role string
 	lang i18n.Lang
-	runs *tracker
+	// device is the credential the call came in on (X-Persona-Device; "" for the hub's own token), and live the call's
+	// place among the calls going on now, for one bound to a conversation from a device (live_call.go; under mu).
+	device string
+	live   *liveCall
+	runs   *tracker
 	// version is the voice wire the app speaks: 1, or 2 when its start says so (docs/assistant/voice.md "Protocol changes"). target is
 	// the conversation a protocol 2 call is bound to, fixed before ready; prep its binding, taken while the upstream
 	// connects; resume the runs the app handed back (a call picked up again).
@@ -203,9 +207,9 @@ type outFrame struct {
 	done  bool // the conversation is over: stop after what was queued before
 }
 
-func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string, lang i18n.Lang) {
+func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string, lang i18n.Lang, device string) {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &conversation{pl: pl, app: app, ctx: ctx, cancel: cancel, out: make(chan outFrame, 2048), role: role, lang: lang,
+	c := &conversation{pl: pl, app: app, ctx: ctx, cancel: cancel, out: make(chan outFrame, 2048), role: role, lang: lang, device: device,
 		delegations: map[string]int{}, pending: map[string]*time.Timer{}, unacked: map[string]*sentWords{}, version: 1,
 		wake: make(chan struct{}, 1)}
 	c.log.id, c.log.opened = pl.calls.Add(1), time.Now()
@@ -260,6 +264,7 @@ func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string
 	if c.meeting != nil {
 		go c.feedSilence(silenceTick) // between Talk spans the upstream hears silence (meeting.go)
 	}
+	go c.reportLive() // the calls going on now (live_call.go): until ctx ends
 	c.readApp()
 }
 
@@ -435,6 +440,9 @@ func (c *conversation) negotiate(s *startFrame) error {
 	go func() { c.prep <- c.prepare(c.ctx, machine, session, recent, recording) }()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.device != "" { // a call on one of the owner's devices: reported among the calls going on now (live_call.go)
+		c.live = &liveCall{id: "voice-" + randomID(), device: c.device, machine: machine, session: session, started: c.log.opened}
+	}
 	for _, l := range historyOf(s.History) {
 		c.history = append(c.history, heardLine{VoiceLine: l})
 	}

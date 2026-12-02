@@ -62,12 +62,14 @@ func pipeNode(t *testing.T, h *Hub, id string, send func(ctx context.Context) er
 
 func pipeNodeRPC(t *testing.T, h *Hub, id string, reply func(context.Context, string, json.RawMessage) (any, error)) *rpc.Peer {
 	t.Helper()
+	h.fleet.mu.Lock()
 	m := h.byID[id]
 	if m == nil {
 		m = newMachine(h, MachineConfig{ID: id, Name: id})
 		h.byID[id] = m
 		h.machines = append(h.machines, m)
 	}
+	h.fleet.mu.Unlock()
 	hubIn, nodeOut := io.Pipe()
 	nodeIn, hubOut := io.Pipe()
 	hubPeer, nodePeer := rpc.New("h", hubOut), rpc.New("n", nodeOut)

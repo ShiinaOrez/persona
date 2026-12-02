@@ -123,13 +123,11 @@ func TestTerminalWatchNeedsARunningSession(t *testing.T) {
 }
 
 func TestFrameGateMergesBurstsOnly(t *testing.T) {
-	old := termMinGap
-	termMinGap = 40 * time.Millisecond
-	t.Cleanup(func() { termMinGap = old })
+	const gap = 40 * time.Millisecond
 	var mu sync.Mutex
 	var sent []host.Frame
 	var at []time.Time
-	g := &frameGate{send: func(f host.Frame) { mu.Lock(); sent = append(sent, f); at = append(at, time.Now()); mu.Unlock() }}
+	g := &frameGate{minGap: gap, send: func(f host.Frame) { mu.Lock(); sent = append(sent, f); at = append(at, time.Now()); mu.Unlock() }}
 	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	start := time.Now()
 
@@ -149,7 +147,7 @@ func TestFrameGateMergesBurstsOnly(t *testing.T) {
 		}
 		mu.Unlock()
 		if n >= 2 {
-			time.Sleep(time.Until(last.Add(3 * termMinGap)))
+			time.Sleep(time.Until(last.Add(3 * gap)))
 			break
 		}
 		if time.Now().After(deadline) {
@@ -174,7 +172,7 @@ func TestFrameGateMergesBurstsOnly(t *testing.T) {
 	if want := []string{"true:F", "false:ab", "false:c", "true:Ge"}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("sent %v, want %v", got, want)
 	}
-	if at[0].Sub(start) > termMinGap/2 || at[2].Sub(at[1]) < 3*termMinGap {
+	if at[0].Sub(start) > gap/2 || at[2].Sub(at[1]) < 3*gap {
 		t.Fatalf("first frames held: %v, then %v", at[0].Sub(start), at[2].Sub(at[1]))
 	}
 	if gap := at[1].Sub(at[0]); gap < 35*time.Millisecond {
@@ -221,7 +219,7 @@ esac
 // controlNode is a node on a fake herdr, wired to a hub peer whose events are collected.
 func controlNode(t *testing.T, bin string) (*Node, *rpc.Peer, func() []termEvent) {
 	t.Helper()
-	controlSupport.once.Do(func() { controlSupport.ok = true })
+	controlSupport.set(bin, true)
 	n := &Node{agents: map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, procs: map[string]*assistantProc{}, state: newState(),
 		hosts: herdrHosts(&herdr.Client{Bin: bin})}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -374,15 +372,12 @@ func TestTerminalControlEndsWhenTakenOrForgotten(t *testing.T) {
 // A slow link: while a frame is being written, herdr's reader is not held up; what comes meanwhile merges and goes
 // next, in order, and once it outgrows a whole screen a whole frame is asked for instead.
 func TestFrameGateWhileTheLinkIsBusy(t *testing.T) {
-	old := termMinGap
-	termMinGap = time.Millisecond
-	t.Cleanup(func() { termMinGap = old })
 	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	release := make(chan struct{})
 	var mu sync.Mutex
 	var sent []string
 	refreshes := 0
-	g := &frameGate{send: func(f host.Frame) {
+	g := &frameGate{minGap: time.Millisecond, send: func(f host.Frame) {
 		d, _ := base64.StdEncoding.DecodeString(f.Data)
 		mu.Lock()
 		first := len(sent) == 0
@@ -433,14 +428,11 @@ func TestFrameGateWhileTheLinkIsBusy(t *testing.T) {
 
 // The stream's end waits for the frame on the wire and sends what is held before the caller says the stream ended.
 func TestFrameGateFlushWaitsForTheLink(t *testing.T) {
-	old := termMinGap
-	termMinGap = time.Hour // nothing goes out on a timer here
-	t.Cleanup(func() { termMinGap = old })
 	b := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	release := make(chan struct{})
 	var mu sync.Mutex
 	var sent []string
-	g := &frameGate{send: func(f host.Frame) {
+	g := &frameGate{minGap: time.Hour, send: func(f host.Frame) { // nothing goes out on a timer here
 		d, _ := base64.StdEncoding.DecodeString(f.Data)
 		mu.Lock()
 		first := len(sent) == 0

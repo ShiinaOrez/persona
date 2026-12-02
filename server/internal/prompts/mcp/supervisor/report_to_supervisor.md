@@ -84,7 +84,8 @@ Use phase when the task changes state. For a wait, supply wait_state with its sp
         "properties": {
           "number": { "type": "integer", "minimum": 1, "description": "one-based position in the task's done_when" },
           "state": { "type": "string", "enum": ["pending", "met", "not_met"] },
-          "evidence": { "type": "string", "maxLength": 600, "description": "required for met/not_met; command + output, link, or what is missing" }
+          "evidence": { "type": "string", "maxLength": 600, "description": "required for met/not_met; command + output, link, or what is missing" },
+          "artifacts": {"type":"array","maxItems":8,"description":"Optional proof. PR head_oid/deploy build identify the checked version; live fields are server-only.","items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
         }
       }
     },

@@ -17,9 +17,9 @@ interaction_id={{.InteractionID}} kind={{.Kind}}{{with .Machine}} machine={{.}}{
 {{- end}}
 {{- if .Answer}}
 
-{{if eq .Language "zh-Hans"}}调用 interaction_answer，使用下方卡片发起方的 machine 和 session_id，并在 reason 中简要说明理由。{{if .Approval}}allow 为 true 表示允许，为 false 表示拒绝。{{else}}在 answers 中将每个问题映射到选中的选项。{{end}}仅用文字回复会让卡片继续等待。
-{{else if eq .Language "ja"}}以下のカード発信元の machine と session_id で interaction_answer を呼び出し、reason に理由を簡潔に記入してください。{{if .Approval}}allow は承認なら true、拒否なら false です。{{else}}answers には質問ごとに選んだ選択肢を指定してください。{{end}}テキストだけの返信ではカードは保留のままです。
-{{else}}Call interaction_answer using the card origin's machine and session_id below, and give a brief reason. {{if .Approval}}Set allow to true to approve or false to deny.{{else}}Use answers to map each question to its chosen option.{{end}} A plain-text reply leaves the card pending.
+{{if eq .Language "zh-Hans"}}调用 interaction_answer，使用下方卡片发起方的 machine 和 session_id，并在 reason 中简要说明理由。{{if .Approval}}allow 为 true 表示允许，为 false 表示拒绝。{{else}}在 answers 中填每个问题的选项；无选项时填自由文本。{{end}}仅用文字回复会让卡片继续等待。
+{{else if eq .Language "ja"}}以下のカード発信元の machine と session_id で interaction_answer を呼び出し、reason に理由を簡潔に記入してください。{{if .Approval}}allow は承認なら true、拒否なら false です。{{else}}answers には選択肢、選択肢のない質問には自由文を指定してください。{{end}}テキストだけの返信ではカードは保留のままです。
+{{else}}Call interaction_answer using the card origin's machine and session_id below, and give a brief reason. {{if .Approval}}Set allow to true to approve or false to deny.{{else}}Use answers for each chosen option, or free text when no options are offered.{{end}} A plain-text reply leaves the card pending.
 {{end -}}
 {"interaction_id":{{printf "%q" .InteractionID}},"machine":{{printf "%q" .Machine}},"session_id":{{printf "%q" .SessionID}},{{if .Approval}}"allow":true{{else}}"answers":{"<question>":"<option>"}{{end}},"reason":"<reason>"}
 {{- end}}

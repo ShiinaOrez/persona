@@ -141,7 +141,7 @@ func runReferenceManager(ctx context.Context, dir, scenario string, candidate bo
 				return err
 			}
 			// The shutdown write must be in the stopped snapshot, including when the old DB is restored.
-			if _, err := conn.Exec(ctx, `INSERT INTO reference_entries VALUES (2, 'second', 'shutdown')`); err != nil {
+			if _, err := conn.Exec(ctx, `INSERT INTO reference_entries VALUES (2, 'second', 'shutdown') ON CONFLICT DO NOTHING`); err != nil {
 				return err
 			}
 			if err := conn.QueryRow(ctx, `SELECT system_identifier::text || '/' || current_database() FROM pg_control_system()`).Scan(&next.ActiveDatabase); err != nil {
@@ -199,12 +199,13 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(managerDrill, name)
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
+			workingPath := os.Getenv("PATH")
 			if name == "precommit_backup_failure" {
 				tools := t.TempDir()
 				if err := os.WriteFile(filepath.Join(tools, "pg_dump"), []byte("#!/bin/sh\nexit 17\n"), 0700); err != nil {
 					t.Fatal(err)
 				}
-				t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+				t.Setenv("PATH", tools+string(os.PathListSeparator)+workingPath)
 			}
 			dir := t.TempDir()
 			url := prepareManagerDrillDB(t, base)
@@ -264,6 +265,14 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				if status, err := state.Inspect(); err != nil || status.Phase() != upgrade.NoAttempt() {
 					t.Fatalf("pre-commit failure did not resolve rollback: %v, %v", status.Phase(), err)
 				}
+				if tried, err := DevelopmentTried(dir, candidate.Target); tried || err != nil {
+					t.Fatalf("failed pg_dump blacklisted the candidate: tried=%t err=%v", tried, err)
+				}
+				t.Setenv("PATH", workingPath)
+				if err := update.Save(filepath.Join(dir, "fixture-offer.json"), candidate); err != nil {
+					t.Fatal(err)
+				}
+				verifyReferenceCandidate(t, dir, true, run)
 			default:
 				if err := run(t.Context()); !errors.Is(err, upgrade.ErrInstallState) {
 					t.Fatalf("post-boundary trial: %v", err)
@@ -275,6 +284,9 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 				status, err := state.Inspect()
 				if err != nil || status.Phase() != phase {
 					t.Fatalf("state %v, error %v, want %v", status.Phase(), err, phase)
+				}
+				if tried, err := DevelopmentTried(dir, candidate.Target); !tried || err != nil {
+					t.Fatalf("failed post-fence trial was not recorded: tried=%t err=%v", tried, err)
 				}
 				if err := run(t.Context()); !errors.Is(err, upgrade.ErrInstallState) {
 					t.Fatalf("restarted supervisor bypassed recovery: %v", err)

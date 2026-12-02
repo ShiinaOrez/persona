@@ -907,7 +907,7 @@ export function setRoute(conversation: string, todoId: string | null, askedAt?: 
 }
 
 /** Sends text straight to a task. A decision card supplies its own route and leaves the conversation's draft alone. */
-export async function sendRouted(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string }): Promise<boolean> {
+export async function sendRouted(conversation: string, text: string, decision?: { todoId: string; askedAt: string; manager?: string; verification?: boolean }): Promise<boolean> {
   const route = decision ?? st.routes[conversation];
   const todoId = routeTodoId(route);
   if (!todoId) return false;
@@ -920,7 +920,7 @@ export async function sendRouted(conversation: string, text: string, decision?: 
   const askedAt = typeof route === "object" ? route.askedAt : undefined;
   const res = await api<{ item: FeedItem }>(`/assistant/conversations/${enc(conversation)}/route`, {
     method: "POST",
-    json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}) },
+    json: { todo_id: todoId, text, ...(askedAt ? { asked_at: askedAt } : {}), ...(decision?.verification ? { verification: true } : {}) },
     headers: stampedHeaders(decision?.manager),
   });
   if (!decision && st.routes[conversation] === route) setRoute(conversation, null);

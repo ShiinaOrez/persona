@@ -707,7 +707,7 @@ export struct InboxWorkspacePage {
         ForEach(this.choices,(choice:InboxQuickFilter) => {
           Button({type:ButtonType.Capsule}) {
             Row({space:5}) {
-              Text(tr(inboxTierLabel(choice.key))).fontSize(14).maxFontScale(Tokens.navigationTextMaxScale).minFontScale(Tokens.typeMinScale('secondary')).maxLines(1)
+              Text(tr(inboxTierLabel(choice.key))).fontSize(Tokens.typeSize('secondary', this.listCompact())).maxFontScale(Tokens.navigationTextMaxScale).minFontScale(Tokens.typeMinScale('secondary')).maxLines(1)
                 .fontWeight(!Colors.systemControls && this.workspace.statusFilter === choice.key ? 600 : FontWeight.Medium)
                 .fontColor(this.workspace.statusFilter === choice.key ? Colors.selectedFilterInk : Colors.ink).id('inbox.choice.label.' + choice.key)
               if (choice.count && ['action','working','fyi'].includes(choice.key)) Text(choice.count > 99 ? '99+' : String(choice.count))
@@ -733,14 +733,22 @@ export struct InboxWorkspacePage {
     const visible = PhoneStyle.formSize(30, 37.3, this.environment.fontScale);
     return {x:0, y:(visible-height)/2, width:'100%', height:height};
   }
+  private sourceChipLabel(value: string, account: boolean): string {
+    const raw = account ? this.workspace.filterAccountName(value) : this.sourceLabel(value);
+    if (!account) return raw;
+    const at = raw.indexOf('@');
+    return at >= 3 ? raw.slice(0, at) : raw;
+  }
   @Builder sourceChip(value:string, account:boolean) {
     Button({type:ButtonType.Capsule}) {
       Row({space:4}) {
         if (value!=='all') SymbolGlyph(account ? Symbols.inbox : value==='lark' ? Symbols.persona : Symbols.apps)
           .fontSize('13vp').fontColor([this.chipSelected(value,account) ? Colors.onAction : Colors.ink])
-        Text(account ? this.workspace.filterAccountName(value) : this.sourceLabel(value))
+        Text(this.sourceChipLabel(value, account))
           .fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.navigationTextMaxScale).maxLines(1).fontColor(this.chipSelected(value,account) ? Colors.onAction : Colors.ink)
+          .maxFontScale(Tokens.navigationTextMaxScale).maxLines(1)
+          .fontWeight(this.chipSelected(value, account) ? 600 : FontWeight.Normal)
+          .fontColor(this.chipSelected(value,account) ? Colors.onAction : Colors.ink)
       }
     }.constraintSize({minHeight:PhoneStyle.formSize(30,37.3,this.environment.fontScale)}).responseRegion(this.chipTouchRegion()).padding({left:13,right:13,top:3,bottom:3})
       .backgroundColor(this.chipSelected(value,account) ? Colors.action : Colors.control)
@@ -818,11 +826,11 @@ export struct InboxWorkspacePage {
           SymbolGlyph(this.rowSymbol(row)).fontSize(this.phoneList && row.kind==='session' ? '17vp' : '18vp')
             .fontColor([this.phoneList && row.kind==='session' ? Colors.needsMark : Colors.link])
         }
-      }.width(40).height(40).borderRadius(this.phoneList && row.kind==='session' ? Tokens.radiusCard : Tokens.radiusControl)
+      }.width(40).height(40).borderRadius(Tokens.radiusControl)
         .backgroundColor(this.phoneList && row.kind==='session' ? $r('app.color.phone_inbox_request_well') : Colors.subtle)
       if (this.rowNeedsPulse(row)) {
         NeedsYouPulseDot({ dotSize: 7, tint: Colors.needsMark, surface: Colors.surface, bordered: true })
-          .offset({ x: 3, y: -3 })
+          .offset({ x: 2, y: -2 })
       }
     }.width(40).height(40).flexShrink(0).clip(false)
       .id('inbox.row.icon.'+identity)
@@ -887,6 +895,9 @@ export struct InboxWorkspacePage {
     this.foldRevision++;
     this.foldLease?.write(JSON.stringify({expanded:this.expandedTiers,collapsed:this.collapsedSources})).catch(() => {});
   }
+  private isSectionTappable(section: BoundInboxSection): boolean {
+    return !!section.sourceGroup || (this.workspace.statusFilter === 'all' && ['done', 'noise'].includes(section.tier));
+  }
   @Builder sectionHeading(section:BoundInboxSection) {
     Row({space:5}) {
       if (section.sourceGroup) SymbolGlyph(this.collapsedSources.includes(section.key) ? Symbols.expand : Symbols.down).fontSize('11vp').fontColor([Colors.secondary])
@@ -898,7 +909,9 @@ export struct InboxWorkspacePage {
         .fontFeature(Tokens.tabularNumerals).fontColor(section.sourceGroup ? Colors.secondary : Colors.ink).layoutWeight(1)
       if (!section.sourceGroup && this.workspace.statusFilter==='all' && ['done','noise'].includes(section.tier))
         SymbolGlyph(this.groupOpen(section.tier) ? Symbols.down : Symbols.expand).fontSize('13vp').fontColor([Colors.secondary])
-    }.constraintSize({minHeight:PhoneStyle.sidebarMetric(44,this.environment.fontScale)}).width('100%').padding({left:4,right:4,top:4,bottom:4})
+    }.constraintSize({minHeight:this.isSectionTappable(section) ? 36 : 28}).width('100%')
+      .padding(this.isSectionTappable(section) ? {left:4,right:4,top:4,bottom:4} : {left:4,right:4,top:2,bottom:2})
+      .responseRegion(this.isSectionTappable(section) ? ButtonStyles.barTouchRegion(36) : {x:0,y:0,width:'100%',height:'100%'})
       .accessibilityGroup(true).onClick(() => this.toggleSection(section)).id('inbox.section.'+section.key)
   }
   @Builder inboxList() {
@@ -926,8 +939,9 @@ export struct InboxWorkspacePage {
                 Row({space:5}) {
                   Text(binding.value.title || tr('inbox'))
                     .fontSize(Tokens.typeSize('cardTitle', this.listCompact())).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                    .lineHeight(Tokens.typeLineHeightVp('cardTitle', this.environment.fontScale, this.listCompact()))
                     .fontWeight(600).fontColor(Colors.ink)
-                    .layoutWeight(1).maxLines(binding.value.kind === 'session' ? 1 : 2).textOverflow({overflow:TextOverflow.Ellipsis})
+                    .layoutWeight(1).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
                   if (this.rowTime(binding.value))
                     Text(this.rowTime(binding.value))
                       .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
@@ -935,12 +949,13 @@ export struct InboxWorkspacePage {
                 }.width('100%').alignItems(VerticalAlign.Top)
                 if (this.rowPreview(binding.value)) Text(this.rowPreview(binding.value))
                   .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+                  .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
                   .fontColor(binding.value.kind==='session' ? Colors.ink : Colors.secondary).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
                 Flex({wrap:FlexWrap.Wrap,space:{main:LengthMetrics.vp(5),cross:LengthMetrics.vp(2)},alignItems:ItemAlign.Center,alignContent:FlexAlign.Center}) {
                   Text(binding.value.kind === 'session' ? this.requestLabel(binding.value) : tr(inboxTierLabel(inboxTier(binding.value.data()))))
                     .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
                     .fontWeight(FontWeight.Medium).fontColor(Colors.link)
-                  Text(binding.value.kind === 'session' ? '· '+(this.model.machineName(binding.value.machine) || tr('agent')) : this.rowSource(binding.value))
+                  Text(binding.value.kind === 'session' ? '· '+(this.model.machineName(binding.value.machine) || tr('agent')) : (this.rowSource(binding.value) ? '· ' + this.rowSource(binding.value) : ''))
                     .fontSize(Tokens.typeSize('label', this.listCompact())).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
                     .fontColor(Colors.secondary).id('inbox.row.source.' + binding.key)
                 }.width('100%')
@@ -991,7 +1006,7 @@ export struct InboxWorkspacePage {
         }
       }.cachedCount(5).lanes(this.inboxColumns(), workspaceGridGutter(this.inboxColumns()))
         .width('100%').height('100%').padding({left:this.inboxSidePadding(),right:this.inboxSidePadding(),bottom:Tokens.inset})
-      }.layoutWeight(1).width('100%').margin({top:12}).onRefreshing(() => {
+      }.layoutWeight(1).width('100%').margin({top:4}).onRefreshing(() => {
         this.refreshing = true;
         this.refreshList().finally(() => { this.refreshing = false; });
       })

@@ -32,6 +32,22 @@ func newQuietServiceOn(t testing.TB, st Store) (*Service, *fakeHub) {
 // Service gives them here: written after the fixture returns, they race with that timer's read (#16344).
 func newQuietServiceTimed(t testing.TB, st Store, times superviseTimings) (*Service, *fakeHub) {
 	t.Helper()
+	return newQuietServiceWithOpts(t, st, times, Options{})
+}
+
+// newQuietServiceWithOpts is newQuietServiceTimed with caller-supplied Options (such as Hub or Devices) installed
+// before New starts any background work.
+func newQuietServiceWithOpts(t testing.TB, st Store, times superviseTimings, opts Options) (*Service, *fakeHub) {
+	t.Helper()
+	f := newFakeHub()
+	f.sessions["box"] = nil
+	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	return newQuietServiceOnHub(t, f, st, times, opts), f
+}
+
+// newQuietServiceOnHub is newQuietServiceWithOpts on a caller-constructed fakeHub f (for tests that wrap f in opts.Hub).
+func newQuietServiceOnHub(t testing.TB, f *fakeHub, st Store, times superviseTimings, opts Options) *Service {
+	t.Helper()
 	if quietNoticeDelay != 30*time.Millisecond {
 		old := quietNoticeDelay
 		quietNoticeDelay = 30 * time.Millisecond
@@ -42,7 +58,7 @@ func newQuietServiceTimed(t testing.TB, st Store, times superviseTimings) (*Serv
 		agentReachAttempts, agentReachBackoff, agentReachMax = 2, time.Millisecond, 200*time.Millisecond
 		t.Cleanup(func() { agentReachAttempts, agentReachBackoff, agentReachMax = reachA, reachB, reachM })
 	}
-	s, f := newTaskServiceOn(t, st)
+	s := newServiceOnOpts(t, f, st, opts)
 	// Cleanups run last registered first: the digest and notice timers below are stopped and drained, then the
 	// answered cards' hooks still running are waited for (they read the reach timings, tasks_follow.go), and only
 	// then are the timings above put back.
@@ -56,7 +72,7 @@ func newQuietServiceTimed(t testing.TB, st Store, times superviseTimings) (*Serv
 	f.mu.Unlock()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	return s, f
+	return s
 }
 
 // waitAnsweredCardHooks waits for the answered cards' hooks still running on s (interactionResolvedSoon). One that

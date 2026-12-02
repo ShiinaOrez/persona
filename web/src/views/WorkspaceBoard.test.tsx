@@ -288,4 +288,17 @@ describe("the workflow board with many cards and Agents", () => {
     expect(parent).not.toBeNull();
     expect(parent!.disabled).toBe(true);
   });
+  it("asks for bounded fresh inventory when the user clicks refresh", async () => {
+    await act(() => refresh());
+    act(() => root.render(<WorkspaceBoard />));
+    await flush();
+    const fetch = vi.mocked(globalThis.fetch);
+    fetch.mockClear();
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("workspaceboard.refresh")}"]`)!;
+    expect(button).not.toBeNull();
+    await act(async () => button.click());
+    await flush();
+    expect(fetch.mock.calls.some(([url]) => new URL(String(url), "http://x").searchParams.get("fresh") === "1")).toBe(true);
+  });
+
 });

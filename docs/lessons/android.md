@@ -1083,6 +1083,21 @@ status through service wrappers: merge returned rows into the prior list by mach
 prior rows until a complete refresh. Translate the identities in partial results just as in successful ones. A malformed
 or missing workspace list is a failure, not evidence that every workspace disappeared.
 
+## Never copy the whole chat per item of a batch, and bound chats nobody watches (#21189)
+
+A phone ran out of its 256 MiB heap in `ContinuityReducer.merge`, which copied the whole chat once per changed fold and once
+per work item of every batch (`for (old in byId.values.toList())` inside both loops), besides a copy of the map, of every
+item for the promotion evidence and of every promoted item on every merge. A running agent's pushes made it thousands of
+items, and up to 64 chats stayed in memory, the closed ones still subscribed or awaiting a transcript. Rewrite such loops as one
+pass with an iterator's `remove`, skip work that has no evidence, and keep the old implementation in the tests as a reference
+(`LegacyContinuityReducer`, `ContinuityMergeEquivalenceTest`) with an allocation budget (`ContinuityMergeBudgetTest`, thread
+allocated bytes). Bound what no page shows: an unobserved chat keeps its newest items with `hasMore` true, never cut inside a
+seq or a fold, never while an older page or range is on its way (it would land below the window and leave a hole).
+
+The same phone still read the 2.37 MB Inbox about 1.5 times a minute after #19756: the held cursor was dropped on every
+`managers` push, and the hub sends one whenever a "Needs you" count moves. A push that can mean "nothing you hold changed"
+needs a cheap check (whom the merged list asks) before throwing away a delta cursor. `largeHeap` would only have moved the limit.
+
 ## The NDK prebuilt host directory follows the OS (#9327)
 
 Choose `darwin-x86_64` on macOS and `linux-x86_64` on Linux for the release `llvm-readelf` check and the Gradle `ndkHost` / `ndkTools` inputs; NDK 29 has no `linux-x86_64` tree on a Mac, so a hard-coded path fails that check after the libraries build.

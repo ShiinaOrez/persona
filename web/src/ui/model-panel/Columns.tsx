@@ -18,7 +18,7 @@ import { SpeedMark } from "./SpeedMark";
 export const SAVED_SIDE = "\nsaved";
 
 const ENTRY =
-  "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-1 text-left text-meta outline-none transition-colors duration-150 enabled:hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed";
+  "flex min-h-8 w-full min-w-0 shrink-0 items-center gap-2 rounded-control px-2.5 py-1 text-left text-meta outline-none transition-colors duration-150 enabled:hover:bg-hover-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed";
 
 export function LevelColumn({ row, disabled, onLevel, all }: {
   /** The model under the pointer, else the one that runs, else the list's first; none: nothing to show. */
@@ -38,7 +38,8 @@ export function LevelColumn({ row, disabled, onLevel, all }: {
     <div role="group" aria-label={t("ui-modelpanel.effort")} data-panel-levels className="flex w-[156px] shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-l border-line p-1.5">
       <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
         <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
-        {model && <span className="ml-auto min-w-0 truncate">{model.name}</span>}
+        {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
+        {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
       </div>
       {model && levels.length > 0 &&
         levels.map((e) => {
@@ -128,7 +129,7 @@ export function AxisColumn({ axis, title, options, selected, frozen, saved, save
   onSelect: (id: string) => void;
 }) {
   return (
-    <div role="group" aria-label={title} data-panel-axis={axis} className="flex w-[148px] shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-r border-line p-1.5">
+    <div role="group" aria-label={title} data-panel-axis={axis} className={cx(axis === "runtime" ? "w-[160px]" : "w-[148px]", "flex shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-r border-line p-1.5")}>
       <div className="px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">{title}</div>
       {saved && (
         <button type="button" data-panel-side={SAVED_SIDE} aria-pressed={Boolean(savedOn)} disabled={frozen} onClick={onSaved} className={cx(ENTRY, savedOn && "bg-hover-2 font-medium")}>

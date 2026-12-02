@@ -17,6 +17,9 @@ vi.mock("../lib/current-assistant", async () => {
 vi.mock("../lib/store", () => ({ getState: () => state, useStore: (selector: (value: { machines: Machine[] }) => unknown) => selector(state), hubHas: () => false }));
 vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (children: React.ReactNode) => children }));
 
+const launched = vi.hoisted(() => [] as Record<string, unknown>[]);
+vi.mock("../lib/new-agent", async (original) => ({ ...(await original<typeof import("../lib/new-agent")>()), launchAgent: (input: Record<string, unknown>) => { launched.push(input); return "local-absolute"; } }));
+
 import { NewAgent } from "./NewAgent";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -82,6 +85,7 @@ beforeEach(async () => {
   state.machines = [{ id: "computer", name: "Computer", online: true }];
   localStorage.clear();
   asked = [];
+  launched.length = 0;
   rootResponses = {};
   deferredRoots = [];
   recentList = [
@@ -409,4 +413,47 @@ describe("NewAgent folder list follows the folder field (#9452)", () => {
     await act(async () => breadcrumbButtons().find((button) => button.textContent === t("newagent.this_pc"))!.click());
     expect(host.textContent).toContain(t("newagent.drives_empty"));
   });
+});
+
+// Inbox supplies context but no directory; stale folder preferences must not
+// turn a display name into a session.start cwd.
+it("blocks a remembered display name and permits an absolute folder selection", async () => {
+  localStorage.setItem("new.cwd.computer", "sample-project");
+  await reopen();
+  const start = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("newagent.start"))!;
+  expect(start().disabled).toBe(true);
+  await act(async () => host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true })));
+  expect(launched).toHaveLength(0);
+  expect(host.textContent).toContain(t("newagent.folder_absolute_required"));
+  await act(async () => folderRows().find((b) => b.textContent?.includes("code"))!.click());
+  await tick();
+  expect(field().value).toBe("/home/me/code");
+  expect(start().disabled).toBe(false);
+  await act(async () => start().click());
+  expect(launched).toHaveLength(1);
+  expect(launched[0].cwd).toBe("/home/me/code");
+});
+
+it("explains failed workspace discovery instead of treating a name as a path", async () => {
+  await tick();
+  expect(host.textContent).toContain(t("newagent.workspace_load_failed"));
+  await typeFolder("sample-project");
+  await tick(401);
+  const start = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("newagent.start"))!;
+  await act(async () => start.click());
+  expect(launched).toHaveLength(0);
+});
+
+it("sends the node-resolved absolute path for tilde input", async () => {
+  FOLDERS["~/code"] = FOLDERS["/home/me/code"];
+  try {
+    await typeFolder("~/code");
+    await tick(401);
+    const start = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("newagent.start"))!;
+    expect(start.disabled).toBe(false);
+    await act(async () => start.click());
+    expect(launched[0].cwd).toBe("/home/me/code");
+  } finally {
+    delete FOLDERS["~/code"];
+  }
 });

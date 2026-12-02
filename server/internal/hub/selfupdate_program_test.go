@@ -87,6 +87,40 @@ func TestUpdateGoesOnAsPersonaHub(t *testing.T) {
 	}
 }
 
+func TestReleaseJournalsAllProgramsBeforeReplacingThem(t *testing.T) {
+	p := splitRelease(t, "persona-hub", "persona-manager")
+	h, _, target, execs := updatingHub(t, p, "release")
+	self := runningAs(t, h, target, "persona-hub")
+	// Block a live replacement and its immediate restore, while allowing the preimage to be saved.
+	obstruction := self + ".new"
+	if err := os.Mkdir(obstruction, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	u := h.upd
+	r, err := u.check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.installCandidate(t.Context(), false, r)
+	if u.view().State != "failed" || len(execs()) != 0 {
+		t.Fatal("partial replacement was restarted")
+	}
+	var pended update.Pending
+	if ok, err := update.Load(update.PendingPath(u.dir), &pended); err != nil || !ok || !pended.RecoveryReady || pended.InstallComplete ||
+		pended.Prev != target+".prev" || len(pended.Programs) != 2 || pended.Programs[0].Prev != self+".prev" {
+		t.Fatalf("partial replacement lost its full recovery manifest: %+v, %v", pended, err)
+	}
+	if err := os.Remove(obstruction); err != nil {
+		t.Fatal(err)
+	}
+	if bootUpdater(t, u) {
+		t.Fatal("previous Hub started in confirmation after recovery")
+	}
+	if _, err := os.Stat(update.PendingPath(u.dir)); !os.IsNotExist(err) {
+		t.Fatalf("startup did not retire the recovered manifest: %v", err)
+	}
+}
+
 // Behind the edge the update hands over to the hub's own program too.
 func TestUpdateHandsOverToPersonaHub(t *testing.T) {
 	p := splitRelease(t, "persona-hub", "persona-manager")

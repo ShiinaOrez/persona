@@ -12,6 +12,27 @@ import { TaskDetailView } from "./TaskDetailView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+interface MockObserverRecord {
+  callback: IntersectionObserverCallback;
+  options?: IntersectionObserverInit;
+  targets: Set<Element>;
+  disconnected: boolean;
+}
+
+const mockObservers: MockObserverRecord[] = [];
+
+function triggerIntersection(target?: Element, isIntersecting = true) {
+  for (const obs of [...mockObservers]) {
+    if (obs.disconnected) continue;
+    const matched = target ? (obs.targets.has(target) ? [target] : []) : [...obs.targets];
+    if (!matched.length) continue;
+    obs.callback(
+      matched.map((el) => ({ isIntersecting, target: el } as IntersectionObserverEntry)),
+      {} as IntersectionObserver,
+    );
+  }
+}
+
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -179,6 +200,30 @@ beforeEach(() => {
   resetManagerChoice();
   resetRoster();
   reset();
+  mockObservers.length = 0;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class MockIntersectionObserver {
+      private readonly rec: MockObserverRecord;
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.rec = { callback, options, targets: new Set(), disconnected: false };
+        mockObservers.push(this.rec);
+      }
+      observe(el: Element) {
+        this.rec.targets.add(el);
+      }
+      unobserve(el: Element) {
+        this.rec.targets.delete(el);
+      }
+      disconnect() {
+        this.rec.disconnected = true;
+        this.rec.targets.clear();
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    },
+  );
   history.replaceState(null, "", "/tasks");
   host = document.createElement("div");
   document.body.append(host);
@@ -250,7 +295,21 @@ describe("TasksBasicPage", () => {
                 updated_at: "2026-12-01T07:00:00Z",
               },
             ],
-            counts: { open: 3, closed: 1, needs_you: 1 },
+            counts: { open: 2, closed: 1, needs_you: 1 },
+          });
+        }
+        if (url.includes("filter=closed")) {
+          return json({
+            tasks: [
+              {
+                id: "todo_2",
+                manager: "assistant",
+                title: "Completed migration",
+                phase: "done",
+                updated_at: "2026-12-01T09:00:00Z",
+              },
+            ],
+            counts: { open: 2, closed: 1, needs_you: 1 },
           });
         }
         if (url.startsWith("/api/v1/tasks")) {
@@ -263,13 +322,6 @@ describe("TasksBasicPage", () => {
                 phase: "needs_you",
                 updated_at: "2026-12-01T11:00:00Z",
                 wait: { kind: "user", reason: "Confirm schema" },
-              },
-              {
-                id: "todo_2",
-                manager: "assistant",
-                title: "Completed migration",
-                phase: "done",
-                updated_at: "2026-12-01T09:00:00Z",
               },
             ],
             counts: { open: 2, closed: 1, needs_you: 1 },
@@ -284,7 +336,8 @@ describe("TasksBasicPage", () => {
     await flush();
 
     expect(taskManagers).toEqual([target]);
-    expect(getCachedTaskList(target ?? undefined)?.tasks).toHaveLength(2);
+    expect(requestedUrls.some((u) => u.includes("/api/v1/tasks") && u.includes("filter=active"))).toBe(true);
+    expect(getCachedTaskList(target ?? undefined, "active")?.tasks).toHaveLength(1);
 
     // Zero board requests and zero legacy /todos requests.
     expect(requestedUrls.some((u) => u.includes("board"))).toBe(false);
@@ -293,17 +346,28 @@ describe("TasksBasicPage", () => {
     expect(host.textContent).toContain("Confirm schema");
     expect(host.textContent).not.toContain("Completed migration");
 
-    // Load more cursor pagination.
-    const loadMoreBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("tasks-core.load_more")))!;
-    expect(loadMoreBtn).toBeTruthy();
-    act(() => loadMoreBtn.click());
+    // Visual cleanup: no duplicate subtitle counts under header and no legacy double dot+pill status noise.
+    expect(host.querySelector("header p")).toBeNull();
+    expect(host.querySelector(".tasks-core-dot")).toBeNull();
+    expect(host.querySelector('[data-testid="tasks-flat-list"] .tasks-core-pill')).toBeNull();
+    expect(host.querySelector('[data-task-row="todo_1"]')?.getAttribute("data-needs-you")).toBe("true");
+
+    // No persistent Load more button; IntersectionObserver sentinel auto-loads page 2.
+    const sentinel = host.querySelector('[data-testid="tasks-load-more-sentinel"]')!;
+    expect(sentinel).toBeTruthy();
+    expect(mockObservers.some((o) => !o.disconnected && o.options?.rootMargin === "160px")).toBe(true);
+    act(() => triggerIntersection(sentinel, true));
     await flush();
     expect(host.textContent).toContain("Second page item");
+    expect(requestedUrls.some((u) => u.includes("filter=active") && u.includes("cursor=page2"))).toBe(true);
 
-    // Switch filter to Done.
+    // Switch filter to Done -> passes filter=closed and isolates cache per (manager, filter).
     const doneTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
     act(() => doneTab.click());
     await flush();
+    expect(requestedUrls.some((u) => u.includes("filter=closed"))).toBe(true);
+    expect(getCachedTaskList(target ?? undefined, "done")?.tasks.map((x) => x.id)).toEqual(["todo_2"]);
+    expect(getCachedTaskList(target ?? undefined, "active")?.tasks.map((x) => x.id)).toEqual(["todo_1", "todo_3"]);
     expect(host.textContent).toContain("Completed migration");
     expect(host.textContent).not.toContain("Review API contract");
 
@@ -332,6 +396,419 @@ describe("TasksBasicPage", () => {
     await flush();
     expect(host.querySelector('[data-testid="tasks-kernel-off"]')).not.toBeNull();
     expect(host.textContent).toContain(t("tasks-core.kernel_off_title"));
+  });
+
+  it("recovers from auto-load pagination failure via inline Retry without looping", async () => {
+    let page2Attempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url.includes("cursor=page2")) {
+          page2Attempts++;
+          if (page2Attempts === 1) {
+            return json({ error: "temporary timeout" }, 503);
+          }
+          return json({
+            tasks: [
+              {
+                id: "todo_page2",
+                manager: "assistant",
+                title: "Recovered page 2 task",
+                phase: "working",
+                updated_at: "2026-12-01T08:00:00Z",
+              },
+            ],
+            counts: { open: 2, closed: 0, needs_you: 0 },
+          });
+        }
+        return json({
+          tasks: [
+            {
+              id: "todo_page1",
+              manager: "assistant",
+              title: "First page task",
+              phase: "working",
+              updated_at: "2026-12-01T10:00:00Z",
+            },
+          ],
+          counts: { open: 2, closed: 0, needs_you: 0 },
+          next_cursor: "page2",
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    const sentinel = host.querySelector('[data-testid="tasks-load-more-sentinel"]')!;
+    expect(sentinel).toBeTruthy();
+    act(() => triggerIntersection(sentinel, true));
+    await flush();
+
+    // Failure pauses auto-load (removes sentinel) and renders compact error + Retry.
+    expect(page2Attempts).toBe(1);
+    expect(host.querySelector('[data-testid="tasks-load-more-error"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tasks-load-more-sentinel"]')).toBeNull();
+
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="tasks-load-more-retry"]')!;
+    expect(retryBtn).toBeTruthy();
+    act(() => retryBtn.click());
+    await flush();
+
+    expect(page2Attempts).toBe(2);
+    expect(host.querySelector('[data-testid="tasks-load-more-error"]')).toBeNull();
+    expect(host.textContent).toContain("Recovered page 2 task");
+  });
+
+  it("stops legacy mixed-page auto-paging once all active tasks are loaded, avoiding endless closed history", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        // Simulate an older server that ignores ?filter=active and returns 1 active + 1 closed with a cursor to 500 more closed tasks.
+        return json({
+          tasks: [
+            {
+              id: "todo_open_1",
+              manager: "assistant",
+              title: "Only open task",
+              phase: "working",
+              updated_at: "2026-12-01T11:00:00Z",
+            },
+            {
+              id: "todo_closed_1",
+              manager: "assistant",
+              title: "Old closed task",
+              phase: "done",
+              updated_at: "2026-12-01T08:00:00Z",
+            },
+          ],
+          counts: { open: 1, closed: 523, needs_you: 0 },
+          next_cursor: "closed_history_page2",
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    expect(host.textContent).toContain("Only open task");
+    expect(host.textContent).not.toContain("Old closed task");
+    // Already collected counts.open (1) on mixed response: sentinel is not mounted so closed history is never paged.
+    expect(host.querySelector('[data-testid="tasks-load-more-sentinel"]')).toBeNull();
+    expect(requestedUrls.filter((u) => u.includes("cursor="))).toHaveLength(0);
+  });
+
+  it("hides assistant name in single-assistant view on multi-manager hubs and shows it in multi-assistant aggregate view", async () => {
+    // 1. Multi-manager hub viewing one selected assistant ("asuna"): rows must NOT repeat "Asuna".
+    setRoster({
+      default: "asuna",
+      managers: [
+        { id: "asuna", name: "Asuna", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+        { id: "team-mgr", name: "Team", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+      ],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url === "/api/v1/managers") {
+          return json({
+            default: "asuna",
+            managers: [
+              { id: "asuna", name: "Asuna", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+              { id: "team-mgr", name: "Team", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true },
+            ],
+          });
+        }
+        return json({
+          tasks: [
+            {
+              id: "todo_single_1",
+              manager: "asuna",
+              title: "Polish Core Tasks list",
+              phase: "working",
+              updated_at: "2026-12-01T11:00:00Z",
+            },
+          ],
+          counts: { open: 1, closed: 0, needs_you: 0 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    expect(host.textContent).toContain("Polish Core Tasks list");
+    expect(host.querySelector('[data-testid="task-row-manager"]')).toBeNull();
+    expect(host.querySelector('[data-task-row="todo_single_1"]')?.textContent).not.toContain("Asuna");
+
+    // 2. True aggregate multi-assistant view (!listManager with tasks across multiple assistants): rows show assistant names.
+    act(() => root.unmount());
+    clearTaskCache();
+    resetRoster();
+    root = createRoot(host);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url === "/api/v1/managers") return json({ error: "not found" }, 404);
+        return json({
+          tasks: [
+            {
+              id: "todo_agg_1",
+              manager: "asuna",
+              title: "First assistant task",
+              phase: "working",
+              updated_at: "2026-12-01T11:00:00Z",
+            },
+            {
+              id: "todo_agg_2",
+              manager: "team-mgr",
+              title: "Second assistant task",
+              phase: "needs_you",
+              updated_at: "2026-12-01T10:00:00Z",
+            },
+          ],
+          counts: { open: 2, closed: 0, needs_you: 1 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    const managerLabels = [...host.querySelectorAll('[data-testid="task-row-manager"]')].map((el) => el.textContent);
+    expect(managerLabels).toEqual(["asuna", "team-mgr"]);
+  });
+
+  it("invalidates sibling filter caches on Refresh so switching tabs fetches fresh tasks", async () => {
+    let closedFetches = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        if (url.includes("filter=closed")) {
+          closedFetches++;
+          return json({
+            tasks: [
+              {
+                id: `todo_done_v${closedFetches}`,
+                manager: "assistant",
+                title: `Done version ${closedFetches}`,
+                phase: "done",
+                updated_at: "2026-12-01T09:00:00Z",
+              },
+            ],
+            counts: { open: 1, closed: closedFetches, needs_you: 0 },
+          });
+        }
+        return json({
+          tasks: [
+            {
+              id: "todo_open_1",
+              manager: "assistant",
+              title: "Active item",
+              phase: "working",
+              updated_at: "2026-12-01T11:00:00Z",
+            },
+          ],
+          counts: { open: 1, closed: closedFetches || 1, needs_you: 0 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    const doneTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_done"))) as HTMLElement;
+    const activeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes(t("tasks-core.filter_active"))) as HTMLElement;
+
+    act(() => doneTab.click());
+    await flush();
+    expect(host.textContent).toContain("Done version 1");
+    expect(closedFetches).toBe(1);
+
+    act(() => activeTab.click());
+    await flush();
+    // Click Refresh on Active tab -> evicts Done tab cache.
+    const refreshBtn = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("tasks-core.refresh")}"]`)!;
+    act(() => refreshBtn.click());
+    await flush();
+    expect(getCachedTaskList(undefined, "done")).toBeUndefined();
+
+    act(() => doneTab.click());
+    await flush();
+    expect(closedFetches).toBe(2);
+    expect(host.textContent).toContain("Done version 2");
+  });
+
+  it("keeps pending_review out of Needs you and pages legacy mixed needs_you until all open tasks are scanned", async () => {
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.includes("filter=needs_you") && url.includes("cursor=legacy_p2")) {
+          return json({
+            tasks: [
+              {
+                id: "todo_needs_2",
+                manager: "assistant",
+                title: "Deferred needs-you task on page 2",
+                phase: "needs_you",
+                updated_at: "2026-12-01T09:00:00Z",
+              },
+              {
+                id: "todo_closed_2",
+                manager: "assistant",
+                title: "Closed page 2",
+                phase: "done",
+                updated_at: "2026-12-01T07:00:00Z",
+              },
+            ],
+            // counts.needs_you under-reports (1 < 2 actual needs_you); all 3 open tasks are now scanned.
+            counts: { open: 3, closed: 500, needs_you: 1 },
+            next_cursor: "legacy_closed_only_p3",
+          });
+        }
+        if (url.includes("filter=needs_you")) {
+          // Legacy server ignores ?filter=needs_you and returns mixed phases: 1 needs_you + 1 pending_review + 1 done.
+          return json({
+            tasks: [
+              {
+                id: "todo_needs_1",
+                manager: "assistant",
+                title: "Immediate needs-you task",
+                phase: "needs_you",
+                updated_at: "2026-12-01T11:00:00Z",
+              },
+              {
+                id: "todo_review_1",
+                manager: "assistant",
+                title: "Supervisor pending review",
+                phase: "pending_review",
+                updated_at: "2026-12-01T10:30:00Z",
+              },
+              {
+                id: "todo_closed_1",
+                manager: "assistant",
+                title: "Closed page 1",
+                phase: "done",
+                updated_at: "2026-12-01T08:00:00Z",
+              },
+            ],
+            counts: { open: 3, closed: 500, needs_you: 1 },
+            next_cursor: "legacy_p2",
+          });
+        }
+        return json({
+          tasks: [
+            {
+              id: "todo_review_1",
+              manager: "assistant",
+              title: "Supervisor pending review",
+              phase: "pending_review",
+              updated_at: "2026-12-01T10:30:00Z",
+            },
+          ],
+          counts: { open: 3, closed: 500, needs_you: 1 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    // Active tab includes pending_review.
+    expect(host.textContent).toContain("Supervisor pending review");
+
+    // Switch to Needs you tab -> excludes pending_review, keeps sentinel mounted because openScanned (2) < counts.open (3)
+    // even though matchedCount (1) >= counts.needs_you (1).
+    const needsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+      el.textContent?.includes(t("tasks-core.filter_needs_you")),
+    ) as HTMLElement;
+    act(() => needsTab.click());
+    await flush();
+
+    expect(host.textContent).toContain("Immediate needs-you task");
+    expect(host.textContent).not.toContain("Supervisor pending review");
+    const sentinel = host.querySelector('[data-testid="tasks-load-more-sentinel"]')!;
+    expect(sentinel).toBeTruthy();
+
+    // Auto-loading page 2 discovers the second needs_you task and stops once openScanned (3) >= counts.open (3).
+    act(() => triggerIntersection(sentinel, true));
+    await flush();
+    expect(host.textContent).toContain("Deferred needs-you task on page 2");
+    expect(host.querySelector('[data-testid="tasks-load-more-sentinel"]')).toBeNull();
+    expect(requestedUrls.some((u) => u.includes("legacy_closed_only_p3"))).toBe(false);
+  });
+
+  it("auto-continues across rolling-upgrade empty pages and stops at the consecutive empty-page safety cap", async () => {
+    const requestedCursors: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        const url = String(input);
+        const parsed = new URL(url, "http://localhost");
+        const cursor = parsed.searchParams.get("cursor") ?? "initial";
+        requestedCursors.push(cursor);
+        if (parsed.searchParams.get("filter") === "needs_you") {
+          // Simulate an anomalous server returning rotating cursors with empty pages forever.
+          const step = cursor === "initial" ? 1 : Number(cursor.replace("empty_", "")) + 1;
+          return json({
+            tasks: [],
+            counts: { open: 20, closed: 0, needs_you: 1 },
+            next_cursor: `empty_${step}`,
+          });
+        }
+        // Active tab: page 1 returns an empty filtered page, page 2 is also empty, page 3 has the task.
+        if (cursor === "initial") {
+          return json({ tasks: [], counts: { open: 1, closed: 50, needs_you: 0 }, next_cursor: "p2" });
+        }
+        if (cursor === "p2") {
+          return json({ tasks: [], counts: { open: 1, closed: 50, needs_you: 0 }, next_cursor: "p3" });
+        }
+        return json({
+          tasks: [
+            {
+              id: "todo_found_p3",
+              manager: "assistant",
+              title: "Found after empty filtered pages",
+              phase: "working",
+              updated_at: "2026-12-01T11:00:00Z",
+            },
+          ],
+          counts: { open: 1, closed: 50, needs_you: 0 },
+        });
+      }),
+    );
+
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+
+    // Automatically walked initial -> p2 -> p3 without getting stuck on unchanged height.
+    expect(requestedCursors).toEqual(["initial", "p2", "p3"]);
+    expect(host.textContent).toContain("Found after empty filtered pages");
+
+    // Switch to Needs you where every page is empty with a fresh cursor: stops cleanly after the safety cap (8).
+    requestedCursors.length = 0;
+    const needsTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+      el.textContent?.includes(t("tasks-core.filter_needs_you")),
+    ) as HTMLElement;
+    act(() => needsTab.click());
+    for (let i = 0; i < 4; i++) {
+      await flush();
+    }
+
+    // 1 initial request + 8 bounded auto-continuation requests, then stops cleanly in empty state.
+    expect(requestedCursors).toHaveLength(9);
+    expect(host.querySelector('[data-testid="tasks-list-empty"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tasks-loading-more"]')).toBeNull();
   });
 });
 

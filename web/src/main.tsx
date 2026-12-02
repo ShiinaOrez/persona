@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 // The modules with a page of their own (the live screen, /screen/<machine>): never the whole list (it says why).
 import { standalonePage } from "./modules/standalone";
 import { takeImportLinkOnStart } from "./lib/import-link";
@@ -30,17 +31,35 @@ startPWA();
 // A module's page of its own (the live screen): no sign-in flow, no sidebar, and its code loads only there. While its
 // module is off the address is an unknown one, and its fragment (a token the app meant for that page) goes before App
 // could take it for a sign-in (modules/standalone.ts).
+// Inline runtime check keeps `main.tsx` (top-level await) from forcing a separate tiny shared chunk on the first screen.
+const spatialRuntime =
+  /\b(?:WebSpatial|WSAppShell|PicoOS|PicoWebApp|PicoBrowser|SpaceWebApp)\b/i.test(navigator.userAgent) ||
+  Boolean(window.__WebSpatial__ || window.__XR_ENV__) ||
+  document.documentElement.classList.contains("is-spatial") ||
+  new URLSearchParams(window.location.search).get("spatial") === "1";
+const spatialBridge = spatialRuntime
+  ? (document.documentElement.dataset.spatial = "true",
+    document.documentElement.classList.add("is-spatial"),
+    import("./views/SpatialBridge").then(async (m) => {
+      await m.preloadWebSpatialSdk();
+      return m.SpatialBridge;
+    }))
+  : null;
+const wrapRoot = async (node: ReactElement) => {
+  const Bridge = spatialBridge ? await spatialBridge : null;
+  return createElement(StrictMode, null, Bridge ? createElement(Bridge, null, node) : node);
+};
 const page = await standalonePage(window.location.href);
 // a crash a boundary catches is logged with its component stack (lib/caught-error.ts)
 const root = createRoot(document.getElementById("root")!, { onCaughtError: logCaughtError });
 if (page) {
-  root.render(createElement(StrictMode, null, page));
+  root.render(await wrapRoot(page));
 } else if (window.location.pathname === "/login/device") {
   const { NativePasswordLogin } = await import("./views/PasswordLogin");
-  root.render(createElement(StrictMode, null, createElement(NativePasswordLogin)));
+  root.render(await wrapRoot(createElement(NativePasswordLogin)));
 } else {
   // Error reports (docs/web/web.md "Error reports") start with the app: they go out only if the hub's hello has the feature.
   const [{ ExtensionThemeProvider }, { App }] = await Promise.all([import("./ui/extension-theme-provider"), import("./App"), import("./lib/error-reports-start")]);
-  root.render(createElement(StrictMode, null, createElement(ExtensionThemeProvider, null, createElement(App))));
+  root.render(await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App))));
   await import("./lib/app-after-render");
 }

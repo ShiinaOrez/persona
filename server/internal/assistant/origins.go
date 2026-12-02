@@ -192,6 +192,23 @@ func (s *Service) inboxOrigin(ctx context.Context, machine, id string) (inbox, k
 	return o != nil && o.Origin == OriginInbox && (o.MachineID == "" || s.sameMachine(machine, o.MachineID)), true
 }
 
+// originMachine returns the computer recorded when conversation id was opened, or "" if unknown.
+func (s *Service) originMachine(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	b := &s.origins
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.originsLocked(ctx) {
+		return ""
+	}
+	if o := b.m[id]; o != nil {
+		return o.MachineID
+	}
+	return ""
+}
+
 // taskOwnOrigin verifies that the saved destination belongs to an ordinary task conversation.
 func (s *Service) taskOwnOrigin(ctx context.Context, t Task) bool {
 	b := &s.origins

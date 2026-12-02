@@ -23,10 +23,6 @@ export struct PhoneFirstRun {
     return PhoneStyle.formSize(standard, largest, this.env.fontScale);
   }
 
-  private ink(): ResourceColor {
-    return this.env.dark ? Color.White : Color.Black;
-  }
-
   private help(): void {
     this.getUIContext().showAlertDialog({
       title: tr('welcome_action_help'),
@@ -41,23 +37,23 @@ export struct PhoneFirstRun {
   @Builder
   shortcut(kind: string, image: Resource, action: () => void) {
     Button({ type: ButtonType.Normal }) {
-      Column({ space: 8 }) {
+      Column({ space: 6 }) {
         Stack() {
           SymbolGlyph(image).fontSize(Tokens.cappedFontVp('pageTitle', this.env.fontScale, this.env.isCompactSlab))
-            .fontColor([kind === 'demo' ? Colors.link : this.ink()]).accessibilityLevel('no')
+            .fontColor([Colors.ink]).accessibilityLevel('no')
         }
-        .width(this.metric(50, 60))
+        .width(this.metric(46, 56))
         .aspectRatio(1)
-        .borderRadius(30)
+        .borderRadius(28)
         .backgroundColor(Colors.control)
 
         Text(tr('welcome_action_' + kind))
-          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption'))
-          .maxFontScale(Tokens.typeMaxScale('caption'))
-          .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.ink())
+          .fontColor(Colors.secondary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -87,9 +83,9 @@ export struct PhoneFirstRun {
     Column({ space: 28 }) {
       Column({ space: 14 }) {
         Image(this.env.dark ? $r('app.media.welcome_app_icon_dark') : $r('app.media.welcome_app_icon'))
-          .width(80)
-          .height(80)
-          .borderRadius(18)
+          .width(this.viewportWidth >= 600 ? 88 : 80)
+          .height(this.viewportWidth >= 600 ? 88 : 80)
+          .borderRadius(this.viewportWidth >= 600 ? 20 : 18)
           .objectFit(ImageFit.Cover)
           .accessibilityLevel('no')
 
@@ -100,7 +96,7 @@ export struct PhoneFirstRun {
             .maxFontScale(Tokens.typeMaxScale('largeTitle'))
             .lineHeight(Tokens.typeLineHeightVp('largeTitle', this.env.fontScale, this.env.isCompactSlab))
             .fontWeight(FontWeight.Bold)
-            .fontColor(this.ink())
+            .fontColor(Colors.ink)
           Text(tr('phone_welcome_intro'))
             .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('secondary'))
@@ -108,26 +104,27 @@ export struct PhoneFirstRun {
             .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
             .fontColor(Colors.secondary)
             .textAlign(TextAlign.Center)
-            .constraintSize({ maxWidth: 300 })
+            .constraintSize({ maxWidth: 264 })
         }.alignItems(HorizontalAlign.Center)
       }.alignItems(HorizontalAlign.Center)
 
       Button({ type: ButtonType.Capsule }) {
         Row({ space: 9 }) {
-          SymbolGlyph($r('sys.symbol.qrcode')).fontSize(Tokens.cappedFontVp('navTitle', this.env.fontScale, this.env.isCompactSlab))
-            .fontColor([Color.White]).accessibilityLevel('no')
+          SymbolGlyph($r('sys.symbol.qrcode')).fontSize('18vp')
+            .fontColor([Colors.onAction]).accessibilityLevel('no')
           Text(tr('welcome_action_scan'))
             .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('buttonPrimary'))
             .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
             .fontWeight(600)
-            .fontColor(Color.White).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(Colors.onAction).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
       .width('100%')
       .constraintSize({ minHeight: this.metric(54, 64) })
       .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-      .backgroundColor(Colors.needsMark)
+      .backgroundColor(Colors.action)
+      .shadow({ radius: 10, color: Colors.buttonPrimaryShadow, offsetY: 3 })
       .scale({ x: this.pressedId === 'connect' ? MotionTokens.pressScale : 1, y: this.pressedId === 'connect' ? MotionTokens.pressScale : 1 })
       .animation(Motion.release(this.env.reduceMotion))
       .onTouch((event: TouchEvent) => {
@@ -170,7 +167,7 @@ export struct PhoneFirstRun {
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: 360 })
+    .constraintSize({ maxWidth: this.viewportWidth >= 600 ? 380 : 360 })
     .padding({ left: 24, right: 24, top: 40, bottom: 28 })
   }
 

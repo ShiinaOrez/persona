@@ -238,7 +238,11 @@ func TestMailArchiveReceiptIndependentInboxesAndErrors(t *testing.T) {
 	m.inboxes["a"].msgs = []mailwire.MailSummary{receiptMail("a", 1, at.Add(time.Minute), "a new")}
 	m.inboxes["b"].msgs = append(m.inboxes["b"].msgs, receiptMail("b", 2, at.Add(time.Minute), "b new"))
 	m.fail["a"] = true
-	page, next := receiptChanges(t, c, cursor, 1)
+	page, next, more, err := c.Changes(t.Context(), cursor, 20)
+	var partial mailArchiveReadError
+	if !errors.As(err, &partial) || len(page) != 1 || more {
+		t.Fatalf("partial archive: %d batches, more %v, %v", len(page), more, err)
+	}
 	if page[0].Chat.ID != first[1].Chat.ID || page[0].Messages[0].ID != "2" {
 		t.Fatalf("failure in one inbox affected the other: %+v", page)
 	}

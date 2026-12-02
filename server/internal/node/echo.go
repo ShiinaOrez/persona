@@ -76,10 +76,10 @@ func (r *echoRecord) foundIn(in string) bool {
 }
 
 const (
-	// echoTextLen: what a record keeps of the text; matching looks at no more than echoPrefix of it.
+	// echoTextLen: what a record keeps of the text; all retained words participate in matching.
 	echoTextLen = 200
-	// echoPrefix: a text this long or longer fits a line that starts with the same words (the page cuts long texts,
-	// Claude Code turns pictures into chips); a shorter one must be the same.
+	// echoPrefix: the minimum shared prefix for a clipped record or page (the page cuts long texts,
+	// Claude Code turns pictures into chips). Every available word must agree; shorter sends match in full.
 	echoPrefix = 12
 	// echoWithin: a line written later than this after the send is not its copy (Codex writes a message sent mid-turn
 	// when the turn ends); the record stops being looked for.
@@ -491,11 +491,15 @@ func isCompactSend(s string) bool {
 	return len(f) > 0 && f[0] == "/compact"
 }
 
-func echoWordsMatch(words, sent []rune) bool {
-	if len(sent) < echoPrefix {
+func echoWordsMatch(words, sent []rune, clipped bool) bool {
+	if !clipped || len(sent) < echoPrefix {
 		return string(words) == string(sent)
 	}
-	return len(words) >= echoPrefix && string(words[:echoPrefix]) == string(sent[:echoPrefix])
+	// Compare every available word, not only the minimum identifying prefix: quote
+	// headings are shared by distinct comments. A clipped record or page can still
+	// match its longer copy when all of the shorter side agrees.
+	n := min(len(words), len(sent))
+	return n >= echoPrefix && string(words[:n]) == string(sent[:n])
 }
 
 // echoFits: the line's words are what was typed — the same, or for a long text the same start. A message of only
@@ -514,10 +518,12 @@ func echoFits(r *echoRecord, line []proto.Item) bool {
 	}
 	var words []rune
 	user, notice := false, false
+	clipped := len([]rune(r.Text)) >= echoTextLen
 	first := "" // the line's first word
 	for _, it := range line {
 		switch {
 		case it.Role == "user" && it.Kind == proto.KindText:
+			clipped = clipped || it.FullSize > len(it.Text) || strings.Contains(it.Text, "\n…（已截断")
 			if f := strings.Fields(it.Text); first == "" && len(f) > 0 {
 				first = f[0]
 			}
@@ -538,12 +544,12 @@ func echoFits(r *echoRecord, line []proto.Item) bool {
 	if bare := strings.TrimSpace(r.Text); strings.HasPrefix(bare, "/") && !strings.ContainsFunc(bare, unicode.IsSpace) && first == bare {
 		return true // a command picked its arguments in the terminal (/model opens a picker: "/model opus")
 	}
-	if echoWordsMatch(words, sent) {
+	if echoWordsMatch(words, sent, clipped) {
 		return true
 	}
 	// Antigravity prepends "/plan " to plain user prompts submitted while in plan mode.
 	if first == "/plan" && !strings.HasPrefix(strings.TrimSpace(r.Text), "/") && strings.HasPrefix(string(words), "/plan") {
-		return echoWordsMatch(words[len("/plan"):], sent)
+		return echoWordsMatch(words[len("/plan"):], sent, clipped)
 	}
 	return false
 }

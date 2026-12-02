@@ -19,7 +19,13 @@ import (
 func (s *Service) nonOwnerCardTarget(ctx context.Context, machine, sessionID string) (target string, standalone bool) {
 	cfg := s.settings(ctx)
 	if machine != "" && sessionID != "" && s.ensureTodosLoaded(ctx) == nil {
-		t, found := s.todoOfSession(ctx, s.canonical(machine), sessionID)
+		canon := s.canonical(machine)
+		t, found := s.todoOfSession(ctx, canon, sessionID)
+		if !found {
+			if c, ok := s.session(ctx, canon, sessionID); ok {
+				t, found = s.dedicatedTaskWorkspaceTodo(ctx, machine, c.Cwd)
+			}
+		}
 		standalone = !found
 		if found && t.Supervision != nil {
 			switch t.Supervision.state(t) {
@@ -153,7 +159,11 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	_, standalone := s.nonOwnerCardTarget(ctx, ix.MachineID, ix.SessionID)
 	todo := ""
 	if !cfg.supervisorConversation(ix.SessionID) {
-		if t, found := s.taskOf(ctx, s.canonical(ix.MachineID), ix.SessionID); found && t.Supervision != nil {
+		t, found := s.taskOf(ctx, s.canonical(ix.MachineID), ix.SessionID)
+		if !found {
+			t, found = s.dedicatedTaskWorkspaceCard(ctx, ix)
+		}
+		if found && t.Supervision != nil {
 			if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
 				todo = t.ID
 			}

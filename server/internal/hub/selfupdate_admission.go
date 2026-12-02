@@ -57,30 +57,42 @@ func matchesAttempt(status installupgrade.InstallStatus, p update.Pending) bool 
 	return p.ControlledAttempt != "" && p.ControlledAttempt == status.AttemptID().String()
 }
 
+func loadDevelopmentAdoption(dir string) (update.Pending, bool) {
+	var p update.Pending
+	ok, err := update.Load(update.DevelopmentAdoptionPath(dir), &p)
+	return p, err == nil && ok && p.Development != nil
+}
+
 // The only program allowed to start from a prepared attempt is the staged switch's bound candidate.
 // An ordinary start uses just the install journal's absent-directory probe.
-func admitEdgeStart(dir, binary string, build int64) error {
+func admitEdgeStart(dir, binary string, build int64) (controlled bool, err error) {
 	status, err := installState(dir).Inspect()
 	if err != nil {
-		return err
+		return false, err
 	}
 	switch status.Phase() {
 	case installupgrade.NoAttempt():
-		return nil
+		return false, nil
+	case installupgrade.Committed():
+		if p, ok := loadDevelopmentAdoption(dir); ok && p.InstallComplete && matchesAttempt(status, p) && p.RunPath() == binary &&
+			(build == 0 || build == p.ToBuild) && status.Intent().IsCutoverBuild(p.ToBuild) {
+			return false, nil
+		}
 	case installupgrade.Prepared(), installupgrade.Quiesced(), installupgrade.RollingBack():
 		var p update.Pending
 		ok, err := update.Load(update.PendingPath(dir), &p)
 		if err == nil && ok && matchesAttempt(status, p) && p.RunPath() == binary && (build == 0 || p.ToBuild == build) &&
 			(status.Intent().Cutover().Empty() || build == 0 || p.ControlledReady && status.Phase() != installupgrade.RollingBack()) {
-			return nil
+			return status.Phase() == installupgrade.Quiesced() && !status.Intent().Cutover().Empty() && p.ControlledReady, nil
 		}
 	}
-	return installupgrade.ErrInstallState
+	return false, installupgrade.ErrInstallState
 }
 
 func admitEdgeSwitch(dir string, m hubedge.Msg) error {
 	if m.Kind == hubedge.KindUpdate && m.Expect != 0 {
-		return admitEdgeStart(dir, m.Binary, m.Expect)
+		_, err := admitEdgeStart(dir, m.Binary, m.Expect)
+		return err
 	}
 	status, err := installState(dir).Inspect()
 	if err != nil {

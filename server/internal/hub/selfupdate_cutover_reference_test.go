@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -166,6 +168,11 @@ func referenceSplitRegistry() installupgrade.Registry {
 }
 
 func runReferenceManager(ctx context.Context, stop context.CancelFunc, build update.Build) error {
+	stdin := bufio.NewReader(os.Stdin)
+	token, err := stdin.ReadString('\n')
+	if err != nil {
+		return err
+	}
 	cfg, err := runningHubConfig()
 	if err != nil {
 		return err
@@ -196,8 +203,12 @@ func runReferenceManager(ctx context.Context, stop context.CancelFunc, build upd
 	if err := os.WriteFile(filepath.Join(cfg.dir, "manager-"+build.Version), []byte(data), 0o600); err != nil {
 		return err
 	}
-	go func() { _, _ = io.Copy(io.Discard, os.Stdin); stop() }()
-	<-ctx.Done()
+	go func() { _, _ = io.Copy(io.Discard, stdin); stop() }()
+	client := &bus.Client{Hub: managerconf.LocalHubURL(cfg.Listen), Token: strings.TrimSpace(token), HelloMethod: busHello,
+		HelloParams: func() any { return busManagerHello{ID: busAssistant, Version: build.Version, Deploy: "child"} }}
+	if err := client.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
 	if table == "upgrade_drill_entries" {
 		// This write happens on shutdown, after the old Hub accepted the update and closed admission.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

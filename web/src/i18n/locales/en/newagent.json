@@ -116,5 +116,22 @@
   "runs_hint": "Start this task {count} times, each in a worktree of its own, and compare the results.",
   "start_runs": "Start {count}",
   "desktop_unavailable": "The {app} desktop launcher is unavailable on this computer. Choose another launcher to continue.",
-  "desktop_project_detached": "The original desktop project is no longer selected."
+  "desktop_project_detached": "The original desktop project is no longer selected.",
+  "workspace_load_failed": "Workspaces could not be loaded. Choose a folder below or reopen this dialog to retry.",
+  "folder_absolute_required": "Choose a folder or enter its full path before starting.",
+  "start_blocked_machine_missing": "Choose an online computer.",
+  "start_blocked_machine_offline": "This computer is offline.",
+  "start_blocked_loading_models": "Loading models…",
+  "start_blocked_preset_unavailable": "Selected desktop launcher isn’t available.",
+  "start_blocked_preset_loading": "Loading preset models…",
+  "start_blocked_preset_failed": "Pick a model again to start.",
+  "start_blocked_execution": "This model setup can’t run here.",
+  "start_blocked_orchestrator": "Fix the Orchestrator role models.",
+  "start_blocked_workspace": "Choose a folder for this connection.",
+  "start_blocked_loading_folders": "Loading folders…",
+  "start_blocked_resolving_folder": "Checking folder path…",
+  "start_blocked_folder_missing": "Choose a folder before starting.",
+  "start_blocked_document_changed": "Reload or remove the attached document.",
+  "start_blocked_document_unsupported": "Switch launcher or remove the document.",
+  "start_blocked_prompt_required": "Enter a first message to start."
 }

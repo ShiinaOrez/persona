@@ -717,6 +717,7 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
+      # Includes DirectionClearTests.swift. XcodeGen adds Swift sources recursively.
       - path: PersonaTests
         excludes: ["*.json", "*.py"] # Static checks and TokenBaseline.json are read from the source tree, not the bundle
       # The same shared source as #9694's Android consumer, compiled only into this iOS test bundle (#11069).

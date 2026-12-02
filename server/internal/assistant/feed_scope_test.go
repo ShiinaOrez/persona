@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -299,4 +300,209 @@ func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.
 			t.Fatalf("device should still read h1 feed: %s", device)
 		}
 	})
+}
+
+type feedScopeViewsStore struct {
+	memStore
+	views   []db.AssistantViewRow
+	actions []db.AssistantViewActionRow
+	blocks  []string
+	feed    []db.FeedRow
+}
+
+func (f *feedScopeViewsStore) AppendFeed(_ context.Context, r db.FeedRow) error {
+	f.feed = append(f.feed, r)
+	return nil
+}
+
+func (f *feedScopeViewsStore) Feed(_ context.Context, c string, since time.Time, limit int) ([]db.FeedRow, error) {
+	out := []db.FeedRow{}
+	for _, r := range f.feed {
+		if r.Conversation == c && r.At.After(since) && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (f *feedScopeViewsStore) FeedPage(_ context.Context, c string, since, until, afterAt time.Time, afterID string, limit int) ([]db.FeedRow, error) {
+	out := []db.FeedRow{}
+	for _, r := range f.feed {
+		if r.Conversation != c {
+			continue
+		}
+		if !since.IsZero() && !r.At.After(since) {
+			continue
+		}
+		if !until.IsZero() && r.At.After(until) {
+			continue
+		}
+		if !afterAt.IsZero() && !(r.At.After(afterAt) || r.At.Equal(afterAt) && r.ID > afterID) {
+			continue
+		}
+		out = append(out, r)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (f *feedScopeViewsStore) CreateAssistantView(context.Context, db.AssistantViewRow, db.FeedRow) error {
+	return nil
+}
+
+func (f *feedScopeViewsStore) AssistantView(context.Context, string, string) (*db.AssistantViewRow, error) {
+	return nil, db.ErrAssistantViewNotFound
+}
+
+func (f *feedScopeViewsStore) AssistantViews(_ context.Context, c string) ([]db.AssistantViewRow, error) {
+	out := []db.AssistantViewRow{}
+	for _, v := range f.views {
+		if v.Conversation == c {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+func (f *feedScopeViewsStore) UpdateAssistantView(context.Context, string, string, int64, json.RawMessage, time.Time) (*db.AssistantViewRow, error) {
+	return nil, db.ErrAssistantViewNotFound
+}
+
+func (f *feedScopeViewsStore) AssistantCard(context.Context, string, string) (*db.AssistantViewRow, error) {
+	return nil, db.ErrAssistantViewNotFound
+}
+
+func (f *feedScopeViewsStore) BeginAssistantViewAction(context.Context, db.AssistantViewActionRow, int64) (*db.AssistantViewActionRow, bool, error) {
+	return nil, false, nil
+}
+
+func (f *feedScopeViewsStore) AssistantViewAction(context.Context, string, string) (*db.AssistantViewActionRow, error) {
+	return nil, nil
+}
+
+func (f *feedScopeViewsStore) AssistantViewActions(_ context.Context, c string) ([]db.AssistantViewActionRow, error) {
+	out := []db.AssistantViewActionRow{}
+	for _, a := range f.actions {
+		if a.Conversation == c {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (f *feedScopeViewsStore) ClaimAssistantViewDelivery(context.Context, string, string, time.Time) (*db.AssistantViewActionRow, error) {
+	return nil, nil
+}
+
+func (f *feedScopeViewsStore) SettleAssistantViewDelivery(context.Context, string, string, time.Time, string, string) error {
+	return nil
+}
+
+func (f *feedScopeViewsStore) PendingAssistantViewActions(context.Context, int) ([]db.AssistantViewActionRow, error) {
+	return nil, nil
+}
+
+func (f *feedScopeViewsStore) RegisterAssistantViewBlock(context.Context, db.AssistantViewBlockRow) (bool, error) {
+	return false, nil
+}
+
+func (f *feedScopeViewsStore) AssistantViewBlockKeys(context.Context, string) ([]string, error) {
+	return slices.Clone(f.blocks), nil
+}
+
+func (f *feedScopeViewsStore) RecordAssistantViewErrors(context.Context, string, string, string, []string, time.Time) error {
+	return nil
+}
+
+// #12216 item 16: an extension's feed of a visible conversation keeps non-health feedView items
+// aligned with its views, view_actions and view_blocks snapshot, while omitting empty-ref and
+// health-prefixed view items/views/view_actions defensively. A health conversation's feed stays 404.
+func TestConversationFeedViewsToAnExtension(t *testing.T) {
+	const (
+		shownViewID  = "view_trip_01"
+		shownTitle   = "Weekend itinerary"
+		healthViewID = healthhost.CardPrefix + "set_01"
+		healthTitle  = "Bench press working sets"
+		healthChatID = "view_health_chat_01"
+	)
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	viewJSON := func(title string) json.RawMessage {
+		raw, err := json.Marshal(map[string]any{"title": title, "blocks": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	st := &feedScopeViewsStore{
+		views: []db.AssistantViewRow{
+			{ID: shownViewID, Conversation: "conv1", MachineID: "server", View: viewJSON(shownTitle), Version: 1, CreatedAt: at, UpdatedAt: at},
+			{ID: healthViewID, Conversation: "conv1", MachineID: "server", View: viewJSON(healthTitle), Version: 1, CreatedAt: at, UpdatedAt: at},
+			{ID: healthChatID, Conversation: "h0", MachineID: "server", View: viewJSON("Sleep review"), Version: 1, CreatedAt: at, UpdatedAt: at},
+		},
+		actions: []db.AssistantViewActionRow{
+			{Conversation: "conv1", Key: shownViewID, Action: "confirm", Status: "sent", Values: json.RawMessage(`{"note":"Train"}`), At: at, UpdatedAt: at},
+			{Conversation: "conv1", Key: healthViewID, Action: "save", Status: "sent", Values: json.RawMessage(`{"weight":"80kg"}`), At: at, UpdatedAt: at},
+		},
+		blocks: []string{"block_itinerary_1"},
+	}
+	e := newTodoEnv(t, st)
+	e.sessions("server", scopeListed()...)
+	ctx := context.Background()
+	for _, entry := range []struct {
+		conv, ref string
+		body      any
+	}{
+		{"conv1", shownViewID, map[string]any{"view": map[string]any{"id": shownViewID, "title": shownTitle}}},
+		{"conv1", healthViewID, map[string]any{"view": map[string]any{"id": healthViewID, "title": healthTitle}}},
+		{"conv1", "", map[string]any{"view": map[string]any{"title": "Missing ref view"}}},
+		{"h0", healthChatID, map[string]any{"view": map[string]any{"id": healthChatID, "title": "Sleep review"}}},
+	} {
+		if _, err := e.s.appendFeedAt(ctx, entry.conv, feedView, entry.ref, entry.body, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, q := range []string{"", "?paginate=1"} {
+		path := "/api/v1/assistant/conversations/conv1/feed" + q
+		device := e.must("GET", path, "").Body.Bytes()
+		for _, want := range []string{shownViewID, shownTitle, healthViewID, healthTitle, "Missing ref view", "block_itinerary_1"} {
+			if !bytes.Contains(device, []byte(want)) {
+				t.Fatalf("%s: device missing %q: %s", path, want, device)
+			}
+		}
+		for _, role := range []string{roleExtension, "readonly"} {
+			w := e.doAs(role, "GET", path, "")
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s (%s): %d %s", path, role, w.Code, w.Body)
+			}
+			var out struct {
+				Items       []FeedItem                 `json:"items"`
+				Views       map[string]json.RawMessage `json:"views"`
+				ViewActions map[string]json.RawMessage `json:"view_actions"`
+				ViewBlocks  []string                   `json:"view_blocks"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatalf("%s (%s): unmarshal: %v", path, role, err)
+			}
+			if !slices.ContainsFunc(out.Items, func(it FeedItem) bool { return it.Kind == feedView && it.Ref == shownViewID }) {
+				t.Errorf("%s (%s): missing %s feedView item: %+v", path, role, shownViewID, out.Items)
+			}
+			if _, ok := out.Views[shownViewID]; !ok {
+				t.Errorf("%s (%s): missing %s in views: %+v", path, role, shownViewID, out.Views)
+			}
+			if _, ok := out.ViewActions[shownViewID]; !ok {
+				t.Errorf("%s (%s): missing %s in view_actions: %+v", path, role, shownViewID, out.ViewActions)
+			}
+			if !slices.Contains(out.ViewBlocks, "block_itinerary_1") {
+				t.Errorf("%s (%s): missing block_itinerary_1 in view_blocks: %+v", path, role, out.ViewBlocks)
+			}
+			noneOf(t, role+" "+path, w.Body.Bytes(), healthViewID, healthTitle, "80kg", "Missing ref view")
+		}
+	}
+
+	if w := e.doAs(roleExtension, "GET", "/api/v1/assistant/conversations/h0/feed", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("health conversation feed should stay 404 for extension: %d %s", w.Code, w.Body)
+	}
 }

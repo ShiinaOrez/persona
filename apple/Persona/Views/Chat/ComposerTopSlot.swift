@@ -16,9 +16,8 @@ struct ComposerTopSlot: View {
 }
 
 /// Queued messages docked inside the top edge of the Assistant's `ShellComposerBar` card, separated from the input
-/// field by a hairline divider. Collapsed to one concise row (count + first-message preview + one-tap Send Now);
-/// expanding discloses the full interactive queue list (edit, reorder, copy, delete, folded relayed group, sending rows)
-/// without leaving the composer card.
+/// field by a hairline divider and spacing. The collapsed header gives the first-message preview its own line under
+/// the count, with a separate Send Now button. Expanding discloses the interactive queue inside the composer card.
 struct ComposerQueuedTop: View {
     @Environment(AppModel.self) private var model
     let key: SessionKey
@@ -75,75 +74,57 @@ struct ComposerQueuedTop: View {
                 Rectangle()
                     .fill(Theme.Shell.composerStroke)
                     .frame(height: Theme.Size.hairline)
+                    .padding(.bottom, Theme.Space.xs)
             }
-            .animation(Theme.Motion.state, value: expanded)
             .transition(.opacity)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("queue-strip")
         }
     }
 
-    @ViewBuilder
     private func header(total: Int, preview: String?, own: Int, steers: Bool, persona: String) -> some View {
-        Group {
-            if typeSize >= Theme.interfaceLargestTypeSize {
-                ViewThatFits(in: .horizontal) {
-                    oneLineHeader(total: total, preview: preview, own: own, steers: steers, persona: persona)
-                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        toggleButton(total: total, preview: nil, multiline: true)
-                        sendNowButton(own: own, steers: steers, persona: persona)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                oneLineHeader(total: total, preview: preview, own: own, steers: steers, persona: persona)
-            }
+        let layout = typeSize >= Theme.interfaceLargestTypeSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.m))
+        return layout {
+            toggleButton(total: total, preview: preview)
+            sendNowButton(own: own, steers: steers, persona: persona)
         }
-        .padding(.horizontal, Theme.Space.l)
+        .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.sm)
     }
 
-    private func oneLineHeader(total: Int, preview: String?, own: Int, steers: Bool, persona: String) -> some View {
-        HStack(spacing: Theme.Space.s) {
-            toggleButton(total: total, preview: preview, multiline: false)
-            sendNowButton(own: own, steers: steers, persona: persona)
-        }
-    }
-
-    private func toggleButton(total: Int, preview: String?, multiline: Bool) -> some View {
+    private func toggleButton(total: Int, preview: String?) -> some View {
         Button {
             Haptics.tap()
-            withAnimation(Theme.Motion.state) { expanded.toggle() }
+            withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.state) { expanded.toggle() }
         } label: {
-            HStack(spacing: Theme.Space.xs) {
-                ThemedIcon(Theme.Icon.time)
-                    .font(Theme.Font.captionStrong)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text("\(total) queued [Queue Strip]")
-                    .font(Theme.Font.captionStrong)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(multiline ? nil : 1)
-                    .fixedSize(horizontal: !multiline, vertical: multiline)
-                if !expanded, let preview, !preview.isEmpty {
-                    Text(verbatim: "·")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.tertiary)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                HStack(spacing: Theme.Space.xs) {
+                    ThemedIcon(Theme.Icon.time)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
+                    Text("\(total) queued [Queue Strip]")
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    ThemedIcon(Theme.Icon.expand)
+                        .font(Theme.Font.labelStrong)
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                if !expanded, let preview, !preview.isEmpty {
                     Text(preview)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                 }
-                ThemedIcon(Theme.Icon.expand)
-                    .font(Theme.Font.labelStrong)
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tapTargetHeight(alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -155,16 +136,16 @@ struct ComposerQueuedTop: View {
     @ViewBuilder
     private func sendNowButton(own: Int, steers: Bool, persona: String) -> some View {
         if busy {
-            ProgressView().controlSize(.mini)
+            ProgressView().controlSize(.mini).tapTargetFrame()
         } else if steers, own > 0 {
             Button(action: sendNow) {
-                Label("Send Now [Queue Strip]", systemImage: Theme.Icon.sendNow)
+                Text("Send Now [Queue Strip]")
                     .font(Theme.Font.captionStrong)
                     .lineLimit(1)
-                    .fixedSize()
+                    .tapTargetHeight()
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.accent)
+            .themedButton()
+            .fixedSize(horizontal: true, vertical: false)
             .accessibilityHint(QueueStripHint.sendNow(persona: persona))
             .accessibilityIdentifier("queue-send-now")
         }

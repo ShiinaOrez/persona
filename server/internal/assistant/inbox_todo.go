@@ -347,6 +347,7 @@ func (s *Service) createTodoForInbox(ctx context.Context, inboxID, title, notes 
 	td, err := s.putNewTodo(ctx, row)
 	s.todos.writing.Unlock()
 	if err == nil {
+		s.categoryAfterTodoWrite(ctx, td.ID)
 		s.todosChanged(ctx)
 	}
 	return td, err == nil, err

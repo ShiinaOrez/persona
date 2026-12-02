@@ -8,7 +8,7 @@ import { sessionTitle } from "../../lib/format";
 import { openAgent, openTask } from "../../lib/handoff";
 import { interactionKicker } from "../../lib/row-line";
 import { stateName } from "../../lib/state-labels";
-import { useStore } from "../../lib/store";
+import { hubHas, useStore } from "../../lib/store";
 import { buildChildrenByParent } from "../../lib/todo-list-filter";
 import { openAsk, personalVerificationAsk, type Todo } from "../../lib/todos";
 import { latestReview, reviewState } from "../../lib/supervision";
@@ -326,6 +326,7 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
     setRunningMode(next);
     saveRunningTrayMode(next);
   };
+  const criterionReview = useStore((s) => hubHas(s.features, "todo_criterion_review"));
   const groups = foldBackground ? needsYouBySupervisor(waiting, conversation, directWaiting) : [{ supervisor: conversation, items: waiting }];
   const own = groups[0].items;
   const asking = own.filter(isAsking);
@@ -400,13 +401,7 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
         {tray === "finished" && <div data-tray-finished className="divide-y divide-line">
           <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} /></Suspense>
         </div>}
-        {tray === "verify" && <div data-tray-verify className="flex flex-col gap-2 p-2">
-          {entries.verify.map((item) => {
-            const key = openKey(item);
-            return <NeedsYouRow key={item.key} item={item} conversation={conversation} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
-          })}
-          {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
-        </div>}
+
         {tray === "review" && <div className="divide-y divide-line">
           {entries.review.map((item) => item.kind === "task" && <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} countsOpen={item.countsOpen} supervisorReview />)}
           {!entries.review.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
@@ -415,7 +410,8 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
           <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} /></Suspense>
           {!entries.parked.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
         </div>}
-        {tray === "needs" && <div className="flex flex-col gap-2 p-2">
+        {(tray === "needs" || criterionReview && tray === "verify") && <div data-tray-decisions className="flex flex-col gap-2 p-2">
+          {criterionReview && <h3 className="px-1 text-label font-semibold text-ink-2">{t("criterion-review.acceptance_decisions")}</h3>}
           {asking.map((item) => needsRow(item))}
           {ownAsks.map((ix) => <OwnAskRow key={ix.id} ix={ix} onOpen={() => openOwn(ix.id)} />)}
           {rest.map((item) => needsRow(item))}
@@ -429,6 +425,14 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
             );
           })}
           {!needsCount && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_pending")}</p>}
+        </div>}
+        {(tray === "verify" || criterionReview && tray === "needs") && <div data-tray-verify className="flex flex-col gap-2 p-2">
+          {criterionReview && <h3 className="px-1 text-label font-semibold text-ink-2">{t("criterion-review.acceptance_verifications")}</h3>}
+          {entries.verify.map((item) => {
+            const key = openKey(item);
+            return <NeedsYouRow key={item.key} item={item} conversation={conversation} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
+          })}
+          {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
         </div>}
       </div>
     </section>

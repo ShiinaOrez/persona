@@ -4,7 +4,7 @@
 // panel's columns (lib/route-axes.ts, ui/model-panel/Columns.tsx). The model and effort fields follow below it.
 import { useMemo } from "react";
 import { t } from "../i18n";
-import { axisChoices, entryOf, routeAxes, sourceFor, type AxisSource } from "../lib/route-axes";
+import { axisChoices, entryOf, pairSource, routeAxes, sourceFor, type AxisSource } from "../lib/route-axes";
 import { AxisChips } from "./model-panel/Columns";
 
 export function RouteAxisFields({ sources, value, onChange, disabled, autoLabel }: {
@@ -43,7 +43,7 @@ export function RouteAxisFields({ sources, value, onChange, disabled, autoLabel 
         frozen={Boolean(disabled)}
         onSelect={(channel) => {
           const runtime = entry?.runtime ?? axes.entries.find((e) => e.channel === channel)?.runtime;
-          const id = axes.entries.find((e) => e.runtime === runtime && e.channel === channel)?.id;
+          const id = pairSource(axes, runtime, channel);
           if (id) onChange(id);
         }}
       />

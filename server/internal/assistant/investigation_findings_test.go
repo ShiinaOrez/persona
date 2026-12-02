@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +26,12 @@ func findingTask(t *testing.T, st Store) (*Service, Todo) {
 
 func findingTaskWithHub(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f := newQuietServiceOn(t, st)
+	return findingTaskWithOpts(t, st, Options{})
+}
+
+func findingTaskWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeHub, Todo) {
+	t.Helper()
+	s, f := newQuietServiceWithOpts(t, st, shortSuperviseTimings, opts)
 	holdDigest(s)
 	raw := json.RawMessage(`{"tasks":[{"title":"Investigate request problems","prompt":"Find and classify each error.","goal":"A list of findings","machine":"box","cwd":"/code/app","readonly":true,"multi_issue_report":true}]}`)
 	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
@@ -733,18 +739,38 @@ func TestInvestigationFindingsParentDeleteBlockedUntilFollowUpResolved(t *testin
 
 type investigationConnectedDevices struct {
 	*fakeDevices
+	mu   sync.Mutex
 	conn map[string]time.Time
 }
 
-func (d *investigationConnectedDevices) ConnectedAt(id string) time.Time { return d.conn[id] }
+func (d *investigationConnectedDevices) setConn(id string, at time.Time) {
+	d.mu.Lock()
+	if d.conn == nil {
+		d.conn = map[string]time.Time{}
+	}
+	d.conn[id] = at
+	d.mu.Unlock()
+}
+
+func (d *investigationConnectedDevices) ConnectedAt(id string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.conn[id]
+}
+
 func (d *investigationConnectedDevices) List() []devices.Summary {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	out := make([]devices.Summary, 0, len(d.conn))
 	for id := range d.conn {
 		out = append(out, devices.Summary{ID: id, Name: id, Online: true, Reachable: true})
 	}
 	return out
 }
+
 func (d *investigationConnectedDevices) Summary(id string) (devices.Summary, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if _, ok := d.conn[id]; !ok {
 		return devices.Summary{}, false
 	}
@@ -785,13 +811,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("recent_reconnect_grace_blocks_stale_orphan_recovery", func(t *testing.T) {
-		s, f, todo := findingTaskWithHub(t, nil)
+		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		s.devs = &investigationConnectedDevices{fakeDevices: &fakeDevices{}, conn: map[string]time.Time{worker.MachineID: now.Add(-30 * time.Second)}}
+		devs.setConn(worker.MachineID, now.Add(-30*time.Second))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
 			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
@@ -807,13 +834,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("cached_orphan_predating_reconnect_blocks_recovery", func(t *testing.T) {
-		s, f, todo := findingTaskWithHub(t, nil)
+		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		s.devs = &investigationConnectedDevices{fakeDevices: &fakeDevices{}, conn: map[string]time.Time{worker.MachineID: now.Add(-5 * time.Minute)}}
+		devs.setConn(worker.MachineID, now.Add(-5*time.Minute))
 		s.orphans.mu.Lock()
 		s.orphans.now = map[string]TodoOrphan{
 			todo.ID: {Reason: orphanClosed, Since: now.Add(-10 * time.Minute), key: "orphaned:" + worker.MachineID + "/" + worker.SessionID + "@2026-11-28T00:00:00Z"},
@@ -852,13 +880,14 @@ func TestInvestigationFindingsWorkerGoneFailClosedOnUnknownAndReconnect(t *testi
 	})
 
 	t.Run("fresh_post_connect_orphan_allows_recovery", func(t *testing.T) {
-		s, f, todo := findingTaskWithHub(t, nil)
+		devs := &investigationConnectedDevices{fakeDevices: &fakeDevices{}}
+		s, f, todo := findingTaskWithOpts(t, nil, Options{Devices: devs})
 		worker := todo.Agents[0]
 		now := time.Now().UTC()
 		f.mu.Lock()
 		f.sessions[worker.MachineID] = []proto.Session{}
 		f.mu.Unlock()
-		s.devs = &investigationConnectedDevices{fakeDevices: &fakeDevices{}, conn: map[string]time.Time{worker.MachineID: now.Add(-10 * time.Minute)}}
+		devs.setConn(worker.MachineID, now.Add(-10*time.Minute))
 		s.orphanWatch(ctx, now.Add(orphanReconnectWait+time.Minute))
 		if o, ok := s.orphanOf(todo.ID); !ok || o.Reason != orphanClosed {
 			t.Fatalf("expected fresh orphanClosed, got %+v ok=%v", o, ok)

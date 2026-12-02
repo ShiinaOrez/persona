@@ -38,21 +38,22 @@ func (s *Service) liveSideSupervisor(ctx context.Context, id string) bool {
 		return false
 	}
 	cfg := s.settings(ctx)
-	if cfg.MachineID == "" {
+	machine := s.directionMachine(ctx, cfg, id)
+	if machine == "" {
 		return false
 	}
-	inbox, known := s.inboxOrigin(ctx, cfg.MachineID, id)
+	inbox, known := s.inboxOrigin(ctx, machine, id)
 	if !known || inbox {
 		return false
 	}
-	c, ok := s.session(ctx, cfg.MachineID, id)
+	c, ok := s.session(ctx, machine, id)
 	if !ok || !c.Assistant || c.IsDeleted() || c.Archived || c.Space != "" {
 		return false
 	}
 	if runtimeSessionLacksSupervisionPolicy(c) {
 		return false
 	}
-	if _, guest, err := s.guestOf(ctx, cfg.MachineID, id); err != nil || guest {
+	if _, guest, err := s.guestOf(ctx, machine, id); err != nil || guest {
 		return false
 	}
 	return true
@@ -158,7 +159,8 @@ func (s *Service) assistantsConversation(ctx context.Context, machine string, c 
 	// Each on the machine it was recorded on: a session ID is only unique on its own computer.
 	if cfg := s.settings(ctx); c.SessionID != "" &&
 		(c.SessionID == cfg.Main && s.sameMachine(machine, cfg.mainRouteMachine()) ||
-			c.SessionID == cfg.BackgroundSupervisor && s.sameMachine(machine, cfg.BackgroundSupervisorMachineID)) {
+			c.SessionID == cfg.BackgroundSupervisor && s.sameMachine(machine, cfg.BackgroundSupervisorMachineID) ||
+			s.isLeader(ctx, c.SessionID) && s.sameMachine(machine, s.directionMachine(ctx, cfg, c.SessionID))) {
 		return true
 	}
 	return s.originNoted(ctx, machine, c.SessionID)

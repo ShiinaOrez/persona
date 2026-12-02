@@ -205,6 +205,11 @@ func (s *Service) setTodoRepositories(ctx context.Context, id string, in reposit
 		explicit = append(explicit, prLinkEditInputs(row.RepoID, row.Links)...)
 	}
 	s.reconcilePRLinkEdit(ctx, id, before, set, explicit)
+	if !slices.EqualFunc(before.Repositories, set.Repositories, func(a, b repository.TaskRepository) bool {
+		return a.SourceSnapshot.Identity.CanonicalURL == b.SourceSnapshot.Identity.CanonicalURL
+	}) {
+		s.categoryAfterTodoWrite(ctx, id)
+	}
 	s.todosChanged(ctx)
 	return s.describeTodoRepositories(ctx, set)
 }

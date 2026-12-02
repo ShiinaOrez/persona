@@ -19,6 +19,7 @@ vi.mock("../lib/current-assistant", async () => {
   return { useScopedMachines: () => store.useStore((s) => s.machines) };
 });
 vi.mock("../lib/store", () => ({
+  onHubEvent: () => () => {},
   getState: () => state,
   useStore: (selector: (value: typeof state) => unknown) => selector(state),
   hubHas: (features: string[], feature: string, unknown = false) => (features.length ? features.includes(feature) : unknown),
@@ -115,7 +116,7 @@ beforeEach(() => {
     asked.push(url);
     if (url.includes("/execution/catalog")) return json(executionCatalog);
     if (url.includes("/execution/validate")) return json({ spec: {}, level: "allowed", recommended: true });
-    if (url.endsWith("/workspaces")) return json({ workspaces: workspaceRows });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: workspaceRows });
     if (url.includes("/model-config/purposes/")) return json({ ...PURPOSE, purpose: { ...PURPOSE.purpose, effective } });
     const list = /\/machines\/([^/]+)\/launchers\/([^/?]+)\/models/.exec(url);
     if (list?.[2] === "agy" && new URL(url, "http://localhost").searchParams.get("host") === "herdr") {

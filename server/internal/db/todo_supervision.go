@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // ErrTodoRepositoryRevision means delivery must be checked against the current repository links.
@@ -66,11 +67,16 @@ type TodoSupervisionRow struct {
 // TodoCriterion is the latest report or check of one done_when entry. At and By
 // are absent for an entry nobody has checked; a report never accepts the task.
 type TodoCriterion struct {
-	Criterion string     `json:"criterion"`
-	State     string     `json:"state"` // pending, met, not_met
-	Evidence  string     `json:"evidence,omitempty"`
-	At        *time.Time `json:"at,omitempty"`
-	By        string     `json:"by,omitempty"` // agent:<machine>/<session>, supervisor:<conversation>, judge
+	EvidenceAt    *time.Time                        `json:"evidence_at,omitempty"`
+	ReturnReason  string                            `json:"return_reason,omitempty"`
+	ReturnPending bool                              `json:"return_pending,omitempty"`
+	Review        *assistantwire.CriterionReview    `json:"review,omitempty"`
+	Artifacts     []assistantwire.CriterionArtifact `json:"artifacts,omitempty"`
+	Criterion     string                            `json:"criterion"`
+	State         string                            `json:"state"` // pending, met, not_met
+	Evidence      string                            `json:"evidence,omitempty"`
+	At            *time.Time                        `json:"at,omitempty"`
+	By            string                            `json:"by,omitempty"` // agent:<machine>/<session>, supervisor:<conversation>, judge
 }
 
 // AlignTodoCriteria keeps the text and order of done_when authoritative. Reordered
@@ -87,6 +93,12 @@ func AlignTodoCriteria(doneWhen []string, criteria []TodoCriterion) []TodoCriter
 		if !ok || c.State != "pending" && c.State != "met" && c.State != "not_met" {
 			c = TodoCriterion{Criterion: text, State: "pending"}
 		}
+		if c.EvidenceAt != nil {
+			at := *c.EvidenceAt
+			c.EvidenceAt = &at
+		}
+		c.Review = nil // a read-only action projection is never persisted as authority
+		c.Artifacts = slices.Clone(c.Artifacts)
 		if c.At != nil {
 			at := *c.At
 			c.At = &at

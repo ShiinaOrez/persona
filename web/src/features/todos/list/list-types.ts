@@ -4,7 +4,7 @@ import type { MenuAt } from "../../../ui/menu-model";
 /** The list by status sections (default, #3156), by folder (#2526), by pinned direction (#4352) or as a graph of requests. */
 export const GROUPING_KEY = "persona.todos.grouping";
 
-export type TodoGrouping = "status" | "folder" | "direction" | "request";
+export type TodoGrouping = "status" | "folder" | "direction" | "request" | "category";
 
 export const DONE_UNCATEGORIZED_ID = "__uncategorized__";
 

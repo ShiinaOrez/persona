@@ -223,7 +223,7 @@ func (s *Service) kbFileTurn(e *kb.Engine, t assistantwire.KBAgentTurn) {
 	if e.Store.ReadOnly() {
 		return
 	}
-	projects := e.ProjectsForDir(t.MachineID, t.Cwd)
+	projects := e.ProjectsForAgent(t.MachineID, t.SessionID, t.Cwd)
 	if len(projects) == 0 {
 		return
 	}

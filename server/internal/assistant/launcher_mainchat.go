@@ -21,7 +21,7 @@ import (
 // or codex app-server started through the launcher's shell command (node/assistant_start.go), or a runtime that
 // declared caps.assistant. The picker (?purpose=assistant) lists assistantLaunchers (modelProviderCompatible), and the
 // check before each message (sendModel) holds a launcher to the same list through mainChatFit. On top of that, the
-// pickers leave out a launcher whose latest health check failed (launcher_health_check.go, withHealth): health keeps a
+// pickers separate launchers whose latest health check failed into unavailable (launcher_health_check.go, withHealth): health keeps a
 // message from being refused as launcher_missing on a wrong read, but a failing launcher is not refused here, and a
 // model configuration that names one is left alone.
 
@@ -355,6 +355,10 @@ func (s *Service) finishMainChatModel(ctx context.Context, machine, purpose stri
 		return "", err
 	}
 	if r.fit == mainChatFits {
+		model, _ := params["model"].(string)
+		if _, blocked := s.modelQuotaUnavailable(ctx, machine, name, model); blocked {
+			return "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": model})
+		}
 		return "", nil
 	}
 	if r.discoveryErr != nil {
@@ -550,14 +554,15 @@ const (
 
 // unavailableLauncher is one launcher or provider the main chat can't run on a machine, and why in the user's words.
 type unavailableLauncher struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name,omitempty"` // a Persona-managed provider's own name, or a runtime's for its provider ("" shows Name)
-	Kind        string `json:"kind"`                   // launcher | api
-	Agent       string `json:"agent,omitempty"`
-	API         string `json:"api,omitempty"` // a direct API provider's protocol: messages | responses | chat
-	Code        string `json:"code"`
-	Reason      string `json:"reason"`
-	Instead     string `json:"instead,omitempty"` // the launcher set up to run the assistant for this one here (assistantFor), by name
+	Name        string     `json:"name"`
+	DisplayName string     `json:"display_name,omitempty"` // a Persona-managed provider's own name, or a runtime's for its provider ("" shows Name)
+	Kind        string     `json:"kind"`                   // launcher | api
+	Agent       string     `json:"agent,omitempty"`
+	API         string     `json:"api,omitempty"` // a direct API provider's protocol: messages | responses | chat
+	Code        string     `json:"code"`
+	Reason      string     `json:"reason"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"` // known subscription reset; unavailable entries remain unselectable
+	Instead     string     `json:"instead,omitempty"`   // the launcher set up to run the assistant for this one here (assistantFor), by name
 }
 
 // mainChatUnavailable lists what the main chat's model panel shows as unavailable on machine, with why in lang: the

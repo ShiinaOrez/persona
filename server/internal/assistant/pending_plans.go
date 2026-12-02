@@ -120,20 +120,28 @@ func (s *Service) planWithSpace(ctx context.Context, p *TaskPlan) *TaskPlan {
 	copied := false
 	s.todos.mu.RLock()
 	for i, task := range p.Tasks {
-		if task.TodoID == "" || task.Error == "" && task.ErrorCode == "" && task.WorkspaceError == nil && task.Start == nil {
+		changed := false
+		if task.Placement != nil {
+			norm := task.Placement.normalizedForView()
+			if norm.Status != task.Placement.Status || norm.Choice != task.Placement.Choice || norm.Target != task.Placement.Target {
+				task.Placement = norm
+				changed = true
+			}
+		}
+		if task.TodoID != "" && (task.Error != "" || task.ErrorCode != "" || task.WorkspaceError != nil || task.Start != nil) {
+			if todo := s.todos.todos[task.TodoID]; todo != nil {
+				closedClean := todo.DoneAt != nil && !todo.failedStart()
+				startedClean := todo.DoneAt == nil && todo.StartError == "" && todoHasStartedAgent(*todo)
+				if closedClean || startedClean {
+					task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
+					task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil
+					changed = true
+				}
+			}
+		}
+		if !changed {
 			continue
 		}
-		todo := s.todos.todos[task.TodoID]
-		if todo == nil {
-			continue
-		}
-		closedClean := todo.DoneAt != nil && !todo.failedStart()
-		startedClean := todo.DoneAt == nil && todo.StartError == "" && todoHasStartedAgent(*todo)
-		if !closedClean && !startedClean {
-			continue
-		}
-		task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
-		task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil
 		if !copied {
 			cp.Tasks = slices.Clone(p.Tasks)
 			copied = true

@@ -181,7 +181,7 @@ export function Button({
 }: {
   children: React.ReactNode;
   tone?: BtnTone;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   disabled?: boolean;
   type?: "button" | "submit";
   className?: string;

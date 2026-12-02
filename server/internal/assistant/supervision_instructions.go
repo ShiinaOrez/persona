@@ -103,7 +103,7 @@ func (s *Service) supervisionInstructions(ctx context.Context, machine, id strin
 			// Role persistence must not add a new owner-send failure mode. Without a durable baseline, retain the legacy
 			// complete policy for this send and retry the compact selection on a later idle send.
 			policy := prompts.RenderSupervisionInstructions()
-			return s.leaderPolicy(ctx, id, policy, false, role)
+			return s.leaderPolicy(ctx, id, policy, false, role, cfg)
 		}
 	}
 	policyRole := role
@@ -114,13 +114,13 @@ func (s *Service) supervisionInstructions(ctx context.Context, machine, id strin
 			// A pre-role-filtering process has no baseline. Keep its complete legacy policy until an idle send instead of
 			// presenting a new fingerprint that the node must refuse as busy.
 			policy := prompts.RenderSupervisionInstructions()
-			return s.leaderPolicy(ctx, id, policy, false, role)
+			return s.leaderPolicy(ctx, id, policy, false, role, cfg)
 		}
 	}
-	policy := supervisionPolicyFor(policyRole, cfg.modelLedOn())
+	policy := cfg.supervisionPolicyFor(policyRole)
 	// A leader's own direction notes and leader/side role changes follow its role policy (direction_notes.go): both wait
 	// for an idle send and roll back together if that send is refused. Former leaders keep remaining tasks as side supervisors.
-	return s.leaderPolicy(ctx, id, policy, idle, role)
+	return s.leaderPolicy(ctx, id, policy, idle, role, cfg)
 }
 
 func (s *Service) putSupervisionInstructions(ctx context.Context, machine, id string, p map[string]any) error {
@@ -136,7 +136,7 @@ func (s *Service) putSupervisionInstructions(ctx context.Context, machine, id st
 			if !ok {
 				return fmt.Errorf("invalid supervision startup role %T", startup)
 			}
-			text = supervisionPolicyFor(role, s.modelLedOrchestration(ctx))
+			text = s.settings(ctx).supervisionPolicyFor(role)
 		}
 	}
 	p["supervision_instructions"] = text

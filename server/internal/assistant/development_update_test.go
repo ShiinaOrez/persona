@@ -38,8 +38,9 @@ func TestPublishedManagerFollowsVerifiedPackageAfterLocalRedeploy(t *testing.T) 
 	name := update.PackageName(program, platform)
 	file := update.File{Name: name, Size: int64(len(body)), SHA256: digest, BinarySHA256: digest}
 	manifest := update.Manifest{Version: target.Version, Build: target.Build, Commit: target.Commit,
-		Programs: map[string]map[string]update.File{program: {platform: file}},
-		Files:    map[string]update.File{platform: {Name: update.PackageName("personad", platform)}}}
+		Programs:     map[string]map[string]update.File{program: {platform: file}},
+		Files:        map[string]update.File{platform: {Name: update.PackageName("personad", platform)}},
+		HubPreflight: json.RawMessage(`{"format":1,"manager_from_generation":1}`)}
 	var tampered atomic.Bool
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" {
@@ -76,7 +77,7 @@ func TestPublishedManagerFollowsVerifiedPackageAfterLocalRedeploy(t *testing.T) 
 	}
 	tampered.Store(false)
 	image, err := prepareDevelopmentManager(t.Context(), dir, target, d, idle, localRedeploy)
-	if err != nil || image == nil || image.Target != target || image.SHA256 != digest {
+	if err != nil || image == nil || image.Target != target || image.SHA256 != digest || image.FromGeneration != 1 {
 		t.Fatalf("verified package after local Redeploy: %v, %v", image, err)
 	}
 }

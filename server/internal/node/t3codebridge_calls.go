@@ -24,6 +24,9 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 		Cwd       string        `json:"cwd"`
 		Prompt    string        `json:"prompt"`
 		Resume    string        `json:"resume"`
+		Launcher  string        `json:"launcher"`
+		AgentType string        `json:"agent_type"`
+		Model     string        `json:"model"`
 	}
 	_ = json.Unmarshal(params, &p)
 	var pics []t3codePicture // checked before anything is sent: a picture T3 Code would not take refuses the message
@@ -45,10 +48,12 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 			}
 			return nil, &rpc.Error{Code: "unsupported", Message: "unsupported: 只能接着 T3 Code 里还在的线程"}
 		}
+		asked := t3codeAsked{launcher: strings.TrimSpace(p.Launcher), kind: strings.TrimSpace(p.AgentType),
+			model: strings.TrimSpace(p.Model)}
 		if strings.TrimSpace(p.Prompt) == "" && len(pics) == 0 {
-			return b.openWaiting(p.Cwd) // T3 Code starts a thread only with its first message: it waits for one
+			return b.openWaiting(ctx, p.Cwd, asked) // T3 Code starts a thread only with its first message: it waits for one
 		}
-		return b.startThread(ctx, p.Cwd, p.Prompt, pics)
+		return b.startThread(ctx, p.Cwd, p.Prompt, pics, asked)
 	}
 
 	b.mu.Lock()
@@ -173,12 +178,12 @@ func (b *t3codeBridge) projectFor(cwd string) (t3codeProject, bool) {
 }
 
 // startThread starts a thread in the T3 project that holds cwd, with its first message (launch).
-func (b *t3codeBridge) startThread(ctx context.Context, cwd, prompt string, pics []t3codePicture) (any, error) {
+func (b *t3codeBridge) startThread(ctx context.Context, cwd, prompt string, pics []t3codePicture, asked t3codeAsked) (any, error) {
 	p, found := b.projectFor(cwd)
 	if !found {
 		return nil, errT3CodeOutsideProjects()
 	}
-	th, err := b.launch(ctx, p, prompt, pics)
+	th, err := b.launch(ctx, p, prompt, pics, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -199,17 +204,25 @@ func errT3CodeOutsideProjects() error {
 }
 
 // launch starts a thread in project p with its first message (`t3 thread start`, or through T3 Code's MCP tools when it
-// carries pictures), with T3 Code's defaults for that project (its default model and mode, the project's root as its
-// workspace), and answers the thread as the bridge knows it until T3 Code lists it.
-func (b *t3codeBridge) launch(ctx context.Context, p t3codeProject, prompt string, pics []t3codePicture) (t3codeThreadListed, error) {
+// carries pictures), with the provider and model picked for what its start asked (modelFor), T3 Code's default mode
+// for that project and the project's root as its workspace, and answers the thread as the bridge knows it until T3
+// Code lists it.
+func (b *t3codeBridge) launch(ctx context.Context, p t3codeProject, prompt string, pics []t3codePicture, asked t3codeAsked) (t3codeThreadListed, error) {
+	sel, err := b.modelFor(ctx, p, asked)
+	if err != nil {
+		return t3codeThreadListed{}, err
+	}
 	var launched t3codeLaunched
 	if len(pics) > 0 {
-		var err error
-		if launched, err = b.launchPictures(ctx, p, prompt, pics); err != nil {
+		if launched, err = b.launchPictures(ctx, p, prompt, pics, sel); err != nil {
 			return t3codeThreadListed{}, err
 		}
 	} else {
-		out, err := t3codeRun(ctx, prompt, "thread", "start", "--json", p.ID, "-")
+		args := []string{"thread", "start", "--json"}
+		if sel != nil {
+			args = append(args, "--provider", sel.InstanceID, "--model", sel.Model)
+		}
+		out, err := t3codeRun(ctx, prompt, append(args, p.ID, "-")...)
 		if err != nil {
 			return t3codeThreadListed{}, err
 		}
@@ -225,8 +238,12 @@ func (b *t3codeBridge) launch(ctx context.Context, p t3codeProject, prompt strin
 	if launched.RunID != nil {
 		status = "starting"
 	}
-	return t3codeThreadListed{ThreadID: launched.ThreadID, ProjectID: p.ID, Title: t3codeLaunchTitle(prompt), Status: status,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}, nil
+	th := t3codeThreadListed{ThreadID: launched.ThreadID, ProjectID: p.ID, Title: t3codeLaunchTitle(prompt), Status: status,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if sel != nil {
+		th.ProviderInstanceID, th.Model = sel.InstanceID, sel.Model
+	}
+	return th, nil
 }
 
 // t3codeTitleOf is the title T3 Code gives a thread started without one: its message's first line.

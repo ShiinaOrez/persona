@@ -1,6 +1,6 @@
 {
   "name": "conversations_switch",
-  "description": "Preview switches. `fresh_segment` makes a clean same-execution segment when idle; non-idle refuses `busy`. Ordinary busy chats wait. Returns batch/restore IDs.",
+  "description": "Preview switches. `fresh_segment` needs idle (else `busy`); busy chats wait. Returns batch/restore IDs.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -14,6 +14,9 @@
         "uniqueItems": true
       },
       "machine_id": {
+        "type": "string"
+      },
+      "target_machine_id": {
         "type": "string"
       },
       "runtime": {

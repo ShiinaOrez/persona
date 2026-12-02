@@ -452,6 +452,9 @@ func (s *Service) adopt(ctx context.Context, botID, pending, tier string, app la
 		b.TokenExpiresAt, b.RefreshExpiresAt = tok.ExpiresAt, tok.RefreshExpiresAt
 		b.AuthorizedAt, b.GrantedScopes = now, slices.Clone(tok.Scopes)
 		b.Health, b.LastError, b.Failures, b.RemindedDays, b.SkippedScopes = larksyncwire.HealthOK, "", 0, nil, nil
+		// A new grant ends the prior authentication incident. Its first successful read is still due.
+		b.FullSync = b.FullSync.AfterReconnect()
+		b.IncrementalSync = b.IncrementalSync.AfterReconnect()
 		b.NextRunAt = now
 		b.NextIMRunAt = now
 		st.clearDegradedIfVerified(botID)

@@ -79,7 +79,8 @@ extension ChatStore: ChatContinuityAdapting {
     }
 
     private func shadow(_ input: NativeContinuityInput, gap: ChatStore.Gap? = nil) {
-        guard let hook = Self.shadowHook, continuityShadowEnabled else { return }
+        // The pre-clear mirror contract has no retired history window or lower transcript boundary.
+        guard clearFloorSeq == nil, let hook = Self.shadowHook, continuityShadowEnabled else { return }
         let snapshot = initialContinuitySnapshot ?? nativeSnapshot()
         let result = nativeResult()
         if initialContinuitySnapshot == nil { initialContinuitySnapshot = snapshot }

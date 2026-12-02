@@ -37,7 +37,7 @@ func TestPublishPackagesMigratesOnlyOwnedAliases(t *testing.T) {
 
 	var previous os.FileInfo
 	for range 2 {
-		if err := PublishPackages(stage, dir, Build{Version: "v2"}); err != nil {
+		if err := PublishPackages(stage, dir, Build{Version: "v2"}, nil); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{canonical, windows} {
@@ -83,7 +83,7 @@ func TestPublishPackagesDoesNotWriteThroughDirectoryPointer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stage, "personad-linux-amd64"), []byte("new"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := PublishPackages(stage, dir, Build{Version: "v2"}); err != nil {
+	if err := PublishPackages(stage, dir, Build{Version: "v2"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if files, err := os.ReadDir(outside); err != nil || len(files) != 0 {

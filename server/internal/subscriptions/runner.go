@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 // The runner's limits (docs/extensions/subscriptions.md "Running").
@@ -317,6 +318,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 		trigger = TriggerRetry
 	}
 	if !s.readAllowed(ctx, sub) {
+		next.syncReconnectSince = time.Time{}
 		// Provider capability is a per-subscription authorization boundary. Do not turn one unsupported source into a
 		// global connector outage, and do not reach its catalog or body pull.
 		next.RunState, next.Error = StateNotConnected, &Problem{CodeNotConnected, "The source is paused by private-chat visibility."}
@@ -327,6 +329,9 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	}
 	c, ok := s.o.Connectors.Find(ctx, sub.Connector)
 	if !ok || !c.ready() {
+		if ok && c.Enabled && c.Status == connectorwire.StateNotSignedIn && next.syncReconnectSince.IsZero() {
+			next.syncReconnectSince = start
+		}
 		// Not a failure and not a run: it resumes by itself once the connector can be called.
 		next.RunState, next.Error = StateNotConnected, &Problem{CodeNotConnected, "The connector cannot be reached now."}
 		n := s.nextRun(next, start, false)
@@ -505,6 +510,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	// Only the terminal page ends the Inbox's catch-up: it must include every page of the original window.
 	caughtUp := false
 	if pl.continuation == nil {
+		next.syncReconnectSince = time.Time{}
 		if from := inboxFrom(next); from != nil && (next.InboxCatchup == nil || next.InboxCatchup.Before(*from)) {
 			next.InboxCatchup, caughtUp = &start, true
 		}
@@ -684,4 +690,45 @@ func nextDaily(hhmm string, now time.Time, loc *time.Location) time.Time {
 		t = time.Date(l.Year(), l.Month(), l.Day()+1, h, m, 0, 0, loc)
 	}
 	return t.UTC()
+}
+
+// SyncHealth projects the last persisted pull and its failure window without copying provider detail.
+func (sub Subscription) SyncHealth() *connectorwire.SyncHealth {
+	h := &connectorwire.SyncHealth{Stage: connectorwire.SyncSubscription, LastP0At: sub.lastSyncP0At, LastP1At: sub.lastSyncP1At}
+	if !on(sub) {
+		h.State = connectorwire.SyncDisabled
+		return h
+	}
+	if sub.LastOKAt != nil {
+		h.LastSuccessAt = *sub.LastOKAt
+	}
+	if !sub.syncReconnectSince.IsZero() {
+		observed := h.Observe(sub.syncReconnectSince, 0, connectorwire.SyncReadLoginRefused)
+		return &observed
+	}
+	if sub.LastRunAt == nil {
+		return nil
+	}
+	h.LastAttemptAt = *sub.LastRunAt
+	switch sub.RunState {
+	case "", StateOK:
+		h.State = connectorwire.SyncHealthy
+	case StateRateLimited:
+		h.State, h.Code = connectorwire.SyncPartial, connectorwire.SyncReadRateLimited
+	case StateFailing, StateNeedsRecipe, StateNotConnected:
+		h.State, h.Code = connectorwire.SyncPartial, connectorwire.SyncReadFailed
+	default:
+		return nil
+	}
+	if h.Code != "" && sub.FailingSince != nil {
+		h.FailureSince, h.Failures = *sub.FailingSince, sub.FailCount
+		if sub.DailyAt != "" {
+			// A daily source is overdue from the first scheduled run that actually failed.
+			h.Sustained = true
+		} else {
+			interval := time.Duration(max(sub.IntervalSeconds, floorOf(sub.Recipe.Mode, sub.SourceMin))) * time.Second
+			h.Sustained = connectorwire.SustainedSyncFailure(h.Failures, h.FailureSince, h.LastAttemptAt, interval)
+		}
+	}
+	return h
 }

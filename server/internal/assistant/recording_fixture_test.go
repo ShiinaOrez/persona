@@ -70,10 +70,15 @@ type meetingFixture struct {
 
 func newMeetingFixture(t *testing.T) *meetingFixture {
 	t.Helper()
+	return newMeetingFixtureWithOpts(t, Options{})
+}
+
+func newMeetingFixtureWithOpts(t *testing.T, opts Options) *meetingFixture {
+	t.Helper()
 	needsRecordingModule(t)
 	f := newFakeHub().withMachine()
 	// Background answers may log after a test returns: they log nowhere.
-	s := kbServiceOn(t, f, newKBStore(), t.TempDir(), func(string, ...any) {})
+	s := kbServiceOnOpts(t, f, newKBStore(), t.TempDir(), func(string, ...any) {}, opts)
 	applyShortRec(t, s)
 	setSettings(t, s, func(v *Settings) { v.Main = "c-main" })
 	model := &meetingModelFake{reply: `{"question":"","answer":"We kept the cap.","sources":[]}`}
@@ -349,7 +354,12 @@ type roomFixture struct {
 
 func newRoomFixture(t *testing.T) *roomFixture {
 	t.Helper()
-	m := newMeetingFixture(t)
+	return newRoomFixtureWithOpts(t, Options{})
+}
+
+func newRoomFixtureWithOpts(t *testing.T, opts Options) *roomFixture {
+	t.Helper()
+	m := newMeetingFixtureWithOpts(t, opts)
 	r := &roomFixture{meetingFixture: m}
 	// The feeder's looks wait for the test (look): each timer it sets is kept, never run by itself.
 	recAfter(m.s, func(_ time.Duration, fn func()) func() bool {

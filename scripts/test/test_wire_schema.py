@@ -256,6 +256,12 @@ def urgent_call_values():
     for where, c in domain_cases("urgent-call"):
         yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
 
+def live_calls_values():
+    """(definition, sample) of every value of the calls going on now (#21320)."""
+    for where, c in domain_cases("live-calls"):
+        yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
+
+
 def map_tiles():
     """(definition, sample) of every answer GET /api/v1/map-tiles gives for a manager.json map-tiles pins (#20774)."""
     for c in cases("map-tiles/descriptors.json"):
@@ -268,10 +274,15 @@ def hub_upgrade_statuses():
             yield "HubUpgradeStatus", where, status
 
 
-SAMPLES = {"agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,
+def criterion_evidence():
+    for where, c in domain_cases("criterion-evidence"):
+        yield c["expected"]["definition"], f"{where}.expected.value", c["expected"]["value"]
+
+
+SAMPLES = {"criterion-evidence.schema.json": criterion_evidence, "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "counts.schema.json": counts_views, "ids.schema.json": wire_ids,
            "hub-upgrade.schema.json": hub_upgrade_statuses,
            "inbox-offers.schema.json": inbox_offers, "inbox-sources.schema.json": inbox_sources,
-           "integrations-projection.schema.json": integrations_projections,
+           "integrations-projection.schema.json": integrations_projections, "live-calls.schema.json": live_calls_values,
            "machine-handoff.schema.json": machine_handoffs, "map-tiles.schema.json": map_tiles, "plan-start.schema.json": plan_starts, "prompt-cache.schema.json": prompt_caches,
            "recents.schema.json": recent_setups, "urgent-call.schema.json": urgent_call_values,
            "task-core.schema.json": functools.partial(task_contracts, "task-core"),

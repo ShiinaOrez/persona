@@ -39,7 +39,7 @@ func TestHubOnlyUpdateNeverFetchesOrInstallsNodePackages(t *testing.T) {
 	if pending.Nodes != "" {
 		t.Fatalf("staged nodes: %s", pending.Nodes)
 	}
-	h.upd.updateNodes(context.Background(), t.TempDir(), pending.FromVersion)
+	h.upd.updateNodes(update.Pending{Nodes: t.TempDir(), FromVersion: pending.FromVersion})
 	if _, err := os.Stat(nodes); !os.IsNotExist(err) {
 		t.Fatalf("node directory recreated: %v", err)
 	}
@@ -69,12 +69,12 @@ func TestHubOnlyUpdateSetsAsideOldNodeBuilds(t *testing.T) {
 	h := newTestHub(t)
 	h.version = "v2"
 
-	h.upd.updateNodes(context.Background(), "", "v2") // the same version again: still the hub's own
+	h.upd.updateNodes(update.Pending{FromVersion: "v2"}) // the same version again: still the hub's own
 	if _, err := os.Stat(filepath.Join(nodes, "personad-linux-arm64")); err != nil {
 		t.Fatalf("a reinstall of the same version moved the hub's own build: %v", err)
 	}
 
-	h.upd.updateNodes(context.Background(), "", "v1")
+	h.upd.updateNodes(update.Pending{FromVersion: "v1"})
 	if _, err := os.Stat(filepath.Join(nodes, "personad-linux-arm64")); !os.IsNotExist(err) {
 		t.Fatalf("the v1 build still passes for v2: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestHubOnlyUpdateSetsAsideOldNodeBuilds(t *testing.T) {
 	h.cfg.AutoUpdateNodes = true
 	write("personad-linux-amd64", "v2 build")
 	h.version = "v3"
-	h.upd.updateNodes(context.Background(), "", "v2")
+	h.upd.updateNodes(update.Pending{FromVersion: "v2"})
 	if _, err := os.Stat(filepath.Join(nodes, "personad-linux-amd64")); !os.IsNotExist(err) {
 		t.Fatalf("the v2 build still passes for v3 with node updates on: %v", err)
 	}

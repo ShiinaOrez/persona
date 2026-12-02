@@ -311,8 +311,9 @@ func TestOrchestrationPolicyPromptBudgetAndZeroGuidedDrift(t *testing.T) {
 	}
 	setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy = orchestrationModelLed })
 	mlPolicy := sendMain()
-	if mlPolicy != supervisionPolicyFor(supervisionrole.RoleMain(), true) {
-		t.Fatalf("model_led main policy mismatch: got %d bytes, want %d", len(mlPolicy), len(supervisionPolicyFor(supervisionrole.RoleMain(), true)))
+	wantModelLed := (Settings{OrchestrationPolicy: orchestrationModelLed}).supervisionPolicyFor(supervisionrole.RoleMain())
+	if mlPolicy != wantModelLed {
+		t.Fatalf("model_led main policy mismatch: got %d bytes, want %d", len(mlPolicy), len(wantModelLed))
 	}
 	if strings.Contains(mlPolicy, "Direction lead:") || strings.Contains(mlPolicy, "Background supervisor:") {
 		t.Fatalf("main model_led policy leaked other role sections:\n%s", mlPolicy)

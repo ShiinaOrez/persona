@@ -25,9 +25,19 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 	defer tick.Stop()
 	var lastError string
 	var ready bool
-	for {
+	// Report readiness immediately. Give a restarted worker one polling interval before it
+	// re-offers a package whose preflight may have failed while the worker was stopped.
+	for checkPackages := false; ; checkPackages = true {
 		t, _ := d.ManagerBuild()
-		if t != nil && (t.Version != build.Version || t.Commit != build.Commit || t.Build != build.Number) {
+		if t != nil && t.Version == build.Version && t.Commit == build.Commit && t.Build == build.Number {
+			if !ready && d.CheckDevelopmentTarget(ctx, t) == nil {
+				if err := managerupdate.DevelopmentReady(dir, build, *t); err != nil {
+					logf("development manager readiness: %v", err)
+				} else {
+					ready = true
+				}
+			}
+		} else if t != nil && checkPackages {
 			// The service's own watcher handles an installed replacement. A
 			// manager with its own executable can also follow a co-located
 			// node that just received this exact build on Redeploy.
@@ -51,12 +61,6 @@ func followDevelopment(ctx context.Context, dir, hostDataDir string, build updat
 			}
 			if image != nil && err == nil {
 				return image
-			}
-		} else if t != nil && !ready && d.CheckDevelopmentTarget(ctx, t) == nil {
-			if err := managerupdate.DevelopmentReady(dir, build, *t); err != nil {
-				logf("development manager readiness: %v", err)
-			} else {
-				ready = true
 			}
 		}
 		select {

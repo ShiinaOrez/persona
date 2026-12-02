@@ -29,7 +29,7 @@ func TestTaskBriefingModelSnapshotFailureKeepsFixedFacts(t *testing.T) {
 				At: time.Now().Add(-time.Minute), MachineID: "server", Facts: !report, Report: report}
 			setTasks(s, task)
 			s.briefSetTaskRun(task.ID, &briefRun{Facts: briefFallbackFacts(), Label: "Earlier briefing"})
-			st.failRead = modelRecordKey("task." + task.ID)
+			st.setFailRead(modelRecordKey("task." + task.ID))
 			if _, err := s.runTask(task, task.At, time.Now(), true, false); err == nil || f.sent() != 0 {
 				t.Fatalf("model preparation failure sent a turn: %v, sends=%d", err, f.sent())
 			}

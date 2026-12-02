@@ -13,8 +13,10 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Urgent calls (docs/assistant/urgent-call.md, #8734): when a matter can't wait, the assistant rings the owner's iPhone
@@ -434,7 +436,8 @@ func (s *Service) postUrgentCallState(w http.ResponseWriter, r *http.Request) {
 	}
 	report := callReport{state: body.State, seconds: min(max(body.Seconds, 0), callSecondsMax),
 		outcome: clipRunesTo(strings.TrimSpace(body.Outcome), callOutcomeMax), transcript: clipRunesTo(strings.TrimSpace(body.Transcript), callTranscriptMax)}
-	c, err := s.reportCall(r.Context(), st, r.PathValue("id"), report, time.Now())
+	now := time.Now()
+	c, err := s.reportCall(r.Context(), st, r.PathValue("id"), report, now)
 	switch {
 	case errors.Is(err, errCallNotFound):
 		urgentErr(w, 404, "not_found")
@@ -443,6 +446,9 @@ func (s *Service) postUrgentCallState(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		urgentErr(w, 503, "store")
 	default:
+		if reviewOfCall(c) != "" { // a review meeting's call is on the device that answered it (live_calls.go)
+			s.reviewCallLive(r.Context(), c, body.State, wireids.DeviceID(r.Header.Get(extwire.HeaderDevice)), now)
+		}
 		apierr.WriteJSON(w, urgentCallView(c))
 	}
 }

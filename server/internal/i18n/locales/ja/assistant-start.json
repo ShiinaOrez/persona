@@ -10,5 +10,9 @@
   "launcher_no_substitute": "「{launcher}」は {machine} で利用できず、設定済みの代替ランチャーでもアシスタントの会話を実行できないため、このメッセージは送信していません。モデル構成 › メインチャットで選び直してください。",
   "launcher_swapped": "「{launcher}」は {machine} でアシスタントの会話を実行できないため、{to} で実行します",
   "launcher_swapped_model": "「{launcher}」は {machine} でアシスタントの会話を実行できないため、{to}（既定のモデル。{model} は一覧にありません）で実行します",
-  "model_missing": "{launcher} で {model} が利用できなくなったため、このメッセージには既定のモデルを使用します"
+  "model_missing": "{launcher} で {model} が利用できなくなったため、このメッセージには既定のモデルを使用します",
+  "model_quota_unavailable": "{model} の利用上限に達しました。別のモデルを選ぶか、上限のリセット後に再試行してください。",
+  "manual_quota_no_launcher": "確認できる接続済みの Antigravity ランチャーがありません。",
+  "manual_quota_failed": "利用枠と利用可否の確認を完了できませんでした。しばらくしてから再試行してください。",
+  "manual_quota_unreadable": "利用可否を確認しましたが、利用枠を取得できませんでした。このコンピュータの Persona を更新するか、しばらくしてから再試行してください。"
 }

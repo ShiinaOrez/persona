@@ -258,3 +258,184 @@ func TestFoldRepresentativeFollowsTheEffectiveGateway(t *testing.T) {
 		t.Error("found a variable the env does not set")
 	}
 }
+
+// A gateway that lists a model both undated and as its one dated snapshot (claude-haiku-4-5 and
+// claude-haiku-4-5-20251001) lists one model twice: one row, named by the undated id, the snapshot kept as an alias.
+// With two snapshots the undated name runs only one of them, so nothing folds.
+func TestFoldModelsDatedSnapshot(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		models   []proto.AgentModel
+		concrete bool
+		declared []proto.ProviderModel
+		want     []string
+	}{
+		{"an undated id and its one snapshot", []proto.AgentModel{
+			{ID: "claude-haiku-4-5", Name: "Haiku 4.5"},
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+		}, false, nil, []string{"claude-haiku-4-5 Haiku 4.5 [claude-haiku-4-5-20251001]"}},
+		{"the undated id names the row whichever comes first", []proto.AgentModel{
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+			{ID: "claude-haiku-4-5", Name: "claude-haiku-4-5"},
+		}, true, nil, []string{"claude-haiku-4-5 Haiku 4.5 [claude-haiku-4-5-20251001]"}},
+		{"a tier alias resolving to the snapshot joins the row", []proto.AgentModel{
+			{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
+			{ID: "haiku", Name: "Haiku 4.5", Resolved: "claude-haiku-4-5-20251001"},
+			{ID: "claude-haiku-4-5", Name: "Haiku 4.5"},
+		}, true, nil, []string{
+			"default Default (recommended) → claude-opus-5-5",
+			"claude-haiku-4-5 Haiku 4.5 → claude-haiku-4-5-20251001 [haiku]",
+		}},
+		{"two snapshots: none folds", []proto.AgentModel{
+			{ID: "claude-sonnet-4-5-20250929", Name: "Sonnet 4.5"},
+			{ID: "claude-sonnet-4-5-20251201", Name: "Sonnet 4.5"},
+			{ID: "claude-sonnet-4-5", Name: "Sonnet 4.5"},
+		}, true, nil, []string{
+			"claude-sonnet-4-5-20250929 Sonnet 4.5",
+			"claude-sonnet-4-5-20251201 Sonnet 4.5",
+			"claude-sonnet-4-5 Sonnet 4.5",
+		}},
+		{"a snapshot without its undated id stays", []proto.AgentModel{
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+			{ID: "claude-opus-5-5", Name: "Opus 5.5"},
+		}, true, nil, []string{"claude-haiku-4-5-20251001 Haiku 4.5", "claude-opus-5-5 Opus 5.5"}},
+		{"other routes and windows stay apart", []proto.AgentModel{
+			{ID: "kiro/claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+			{ID: "claude-haiku-4-5[1m]", Name: "Haiku 4.5 (1M context)"},
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+		}, true, nil, []string{
+			"kiro/claude-haiku-4-5-20251001 Haiku 4.5",
+			"claude-haiku-4-5[1m] Haiku 4.5 (1M context)",
+			"claude-haiku-4-5-20251001 Haiku 4.5",
+		}},
+		// the node looks a snapshot's window up by its own ID (providerModel): one declared only for the undated ID
+		// leaves the snapshot on Claude Code's own window, another window than the 1M row's
+		{"a window declared only for the undated id stays its own", []proto.AgentModel{
+			{ID: "claude-haiku-4-5[1m]", Name: "Haiku 4.5 (1M context)"},
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+		}, true, []proto.ProviderModel{{ID: "claude-haiku-4-5", ContextWindow: 1000000}}, []string{
+			"claude-haiku-4-5[1m] Haiku 4.5 (1M context)",
+			"claude-haiku-4-5-20251001 Haiku 4.5",
+		}},
+		{"a snapshot declared with the same window joins the row", []proto.AgentModel{
+			{ID: "claude-haiku-4-5[1m]", Name: "Haiku 4.5 (1M context)"},
+			{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+		}, true, []proto.ProviderModel{
+			{ID: "claude-haiku-4-5", ContextWindow: 1000000},
+			{ID: "claude-haiku-4-5-20251001", ContextWindow: 1000000},
+		}, []string{
+			"claude-haiku-4-5[1m] Haiku 4.5 (1M context) [claude-haiku-4-5-20251001]",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := rowsText(foldModels(slices.Clone(c.models), c.concrete, c.declared))
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}
+
+// A pick saved under the dated snapshot (or the undated ID) of a folded pair is still the launcher's: listed, accepted
+// and not remembered as a typed ID.
+func TestDatedSnapshotPickStillSelected(t *testing.T) {
+	ctx := context.Background()
+	s, f, _ := modelService(t)
+	putLaunchers(t, s, storedLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway-api", BaseURL: "https://gateway.example.com/v1",
+		Model: "claude-opus-5-5", Models: []proto.ProviderModel{{ID: "claude-opus-5-5"}}}, DisplayName: "Gateway API"})
+	f.agentModels = map[string][]proto.AgentModel{"gateway-api": {
+		{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
+		{ID: "claude-haiku-4-5", Name: "Haiku 4.5"},
+		{ID: "claude-haiku-4-5-20251001", Name: "Haiku 4.5"},
+	}}
+	res, err := s.askLauncherModels(ctx, "server", "gateway-api", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var haiku []string
+	for _, m := range res.Models {
+		if strings.HasPrefix(m.ID, "claude-haiku") || slices.Contains(m.Aliases, "claude-haiku-4-5-20251001") {
+			haiku = append(haiku, rowsText([]proto.AgentModel{m})...)
+		}
+	}
+	if !slices.Equal(haiku, []string{"claude-haiku-4-5 Haiku 4.5 [claude-haiku-4-5-20251001]"}) {
+		t.Fatalf("haiku rows:\n%s", strings.Join(haiku, "\n"))
+	}
+	for _, model := range []string{"claude-haiku-4-5", "claude-haiku-4-5-20251001"} {
+		if !listsModel(res, model) {
+			t.Errorf("%s is not listed", model)
+		}
+		if !s.launcherHasModel(ctx, "server", "gateway-api", model) {
+			t.Errorf("%s is not the launcher's", model)
+		}
+		if err := s.pickedModelRefusal(ctx, "server", "gateway-api", model); err != nil {
+			t.Errorf("%s refused: %v", model, err)
+		}
+	}
+	s.rememberCustomModel(ctx, "server", "gateway-api", "claude-haiku-4-5-20251001")
+	if got := s.customModels(ctx, "server", "gateway-api"); len(got) != 0 {
+		t.Fatalf("remembered a folded snapshot as typed: %v", got)
+	}
+}
+
+// Claude Code names its tier aliases by tier only ("Opus", "Opus (1M context)"), so the newest model of a tier did not
+// say which it was beside its older versions. The list says which model each runs: the row is named by it. An alias
+// pointed at another kind of model, the Default row, opusplan and a row that already names a version keep their names;
+// another agent's list is left as it is.
+func TestTierAliasRowsNameTheirModel(t *testing.T) {
+	ctx := context.Background()
+	s, f, _ := modelService(t)
+	f.agentModels = map[string][]proto.AgentModel{
+		"work": {
+			{ID: "default", Name: "Default (recommended)", Resolved: "claude-opus-5-5", Default: true},
+			{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-5"},
+			{ID: "opus[1m]", Name: "Opus (1M context)", Resolved: "claude-opus-5-5[1m]"},
+			{ID: "sonnet", Name: "Sonnet", Resolved: "gemini-3.5-pro"},
+			{ID: "haiku", Name: "Haiku", Resolved: "claude-haiku-4-5-20251001"},
+			{ID: "claude-fable-5-2[1m]", Name: "Fable"},
+			{ID: "opusplan", Name: "Opus Plan Mode", Resolved: "claude-opus-5-5"},
+			{ID: "claude-opus-4-1", Name: "Opus 4.1"},
+		},
+		"codex-work": {{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-5"}, {ID: "gpt-5.5", Name: "GPT-5.5"}},
+	}
+	for _, c := range []struct {
+		lang i18n.Lang
+		want []string
+	}{
+		{i18n.En, []string{
+			"default Default (recommended) → claude-opus-5-5",
+			"opus Opus 5.5 → claude-opus-5-5",
+			"opus[1m] Opus 5.5 (1M context) → claude-opus-5-5[1m]",
+			"sonnet Sonnet → gemini-3.5-pro",
+			"haiku Haiku 4.5 → claude-haiku-4-5-20251001",
+			"claude-fable-5-2[1m] Fable 5.2 (1M context)",
+			"opusplan Opus Plan Mode → claude-opus-5-5",
+			"claude-opus-4-1 Opus 4.1",
+		}},
+		{i18n.ZhHans, []string{
+			"default Default (recommended) → claude-opus-5-5",
+			"opus Opus 5.5 → claude-opus-5-5",
+			"opus[1m] Opus 5.5（1M 上下文） → claude-opus-5-5[1m]", // i18n-ignore: the zh-Hans catalog's text
+			"sonnet Sonnet → gemini-3.5-pro",
+			"haiku Haiku 4.5 → claude-haiku-4-5-20251001",
+			"claude-fable-5-2[1m] Fable 5.2（1M 上下文）", // i18n-ignore: the zh-Hans catalog's text
+			"opusplan Opus Plan Mode → claude-opus-5-5",
+			"claude-opus-4-1 Opus 4.1",
+		}},
+	} {
+		res, err := s.askLauncherModels(i18n.With(ctx, c.lang), "server", "work", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rowsText(res.Models); !slices.Equal(got, c.want) {
+			t.Fatalf("%s: got\n%s\nwant\n%s", c.lang, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+	res, err := s.askLauncherModels(i18n.With(ctx, i18n.En), "server", "codex-work", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rowsText(res.Models); !slices.Equal(got, []string{"opus Opus → claude-opus-5-5", "gpt-5.5 GPT-5.5"}) {
+		t.Fatalf("codex: %v", got)
+	}
+}

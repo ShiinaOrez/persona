@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -153,6 +154,7 @@ type job struct {
 	in     chan inMsg
 	evs    chan sessEv
 	ups    chan dialed
+	dialWG sync.WaitGroup
 
 	mode    string
 	speed   float64
@@ -190,8 +192,10 @@ type ref struct {
 // run is the job: one loop over the manager's frames, the sessions' results and a ticker. It writes every frame to
 // the manager itself.
 func (j *job) run() {
-	defer j.cancel()
+	// LIFO: cancel first so any in-flight dial exits, close opened sessions, then wait for dial goroutines.
+	defer j.dialWG.Wait()
 	defer j.closeAll()
+	defer j.cancel()
 	go j.read()
 	tick := time.NewTicker(jobTick)
 	defer tick.Stop()
@@ -458,9 +462,12 @@ func (j *job) open(ss *sess, first bool) {
 	if !j.live() {
 		endpoint = endpointReplay
 	}
+	base := j.pl.asrBase
 	cred, model, hot := j.pl.cred, j.pl.form.asrModel(), j.hot
+	j.dialWG.Add(1)
 	go func() {
-		s, err := dialASR(j.ctx, cred, model, endpoint, hot)
+		defer j.dialWG.Done()
+		s, err := dialASRAt(j.ctx, base, cred, model, endpoint, hot)
 		select {
 		case j.ups <- dialed{ss: ss, s: s, err: err}:
 		case <-j.ctx.Done():

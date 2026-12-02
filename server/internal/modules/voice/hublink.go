@@ -65,6 +65,8 @@ type hubLink struct {
 	machineHub map[string]string
 	elsewhere  map[string]bool // machines already logged as not this hub's
 	down       bool            // the last dial failed (logged once until it works again)
+	// endCalls ends the calls another device asked to end (the live_calls message's end, live_call.go); nil: none.
+	endCalls func(ids []string)
 }
 
 func newHubLink(hub *hubClient, logf func(string, ...any)) *hubLink {
@@ -341,6 +343,13 @@ func (h *hubLink) handle(b []byte) {
 		}
 	case "interaction_resolved":
 		h.dispatch(linkEvent{}) // it names only the card
+	case "live_calls":
+		var f struct {
+			End []string `json:"end"`
+		}
+		if json.Unmarshal(b, &f) == nil && len(f.End) > 0 && h.endCalls != nil {
+			h.endCalls(f.End) // never waits on a call (endLiveCalls)
+		}
 	}
 }
 

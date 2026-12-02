@@ -158,12 +158,20 @@ type installRecord struct {
 }
 
 // InstallStatus is a snapshot for startup and inspection. ClaimRollback reserves the right to actually roll back.
-type InstallStatus struct{ record installRecord }
+type InstallStatus struct {
+	record          installRecord
+	resolvedAttempt AttemptID
+}
 
 func (s InstallStatus) AttemptID() AttemptID     { return AttemptID{s.record.AttemptID} }
 func (s InstallStatus) CandidateID() CandidateID { return CandidateID{s.record.Candidate} }
 func (s InstallStatus) Phase() InstallPhase      { return InstallPhase{s.record.Phase} }
 func (s InstallStatus) Intent() SwitchIntent     { return SwitchIntent{s.record.installMaterial} }
+
+// Resolved identifies the retired attempt without treating it as active.
+func (s InstallStatus) Resolved(id AttemptID) bool {
+	return id != (AttemptID{}) && s.resolvedAttempt == id
+}
 
 // InstallState is the pre-database-open journal for one installation. Hub and its built-in Manager use the
 // same install home. A standalone Manager uses its own. Every writer takes the same on-disk directory lock.
@@ -210,11 +218,14 @@ func (s InstallState) Inspect() (InstallStatus, error) {
 	if err != nil {
 		return blockedInstallStatus(), err
 	}
-	return InstallStatus{r}, nil
+	if r.Phase == resolved {
+		return InstallStatus{resolvedAttempt: AttemptID{r.AttemptID}}, nil
+	}
+	return InstallStatus{record: r}, nil
 }
 
 func blockedInstallStatus() InstallStatus {
-	return InstallStatus{installRecord{Phase: recoveryBlocked}}
+	return InstallStatus{record: installRecord{Phase: recoveryBlocked}}
 }
 
 // Begin records the intended switch before any candidate can acquire commit permission.
@@ -239,7 +250,7 @@ func (s InstallState) begin(intent SwitchIntent, savePending func(AttemptID) err
 	defer unlock()
 	if r, err := s.loadLocked(); err != nil {
 		return AttemptID{}, err
-	} else if r.Phase != noAttempt {
+	} else if r.Phase != noAttempt && r.Phase != resolved {
 		return AttemptID{}, ErrInstallTransition
 	}
 	r := installRecord{installFormat, newInstallID(), prepared, intent.material}
@@ -248,11 +259,8 @@ func (s InstallState) begin(intent SwitchIntent, savePending func(AttemptID) err
 			return AttemptID{}, err
 		}
 	}
-	// Keep the recovery material independently, so a damaged attempt still has a readable backup inventory.
-	if err := s.saveDiagnostic(r, ""); err != nil {
-		return AttemptID{}, err
-	}
-	if err := s.saveAttempt(r); err != nil {
+	// Persist the intent before its diagnostic projection. A cut before the intent leaves no attempt.
+	if err := s.savePhase(r, prepared); err != nil {
 		return AttemptID{}, err
 	}
 	return AttemptID{r.AttemptID}, nil
@@ -278,6 +286,9 @@ func (s InstallState) claimRollback(expected AttemptID, restore func() error) (R
 		}()
 		if r, err = s.loadLocked(); err != nil {
 			return RollbackBlocked(), err
+		}
+		if r.Phase == resolved {
+			r = installRecord{}
 		}
 	}
 	if expected.id != r.AttemptID {
@@ -453,9 +464,7 @@ func (s InstallState) loadLocked() (installRecord, error) {
 	case err == nil:
 		if r.Version == installFormat && validInstallID(r.AttemptID) && r.installMaterial.validate() == nil {
 			switch r.Phase {
-			case resolved:
-				return installRecord{}, nil
-			case prepared, quiesced, rollingBack:
+			case resolved, prepared, quiesced, rollingBack:
 				return r, nil
 			case mayCommit, committed, commitUnknown, recoveryBlocked:
 				// The process may have stopped after writing the authoritative phase and before updating the checklist.

@@ -132,6 +132,7 @@ function TodoHierarchyRow({
 /** One project's open todos under a folding title with its Needs you / Working / Done (#2526). */
 export const TodoProjectSection = memo(function TodoProjectSection({
   group,
+  category = false,
   views,
   allTodosById,
   sectionOf,
@@ -148,6 +149,7 @@ export const TodoProjectSection = memo(function TodoProjectSection({
   onMenu,
 }: {
   group: TodoProjectGroup;
+  category?: boolean;
   /** Its todos' row views, in the same order as group.todos. */
   views: readonly TodoRowView[];
   allTodosById?: ReadonlyMap<string, Todo>;
@@ -177,7 +179,7 @@ export const TodoProjectSection = memo(function TodoProjectSection({
     () => (foldChildren ? nestSectionHierarchy(group.todos, allTodosById, sectionOf) : undefined),
     [foldChildren, group.todos, allTodosById, sectionOf],
   );
-  const isNamedProject = !group.unsorted;
+  const isNamedProject = !category && !group.unsorted;
   const memberIds = useMemo(() => group.todos.map((td) => td.id), [group.todos]);
   const bulk = useBulkSection(memberIds);
   const bulkShown = bulk !== undefined && !folded;
@@ -234,7 +236,7 @@ export const TodoProjectSection = memo(function TodoProjectSection({
     <div className={cx("mt-1 first:mt-0", bulkShown && "relative")} data-testid="todo-group" data-group={group.key}>
       <button type="button" aria-expanded={!folded} onClick={toggle} className={cx("flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control px-2 text-left text-[12px] text-ink-2 hover:bg-hover", bulkShown && "pr-20")}>
         <Icon name="chevron" size={10} stroke={2.4} className="shrink-0 opacity-60 transition-transform" style={{ transform: folded ? "rotate(-90deg)" : "none" }} />
-        <Icon name="folder" size={12} stroke={2} className="shrink-0 text-ink-3" />
+        <Icon name={category ? "tag" : "folder"} size={12} stroke={2} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1 truncate font-semibold">{group.name}</span>
         {folded && <OwnerMarkCount count={views.filter((v) => v.owner).length} />}
         <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{group.todos.length}</span>

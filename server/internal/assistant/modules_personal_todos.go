@@ -167,6 +167,7 @@ func (p personalTodoPort) Create(ctx context.Context, title, notes string, plan 
 	p.s.todos.mu.Lock()
 	t := p.s.addTodoRowLocked(row)
 	p.s.todos.mu.Unlock()
+	p.s.categoryAfterTodoWrite(ctx, t.ID)
 	p.s.todosChanged(ctx)
 	return personalTodoItem(t, false), nil
 }

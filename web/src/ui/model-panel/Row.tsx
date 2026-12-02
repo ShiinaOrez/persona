@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { priceTier, shownEffort, speedLabel, type PanelRow } from "../../lib/model-panel";
+import { localizeModelDescription, localizeModelName } from "../../lib/model-copy";
 import type { QuotaTone } from "../../lib/quota";
 import { effortTitle } from "../../lib/session-actions";
 import { agentName } from "../../lib/agent-kind";
@@ -78,7 +79,9 @@ interface RowProps {
 export function Row({ row, second, describes, keepSecond, asButton, dense, routeTag, blocked, customizable, flyoutOpen, starred, starRemoves, frozen, onPick, onStar, onCustomize, onCustomizeKey, onForget }: RowProps) {
   const { model, provider } = row;
   const saved = row.kind === "favorite" || row.kind === "recent";
-  const name = row.kind === "typed" ? t("ui-modelpanel.use_typed", { id: model.id }) : row.preset ? row.preset.name : row.kind === "favorite" || row.kind === "recent" ? `${provider.name} · ${model.name}` : model.name;
+  const displayName = localizeModelName(model.name, model.id);
+  const name = row.kind === "typed" ? t("ui-modelpanel.use_typed", { id: model.id }) : row.preset ? row.preset.name : row.kind === "favorite" || row.kind === "recent" ? `${provider.name} · ${displayName}` : displayName;
+  const shownSecond = describes ? (localizeModelDescription(second) ?? second) : second;
   // a typed ID's "Use “…”" and a preset (a setup of the profile's, not a copy of one's own) have no star
   const stars = row.kind !== "typed" && row.kind !== "preset";
   const effort = shownEffort(row.setup, model);
@@ -93,7 +96,7 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
     </span>
   );
   const setupTitle = [agentName(provider.engine, provider.engineLabel), effort && effortTitle(effort), speedName].filter(Boolean).join(" · ");
-  const off = Boolean(blocked) || Boolean(frozen);
+  const off = Boolean(model.unavailable) || Boolean(blocked) || Boolean(frozen);
   // the running model's row stays reachable while picks are off: its Customize still opens the flyout (effort, Fast), so it
   // is not announced as disabled (its pick is a no-op anyway, and Enter does nothing while blocked)
   const ariaOff = off && !(row.current && customizable && !frozen);
@@ -139,7 +142,7 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
       aria-disabled={ariaOff || undefined}
       aria-keyshortcuts={customizable ? "ArrowLeft" : undefined}
       tabIndex={ariaOff ? -1 : 0}
-      title={blocked?.reason || (dense && describes && second) || undefined}
+      title={blocked?.reason || (dense && describes && shownSecond) || undefined}
       aria-description={blocked?.reason || undefined}
       data-panel-row={row.key}
       data-current={row.current || undefined}
@@ -155,7 +158,7 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
       }}
       onKeyDown={key}
       className={cx(
-        "group/row relative z-[1] flex w-full flex-col rounded-control px-3 text-[14px] leading-[1.43] text-ink outline-none select-none",
+        "group/row relative z-[1] flex w-full shrink-0 flex-col rounded-control px-3 text-[14px] leading-[1.43] text-ink outline-none select-none",
         dense ? "py-1.5 [&+[data-panel-row]]:mt-px" : "py-2 [&+[data-panel-row]]:mt-1",
         "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
         row.current && "bg-hover-2 data-[glide]:bg-transparent",
@@ -170,6 +173,14 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
         </span>
         <span ref={nameEl} title={row.kind === "typed" ? model.id : cut ? name : undefined} className={cx("min-w-0 truncate leading-5 font-medium", model.custom && stars && "font-mono")}>{name}</span>
         {row.latest && <span data-row-latest className="shrink-0 text-submeta leading-5 text-ink-3">{t("ui-modelpanel.latest")}</span>}
+        {row.kind === "model" && (model.edgeTier === "bridged_stable" || model.edgeTier === "bridged_experimental") && (
+          <span
+            data-bridge-badge={model.edgeTier}
+            className="shrink-0 whitespace-nowrap rounded-full bg-orange-tint px-1.5 py-0.5 text-submeta font-medium text-orange"
+          >
+            {t(model.edgeTier === "bridged_experimental" ? "ui-modelpanel.bridged_experimental" : "ui-modelpanel.bridged")}
+          </span>
+        )}
         {row.kind === "model" && model.currentDefault && !model.providerDefault && (
           <span
             data-current-default-badge=""
@@ -238,9 +249,10 @@ export function Row({ row, second, describes, keepSecond, asButton, dense, route
           </span>
         )}
       </div>
-      {!saved && second && !(dense && describes) && (keepSecond || idLine !== "always") && (
-        <div title={second} className={cx("min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2", describes && "max-w-[30ch]", !keepSecond && idLine === "touch" && "[@media(hover:none)]:hidden")}>
-          {second}
+      {model.unavailable && <div className="truncate pt-px pl-[26px] text-submeta text-ink-3">{model.unavailable}</div>}
+      {!saved && shownSecond && !(dense && describes) && (keepSecond || idLine !== "always") && (
+        <div title={shownSecond} className={cx("min-w-0 truncate pt-px pl-[26px] text-[12px] leading-[1.4] text-ink-2", describes && "max-w-[30ch]", !keepSecond && idLine === "touch" && "[@media(hover:none)]:hidden")}>
+          {shownSecond}
         </div>
       )}
       {!saved && idLine && (

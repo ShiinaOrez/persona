@@ -49,51 +49,70 @@ export struct ConversationTopicsHeaderBadge {
     void conversationTopicsStore.load(this.model, this.conversationId, true);
   }
 
+  private badgeDiameter(): number {
+    return this.env.isCompactSlab ? 38 : Tokens.controlBar;
+  }
+
   build() {
     if (this.cell.badge.shown) {
-      Button({ type: ButtonType.Capsule }) {
-        Row({ space: Tokens.spaceXs }) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
+            .fontSize('17vp')
             .fontColor([this.cell.badge.needsAction > 0 ? Colors.needs : Colors.link])
-          if (this.cell.badge.needsAction > 0) {
-            Text(String(this.cell.badge.needsAction))
-              .fontSize(Tokens.typeSize('badge', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('badge'))
-              .maxFontScale(Tokens.typeMaxScale('badge'))
-              .fontFeature(Tokens.tabularNumerals)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(Colors.needs)
-              .maxLines(1)
-          } else {
-            Circle()
-              .width(6)
-              .height(6)
-              .fill(Colors.unread)
-              .accessibilityLevel('no')
-          }
+        }
+        .width(this.badgeDiameter())
+        .height(this.badgeDiameter())
+        .padding(0)
+        .responseRegion(ButtonStyles.touchRegion(this.badgeDiameter()))
+        .backgroundColor(Colors.styleID === 'glass' ? Colors.elevatedGlass : Colors.surface)
+        .backgroundBlurStyle(Colors.styleID === 'glass' ? BlurStyle.COMPONENT_THICK : BlurStyle.NONE)
+        .border({
+          width: PhoneStyle.surfaceEdgeWidth(0.5),
+          color: PhoneStyle.floatingBorder(this.env.dark),
+          radius: this.badgeDiameter() / 2
+        })
+        .shadow(PhoneStyle.floatingElevation(this.env.dark))
+        .accessibilityText(
+          this.cell.badge.needsAction > 0
+            ? tr('topics_badge_needs_action').replace('{count}', String(this.cell.badge.needsAction))
+            : tr('topics_title')
+        )
+        .onClick(() => {
+          Haptics.tap();
+          this.onOpen();
+        })
+        .id('chat.topics.badge')
+        if (this.cell.badge.needsAction > 0) {
+          Text(this.cell.badge.needsAction > 99 ? '99+' : String(this.cell.badge.needsAction))
+            .fontSize(this.env.isCompactSlab ? 10 : 11)
+            .minFontScale(Tokens.typeMinScale('badge'))
+            .maxFontScale(Tokens.typeMaxScale('badge'))
+            .fontFeature(Tokens.tabularNumerals)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Colors.onAction)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .constraintSize({ minWidth: 16, minHeight: 16 })
+            .padding({ left: 4, right: 4 })
+            .borderRadius(9)
+            .backgroundColor(Colors.needs)
+            .border({ width: 1.5, color: Colors.canvas, radius: 9 })
+            .offset({ x: 2, y: -2 })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+        } else {
+          Circle()
+            .width(8)
+            .height(8)
+            .fill(Colors.unread)
+            .stroke(Colors.canvas)
+            .strokeWidth(1.5)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
         }
       }
-      .constraintSize({ minHeight: 32 })
-      .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-      .responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
-      .backgroundColor(this.cell.badge.needsAction > 0 ? Colors.needsWash : Colors.elevatedGlass)
-      .border({
-        width: PhoneStyle.surfaceEdgeWidth(0.5),
-        color: this.cell.badge.needsAction > 0 ? Colors.needs : (Colors.styleEdge || Colors.hairlineGlass),
-        radius: Tokens.radiusCapsule
-      })
-      .shadow(PhoneStyle.floatingElevation(this.env.dark))
-      .accessibilityText(
-        this.cell.badge.needsAction > 0
-          ? tr('topics_badge_needs_action').replace('{count}', String(this.cell.badge.needsAction))
-          : tr('topics_title')
-      )
-      .onClick(() => {
-        Haptics.tap();
-        this.onOpen();
-      })
-      .id('chat.topics.badge')
+      .flexShrink(0)
     }
   }
 }

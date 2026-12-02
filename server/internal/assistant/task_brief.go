@@ -161,6 +161,8 @@ type BriefEvent struct {
 	By               string                `json:"by,omitempty"` // the conversation that changed it
 	Change           string                `json:"change,omitempty"`
 	Why              string                `json:"why,omitempty"`
+	TitleFrom        string                `json:"title_from,omitempty"`
+	TitleTo          string                `json:"title_to,omitempty"`
 	DoneWhen         []string              `json:"done_when,omitempty"`
 	ExpectMinutes    int                   `json:"expect_minutes,omitempty"`
 	EstimateSource   string                `json:"estimate_source,omitempty"`
@@ -871,6 +873,7 @@ func (s *Service) lineageStep(id string) (LineageStep, bool) {
 func (s *Service) withBrief(t Todo) Todo {
 	if v, ok := s.briefOfTodo(t.ID); ok {
 		t.Brief = &v
+		t = withoutRequestEcho(t, v)
 		t.Lineage = s.taskLineage(t.ID)
 	}
 	return t
@@ -880,6 +883,7 @@ func (s *Service) withBrief(t Todo) Todo {
 func (s *Service) withBriefFrom(t Todo, links briefLinks) Todo {
 	if v, ok := s.briefOfTodo(t.ID); ok {
 		t.Brief = &v
+		t = withoutRequestEcho(t, v)
 		t.Lineage = s.lineageOf(t.ID, links.on[links.of[t.ID]])
 	}
 	return t

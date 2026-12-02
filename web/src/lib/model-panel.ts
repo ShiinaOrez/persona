@@ -4,8 +4,9 @@
 // kind builds them from its own sources (an Agent: its computer's launchers; a Persona chat: the assistant's list).
 import { t } from "../i18n";
 import { formatTokens } from "./tokens";
-import { effortVariantBase, matches } from "./launcher-models";
+import { effortVariantBase, LAUNCHER_DEFAULT_MODEL_ID, matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
+import { localizeModelDescription } from "./model-copy";
 import { isCurrentModel } from "./model-switch";
 import { familyBlocks, type PanelBlock } from "./model-families";
 import type { SpeedOption } from "./session-speed";
@@ -30,6 +31,8 @@ export interface PanelPrice {
 
 /** One model of a provider, as the panel shows and picks it. */
 export interface PanelModel {
+  /** Hub-reported model-specific unavailability; other models stay pickable. */
+  unavailable?: string;
   /** What a pick sends (Claude Code's aliases too: opus, sonnet…). */
   id: string;
   /** Display name (lib/launcher-models.ts modelName). */
@@ -59,11 +62,17 @@ export interface PanelModel {
    *  (`<base>-<level>`, named "<Name> (<Level>)"). The row stands for one of them (`id`, its level `defaultEffort`) and
    *  its effort control picks another level's ID; `efforts` are the levels. */
   variants?: EffortVariants;
-  /** It stands for whatever its provider runs when no model is given (New Agent's "Default" row), not a model of its
-   *  own: no other provider's row is the same model. */
+  /** It stands for whatever its provider runs when no model is given (New Agent's "Default" row, Claude Code's `default`
+   *  entry: followDefaultRow), not a model of its own: no other provider's row is the same model. */
   providerDefault?: boolean;
+  /** A `providerDefault` row: the model it runs, by name ("Opus 5.5"; lib/session-models.ts defaultRunsName). A one-line
+   *  summary of what runs (the default view's "Auto:" line, the effort column's header, a Persona chat's strip while it
+   *  follows a default) says it, not the row's name. */
+  runs?: string;
   /** A concrete catalog model currently advertised as the launcher's default: picking it pins its concrete ID. */
   currentDefault?: boolean;
+  /** Cross-protocol bridge tier when a multi-protocol channel serves this model to a different engine family/protocol. */
+  edgeTier?: "native" | "bridged_stable" | "bridged_experimental";
 }
 
 /** A model's levels listed as models of their own (PanelModel.variants). */
@@ -104,6 +113,8 @@ export interface PanelProvider {
   locked?: string;
   /** None of its models can be picked here (another engine, out of the computer's scope…): the reason, on each row. */
   unavailable?: string;
+  /** Hub-reported subscription reset; its unavailable launcher stays disabled and explains when it recovers. */
+  unavailableUntil?: string;
   /** It takes a model ID typed by hand: a search that names no listed model offers "Use “…”" in this group. */
   typable?: boolean;
   /** The startup ID under a display name (#5029, lib/provider-names.ts providerIdNote): the group's header shows it small
@@ -111,6 +122,8 @@ export interface PanelProvider {
   idNote?: string;
   /** Another harness that can use it too, said after the group's name ("pi can use it too"). */
   alsoNote?: string;
+  /** A direct API connection (no CLI): its channel says so, beside the gateway's CLI launcher (lib/route-axes.ts). */
+  direct?: boolean;
 }
 
 /** A setup: what a pick applies, what a favorite or a recent entry keeps. */
@@ -224,6 +237,27 @@ export function resetOverride(all: PanelOverrides, provider: string, model: stri
   return out;
 }
 
+// ── a provider's Default row ──────────────────────────────────────────────────
+
+/** Claude Code's own "no model given" entry (`default`, "Default (recommended)" in its /model menu) in an Agent's or a
+ *  Persona chat's panel, as New Agent's Default row reads (#18970): "Follow launcher default" ("Follow Model settings"
+ *  where they name the model it runs, `setting`), the model it runs (`runs`, lib/session-models.ts defaultRunsName)
+ *  first on its second line, then the list's own description only while the entry itself is what runs (`own`: the
+ *  row its list marks default, no setting naming another model), without the model it names first again. Not a model
+ *  of its own. Every other row stays as it is. */
+export function followDefaultRow(m: PanelModel, runs: string, o: { own?: boolean; setting?: boolean } = {}): PanelModel {
+  if (m.id !== LAUNCHER_DEFAULT_MODEL_ID || m.custom) return m;
+  const { description, ...row } = m;
+  const out: PanelModel = { ...row, name: t(o.setting ? "newagent.follow_row" : "lib-new-agent-panel.follow_launcher"), providerDefault: true };
+  let note = o.own ? description : undefined;
+  if (note && runs && (note === runs || note.startsWith(`${runs} · `))) note = note.slice(runs.length + 3);
+  note = localizeModelDescription(note);
+  const detail = [runs, note].filter(Boolean).join(" · ");
+  if (detail) out.description = detail;
+  if (runs) out.runs = runs;
+  return out;
+}
+
 // ── rows ──────────────────────────────────────────────────────────────────────
 
 /** Whether `model` of `provider` runs now: the row named exactly what runs when the list has one (so a typed ID and the
@@ -271,7 +305,8 @@ export const shownEffort = (setup: PanelConfig, model: Pick<PanelModel, "default
  *  and read again behind it does not wait). The model that runs now (`current`) can always be picked back while a switch
  *  waits, unless the chat is busy: that keeps it and drops the switch (#5035, #5054; an agent that can't change its model
  *  while it runs has no other way back). */
-export function rowBlock(provider: PanelProvider, state: Pick<PanelState, "busy" | "pending">, current = false): { reason: string } | undefined {
+export function rowBlock(provider: PanelProvider, state: Pick<PanelState, "busy" | "pending">, current = false, model?: PanelModel): { reason: string } | undefined {
+  if (model?.unavailable) return { reason: model.unavailable };
   if (current && state.pending && !state.busy) return undefined;
   const reason = state.busy || provider.unavailable || provider.locked;
   if (reason) return { reason };
@@ -282,10 +317,11 @@ export function rowBlock(provider: PanelProvider, state: Pick<PanelState, "busy"
 /** Whether a row's setup flyout opens. Recent rows and "Use “…”" have none. The model that runs now has one whenever the
  *  chat applies flyout edits at once (`live`), even while picks are off (busy, or a Codex session that changes only its
  *  effort and Fast); any other row only while it can be picked. */
-export function rowCustomizable(row: Pick<PanelRow, "kind" | "current" | "provider">, state: Pick<PanelState, "busy" | "pending">, live: boolean): boolean {
+export function rowCustomizable(row: Pick<PanelRow, "kind" | "current" | "provider" | "model">, state: Pick<PanelState, "busy" | "pending">, live: boolean): boolean {
   if (row.kind === "recent" || row.kind === "typed" || row.kind === "preset") return false;
+  if (row.model.unavailable) return false;
   if (row.kind === "model" && row.current && live) return true;
-  return !rowBlock(row.provider, state);
+  return !rowBlock(row.provider, state, row.current, row.model);
 }
 
 /** The search (every word, any case): the model's name, id, the model it stands for, the spellings folded into it, its
@@ -307,7 +343,7 @@ function variantBase(m: PanelModel): string | undefined {
  *  other model alone. Only levels the node told apart (`default_effort` naming the ID's suffix, server agyModelList)
  *  group; a model with one level listed stays as it is. */
 export function variantGroups(models: PanelModel[]): PanelModel[][] {
-  return groupVariants(models, variantBase);
+  return groupVariants(models, (model) => model.unavailable ? undefined : variantBase(model));
 }
 
 /** How many models a list has, each model's levels counted once (a launcher's "N models"). */

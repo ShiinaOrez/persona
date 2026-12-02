@@ -11,7 +11,7 @@ import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
 import { useScope, scoped } from "../../lib/current-assistant";
 import { sameManager } from "../../lib/manager-choice";
-import { OutboundSenderPicker, useOutboundSenderSelection } from "../chat/outbound-sender";
+import { OutboundSenderPicker, useOutboundSenderSelection, useOutboundToneAdapt } from "../chat/outbound-sender";
 import { invalidateInboxSenders, isEligibleInboxSenderItem, isSenderInvalidationCode, useInboxSenders } from "../inbox/outbound-senders";
 import { BoundMentions, ReplyRichText } from "../inbox/ReplyBody";
 
@@ -95,12 +95,21 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
       refreshSenders();
     }
   }, [retryable, showSenderPicker, refreshSenders]);
+  const senderScope = `${item ? itemKey(item) : id}\0${card?.version ?? ""}\0${feed.conversation}`;
   const sender = useOutboundSenderSelection({
-    scopeKey: `${item ? itemKey(item) : id}\0${card?.version ?? ""}\0${feed.conversation}`,
+    scopeKey: senderScope,
     options: senders.options,
     defaultSender: senders.defaultSender,
     busy: sending || lockedAttempt,
     loading: showSenderPicker && senders.loading,
+  });
+  const toneAdapt = useOutboundToneAdapt(sender, {
+    scopeKey: senderScope,
+    enabled: Boolean(showSenderPicker && live && reply && !targetStale),
+    text: text ?? card?.text ?? "",
+    onApplyText: setText,
+    manager: item?.manager,
+    disabled: sending || lockedAttempt,
   });
   if (!card || !id || !st) return null;
   const attempt = "attempt" in st ? st.attempt : undefined;
@@ -111,7 +120,7 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
     if (item && isSenderInvalidationCode(code)) invalidateInboxSenders(item.id, item.manager);
   };
   const confirm = async () => {
-    if (!item || (reply && !sender.canSend)) return;
+    if (!item || (reply && (!sender.canSend || toneAdapt.converting))) return;
     const body = reply && draft !== card.text ? draft : undefined;
     const sel = reply ? sender.effectiveSelected : undefined;
     if (sel || showSenderPicker) await suggestionAct(item, "confirm", body, undefined, card.version, sel, onSendError);
@@ -205,7 +214,7 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
         {t(st.retryable ? "assistant-handoffcard.retry_hint" : "assistant-handoffcard.failed_hint")}
         {st.retryable && attempt?.retry_after ? " " + t("assistant-handoffcard.retry_after", { seconds: Math.ceil(attempt.retry_after) }) : ""}
       </div>}
-      {showSenderPicker && <OutboundSenderPicker selection={sender} className="mt-0" />}
+      {showSenderPicker && <OutboundSenderPicker selection={sender} tone={toneAdapt} className="mt-0" />}
       {(retryable || hasNewer) && <div className="flex flex-col gap-2 sm:flex-row">
         {retryable && <Button tone="accent" className="min-h-11" busy={sending} disabled={sending || !sender.canSend} onClick={() => void retry()} testId="handoff-card-retry">{t("assistant-handoffcard.retry")}</Button>}
         {hasNewer && item && <Button className="min-h-11" onClick={() => revealCurrentSuggestion(item)} testId="handoff-card-current">{t("assistant-handoffcard.current_suggestion")}</Button>}
@@ -219,7 +228,7 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
       )}
       {live && !targetStale && (
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend)} onClick={() => void confirm()} className="min-h-11 flex-1" testId="handoff-card-confirm">
+          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 flex-1" testId="handoff-card-confirm">
             {suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
           </Button>
           <Button disabled={sending} onClick={() => later(feed.id)} className="min-h-11">

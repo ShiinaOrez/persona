@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { initI18n } from "../i18n";
+import { initI18n, t } from "../i18n";
 import { chooseManager } from "../lib/manager-choice";
 import { onDraftEvent, type DraftEvent } from "../lib/drafts";
 import { closePanel } from "../lib/panel";
@@ -2576,4 +2576,50 @@ describe("UsagePanel in the right-hand SidePanel (#19348)", () => {
     expect(expandedTable.width).toBeGreaterThanOrEqual(660);
     expect(expandedTable.left).toBe(Math.round((1440 - expandedTable.width) / 2));
   });
+});
+
+it("offers immediate AGY quota checks in subscription settings even without readings", () => {
+  const withAGY = renderToStaticMarkup(<UsagePanel accounts={[]} unconnected={[{ id: "agy", title: "Antigravity CLI", agent: "agy" }]} now={NOW} onClose={() => {}} />);
+  expect(withAGY).toContain("data-quota-recheck");
+  const withoutAGY = renderToStaticMarkup(<UsagePanel accounts={[]} unconnected={[]} now={NOW} onClose={() => {}} />);
+  expect(withoutAGY).not.toContain("data-quota-recheck");
+});
+
+
+it.each(["antigravity", "agy"])("keeps immediate quota checking visible for a connected %s account", (provider) => {
+  const connected: UsageAccount = { id: "native-quota", provider, name: "Native subscription", windows: [{ label: "5h", window_minutes: 300, used_percent: 20 }], sampled_at: new Date(NOW).toISOString() };
+  const markup = renderToStaticMarkup(<UsagePanel accounts={[connected]} unconnected={[]} now={NOW} onClose={() => {}} />);
+  expect(markup).toContain("data-quota-recheck");
+});
+
+it.each(["antigravity", "agy"])("offers quota checking for the unconnected %s runtime alias", (agent) => {
+  const markup = renderToStaticMarkup(<UsagePanel accounts={[]} unconnected={[{ id: "native-launcher", title: "Native subscription", agent }]} now={NOW} onClose={() => {}} />);
+  expect(markup).toContain("data-quota-recheck");
+});
+
+
+it.each([false, true])("rechecks only AGY, re-reads its windows, and reports readback failure=%s", async (failReadback) => {
+  let checked = false;
+  const calls: { path: string; method: string }[] = [];
+  const before: UsageAccount = { id: "native-check", provider: "antigravity", name: "Native subscription", windows: [{ label: "5h", window_minutes: 300, used_percent: 20 }], sampled_at: new Date(NOW - 30 * 60_000).toISOString() };
+  const after = { ...before, windows: [{ ...before.windows[0], used_percent: 65 }], sampled_at: new Date(NOW).toISOString() };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = String(url).split("/api/v1")[1] ?? String(url);
+    calls.push({ path, method: init?.method ?? "GET" });
+    if (path.startsWith("/launchers/health/quota/check")) { checked = true; return Response.json({ records: [] }); }
+    if (path === "/usage/windows") return checked && failReadback ? Response.json({ error: "unavailable" }, { status: 503 }) : Response.json({ accounts: [checked ? after : before] });
+    if (path === "/usage/windows/refresh") return Response.json({ error: "unrelated collector unavailable" }, { status: 503 });
+    return Response.json({ accounts: [] });
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<UsagePanel unconnected={[]} now={NOW} onClose={() => {}} />));
+    expect(host.textContent).toContain("80%");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-quota-recheck] button")!.click());
+    expect(calls.filter((c) => c.path.startsWith("/launchers/health/quota/check"))).toHaveLength(1);
+    expect(calls.some((c) => c.path === "/usage/windows/refresh")).toBe(false);
+    expect(host.textContent).toContain(t(failReadback ? "ui-modelpanel.quota_check_failed" : "ui-modelpanel.quota_check_done"));
+    expect(host.textContent).toContain(failReadback ? "80%" : "35%");
+  } finally { await act(async () => root.unmount()); fetcher.mockRestore(); }
 });

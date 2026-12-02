@@ -27,8 +27,8 @@ func TestFitStartModelMapsFamiliesAndRefusesMismatches(t *testing.T) {
 		s.launcherModelSet(ctx, m.ID, l) // read as a start's earlier list read would have (cachedLauncherModels)
 	}
 	for _, tc := range []struct {
-		name, launcher, model, want string
-		refused                     bool
+		name, launcher, agent, model, want string
+		refused                            bool
 	}{
 		{name: "gemini on agy: its default Gemini model", launcher: "agy-rt", model: "gemini", want: "gemini-9-flash"},
 		{name: "a family name in any case", launcher: "agy-rt", model: " Gemini ", want: "gemini-9-flash"},
@@ -40,12 +40,14 @@ func TestFitStartModelMapsFamiliesAndRefusesMismatches(t *testing.T) {
 		{name: "gemini on a Claude-only launcher: refused", launcher: "gw", model: "gemini", refused: true},
 		{name: "a Gemini model on a Claude-only launcher: refused", launcher: "gw", model: "gemini-9-pro", refused: true},
 		{name: "a model of no known family stays", launcher: "gw", model: "vendor-model-z", want: "vendor-model-z"},
-		{name: "a launcher whose list is unknown keeps it", launcher: "cx", model: "gemini", want: "gemini"},
+		{name: "a launcher whose list is unknown runs its own default for its own family", launcher: "cx", agent: "codex", model: "gpt", want: ""},
+		{name: "a launcher whose list is unknown is refused another family's bare name", launcher: "cx", agent: "codex", model: "gemini", refused: true},
+		{name: "an unknown list keeps a model ID", launcher: "cx", agent: "codex", model: "gemini-9-pro", want: "gemini-9-pro"},
 		{name: "a list with names of no family refuses nothing", launcher: "claude", model: "gemini-9-pro", want: "gemini-9-pro"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			params := map[string]any{"launcher": tc.launcher, "model": tc.model, "explicit_model": tc.model}
-			err := s.fitStartModel(ctx, m, startPick{launcher: tc.launcher, model: tc.model}, params)
+			err := s.fitStartModel(ctx, m, startPick{launcher: tc.launcher, model: tc.model}, startAgent{agent: tc.agent}, params)
 			if tc.refused {
 				var msg *i18n.Message
 				if !errors.As(err, &msg) || msg.Key != "assistant-tasks.model_not_on_launcher" {
@@ -56,15 +58,27 @@ func TestFitStartModelMapsFamiliesAndRefusesMismatches(t *testing.T) {
 				}
 				return
 			}
+			if tc.want == "" {
+				if _, set := params["model"]; err != nil || set || params["explicit_model"] != nil {
+					t.Fatalf("params = %v, err = %v; want the model left out for the launcher's default", params, err)
+				}
+				return
+			}
 			if err != nil || params["model"] != tc.want || params["explicit_model"] != tc.want {
 				t.Fatalf("params = %v, err = %v; want model %q", params, err, tc.want)
 			}
 		})
 	}
-	// A model a tier or the agent.new binding chose (not the caller's own) is not this check's.
-	params := map[string]any{"launcher": "gw", "model": "gemini"}
-	if err := s.fitStartModel(ctx, m, startPick{}, params); err != nil || params["model"] != "gemini" {
-		t.Fatalf("a model the caller did not name was touched: %v, %v", params, err)
+	// A model ID a tier or the agent.new binding chose (not the caller's own) is not this check's.
+	params := map[string]any{"launcher": "gw", "model": "gemini-9-pro"}
+	if err := s.fitStartModel(ctx, m, startPick{}, startAgent{agent: "claude"}, params); err != nil || params["model"] != "gemini-9-pro" {
+		t.Fatalf("a model ID the caller did not name was touched: %v, %v", params, err)
+	}
+	// A bare family name is never a model ID, whoever chose it: a tier's or Model configuration's is held too.
+	params = map[string]any{"launcher": "agy-rt", "model": "gemini", "explicit_model": "gemini"}
+	if err := s.fitStartModel(ctx, m, startPick{}, startAgent{agent: "agy"}, params); err != nil ||
+		params["model"] != "gemini-9-flash" || params["explicit_model"] != "gemini-9-flash" {
+		t.Fatalf("a tier's bare family name was not fitted: %v, %v", params, err)
 	}
 }
 

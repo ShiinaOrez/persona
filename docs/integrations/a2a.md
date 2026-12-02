@@ -85,16 +85,34 @@ busy session are queued and delivered in FIFO order when the active task ends.
 An active request waiting for delivery is retried when the recipient becomes idle.
 Idle session lists and turn-end events make that request due immediately, rather
 than leaving it behind the delivery worker's previous polling lease.
-If it still cannot be delivered after ten minutes of active waiting, it fails with
-an explanation and the next queued task is released. Time spent behind another
-task in the FIFO does not consume this delivery budget. The deadline survives a
-manager restart and is not reset by a node refusing a busy session.
+When a new request or task reply targets a visible assistant conversation
+(including the main conversation) whose backend process was idle-released, the
+manager wakes it through `session.a2a.send` (`a2a_wake_on_send: true`) once no
+owner turn is in progress—never interrupting an active owner turn—and delivers
+the request with the conversation's model and category settings. Space
+conversations remain unreachable by other sessions, and explicitly user-stopped
+assistant conversations are not woken automatically. To prevent wake storms and
+ping-pong loops without adding an approval gate, concurrent or short-burst wakes
+for the same target assistant conversation are coalesced (15-second window),
+cold-start wakes are rate-limited (up to 6 per target and 10 per sender in 10
+minutes), and peer A2A exchanges share the conversation relay hop and round-trip
+limits (`relayMaxHops` / `relayRoundsMax`, reset when the owner speaks).
+If a request still cannot be delivered after ten minutes of active waiting, it
+fails with an explanation and the next queued task is released. Time spent behind
+another task in the FIFO does not consume this delivery budget. The deadline
+survives a manager restart and is not reset by a node refusing a busy session.
 The recipient can use `a2a_report` with `failed` or `completed` to clear an
 undelivered request, including one still in the FIFO. Its input is discarded,
 not marked as delivered. Other reports return an error explaining how to clear it.
 Task views expose `waiting_since`, `waiting_seconds`, and `waiting_reason`;
 JSON-RPC metadata uses `personaWaitingSince`, `personaWaitingSeconds`, and
 `personaWaitingReason`. These describe the total wait, including FIFO time.
+When a target cannot be woken—because its computer is offline, the session was
+deleted or archived, the session was stopped, it is a non-assistant offline
+session, an owner turn is running, a wake is already in progress, or wake rate
+or hop limits were reached—`a2a_send` returns that specific reason in its error
+or `waiting_reason` / `personaWaitingReason` rather than a generic live-and-idle
+wait message.
 
 ```sh
 personad tool a2a_send '{"machine_id":"box","session_id":"runtime.session-1","message_id":"request-001","text":"Run the checks and return the failing cases."}'
@@ -216,10 +234,13 @@ Questions, approval waits, resumed work, and final results go back to the
 sending session once it is live and idle.
 Ordinary progress is available in the task history. Set `wake: false` to
 read updates with `a2a_get` instead. Messages and receipts survive a manager
-restart. If a device is offline or the user stopped the session, pending
-messages wait for a live session. Returning results can also resume a parent
-whose node recorded an idle stop or restart. Runtimes such as Paseo can also
-wake a parent they released while idle. If the runtime may have taken a message
+restart. If a device is offline, the user stopped the session, or a new request
+targets a non-assistant offline peer session, pending messages wait for a live
+session. Idle-released assistant conversations are woken automatically for both
+new requests and returning results (once no owner turn is running, subject to
+wake coalescing, rate limits, and hop limits). Returning results can also resume
+a non-assistant parent whose node recorded an idle stop or restart, and runtimes
+such as Paseo can wake a parent they released while idle. If the runtime may have taken a message
 and its reply was lost, the manager checks for delivery evidence. An unresolved
 delivery is shown as `uncertain` for up to ten minutes. It then records
 `unconfirmed` and releases the task's hold on the recipient. A closed receiving

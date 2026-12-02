@@ -1,7 +1,9 @@
 package larksync
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -154,4 +156,40 @@ func TestLarkSyncConnectorStatus(t *testing.T) {
 	if m := c.Manifest(); len(m.Capabilities) != 3 {
 		t.Fatalf("manifest: %+v", m)
 	}
+}
+
+func TestSourceSyncLarkBindingOutage(t *testing.T) {
+	w := newServiceWorld(t)
+	ctx := t.Context()
+	good, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_good", "acc", "ref", time.Hour)
+	bad, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_bad", "acc", "ref", time.Hour)
+	if _, err := w.svc.change(ctx, func(st *syncState) error {
+		st.binding(bad).Health = larksyncwire.HealthNeedsReauth
+		st.binding(bad).LastError = "private provider detail"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		status := NewService(w.svc.host).Connector().(connectorwire.Accounts).Status(ctx)
+		raw, err := json.Marshal(status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.State != connectorwire.StateOK || !bytes.Contains(raw, []byte(want)) || bytes.Contains(raw, []byte("private provider detail")) {
+			t.Errorf("mixed binding status: %s, wanted %s while healthy reads stay enabled", raw, want)
+		}
+	}
+	check("\"state\":\"reconnect\"")
+	if _, err := w.svc.change(ctx, func(st *syncState) error {
+		if st.binding(good) == nil {
+			return errors.New("healthy binding disappeared")
+		}
+		st.binding(bad).Enabled = false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("\"state\":\"disabled\"")
 }

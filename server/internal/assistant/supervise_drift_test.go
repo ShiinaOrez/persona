@@ -482,7 +482,7 @@ func TestDriftCheckPrivacyIsolationComplete(t *testing.T) {
 		todo.Agents = []TodoAgent{{
 			MachineID: "server",
 			SessionID: "worker-health-cwd",
-			Cwd:       "/Users/dev/.jarvis/health/reports",
+			Cwd:       "/Users/owner/.jarvis/health/reports",
 		}}
 		putTodo(s, todo)
 
@@ -557,7 +557,7 @@ func TestDriftCheckPrivacyIsolationComplete(t *testing.T) {
 		todo.Agents = []TodoAgent{{
 			MachineID: "server",
 			SessionID: "worker-ext-hidden",
-			Cwd:       "/Users/dev/.jarvis/tracks/qa-isolated/work",
+			Cwd:       "/Users/owner/.jarvis/tracks/qa-isolated/work",
 		}}
 		putTodo(s, todo)
 
@@ -740,9 +740,9 @@ func TestDriftCheckCircuitProbeNoLeakAndBudgetCancelExempt(t *testing.T) {
 		s.purposeHealth.windowSize = 4
 		s.purposeHealth.minSamples = 2
 		s.purposeHealth.cooldown = 15 * time.Minute
-		// Per-call timeout is long (5s), while local digest budget expires quickly (40ms) -> context.Canceled!
+		// Per-call timeout is long (5s), while local digest budget expires quickly (200ms) -> context.Canceled!
 		s.driftChecks.timeout = 5 * time.Second
-		s.driftChecks.digestBudget = 40 * time.Millisecond
+		s.driftChecks.digestBudget = 200 * time.Millisecond
 		s.driftChecks.minRemaining = 10 * time.Millisecond
 
 		for i := 0; i < 3; i++ {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ func TestLauncherHealthUsageLimitRechecksBeforeReset(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			s, f := launcherHealthHubOn(t, newStorelessService)
+			f.hello.Agents.LauncherHealth.Enabled = nil
 			ctx := context.Background()
 			line, reset := sessionLimitLine(3 * time.Hour)
 			s.recordHealth(ctx, "l4", "work", healthResult{err: line, kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
@@ -146,5 +148,73 @@ func TestFixedTaskUsageLimitRecoversOnRetryBeforeReset(t *testing.T) {
 	}
 	if r := healthState(s, "l4", "work"); r.State != healthOK || r.ResetsAt != nil {
 		t.Fatalf("retry retained quota record: %+v", r)
+	}
+}
+
+// A persisted quota failure must not depend on the optional general health scanner or the current default.
+func TestLauncherHealthQuotaRecoveryWithGeneralScansOff(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	f.hello.Agents.LauncherHealth.Enabled = nil
+	f.mu.Lock()
+	f.launcherList = append(f.launcherList, agyRuntimeLauncher)
+	f.mu.Unlock()
+	ctx := context.Background()
+	reset := time.Now().Add(48 * time.Hour)
+	s.recordHealth(ctx, "l4", "agy", healthResult{err: "usage limit reached", kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
+	s.recordHealth(ctx, "l4", "work", healthResult{err: "401 invalid api key", kind: errKindAuth, source: healthSourceStart})
+	editHealth(s, "l4", "agy", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-22 * time.Hour) })
+	s.healthRound(ctx, true)
+	if n := checkedCount(f, "l4/agy"); n != 1 {
+		t.Fatalf("quota recovery checks = %d, want 1", n)
+	}
+	if got := checkedNow(f); len(got) != 1 || got[0] != "l4/agy" {
+		t.Fatalf("general scans ran while off: %v", got)
+	}
+	h := healthState(s, "l4", "agy")
+	if h.State != healthOK || h.ResetsAt != nil || h.Kind != "" {
+		t.Fatalf("recovered subscription remains blocked: %+v", h)
+	}
+	if len(f.starts) != 0 || len(f.repairs) != 0 {
+		t.Fatal("quota recovery started an Agent or repair")
+	}
+	s.healthRound(ctx, true)
+	if checkedCount(f, "l4/agy") != 1 {
+		t.Fatal("healthy runtime was probed again")
+	}
+}
+
+func TestLauncherHealthQuotaRecoveryCadenceBeforeReset(t *testing.T) {
+	for _, knownReset := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reset-known-%v", knownReset), func(t *testing.T) {
+			s, f := launcherHealthHub(t)
+			f.hello.Agents.LauncherHealth.Enabled = nil
+			ctx := context.Background()
+			var reset *time.Time
+			if knownReset {
+				at := time.Now().Add(48 * time.Hour)
+				reset = &at
+			}
+			s.recordHealth(ctx, "l4", "work", healthResult{err: "usage limit reached", kind: errKindUsageLimit, resetsAt: reset, source: healthSourceSession})
+			f.checks["l4/work"] = proto.LauncherCheck{Error: "usage limit reached"}
+			s.healthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 0 {
+				t.Fatal("fresh failure was reprobed immediately")
+			}
+			editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-healthQuotaRecheck - time.Second) })
+			s.healthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 1 || healthState(s, "l4", "work").Kind != errKindUsageLimit {
+				t.Fatal("due quota failure was not rechecked/retained")
+			}
+			s.healthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 1 {
+				t.Fatal("failure was reprobed within the recovery interval")
+			}
+			delete(f.checks, "l4/work")
+			editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-healthQuotaRecheck - time.Second) })
+			s.healthRound(ctx, true)
+			if checkedCount(f, "l4/work") != 2 || healthState(s, "l4", "work").State != healthOK {
+				t.Fatal("successful check did not correct quota before its reset")
+			}
+		})
 	}
 }

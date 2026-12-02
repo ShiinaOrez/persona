@@ -53,6 +53,10 @@ func (s *Service) kbRoutes() {
 		if e == nil {
 			return
 		}
+		if kind == kb.KindAgentProjects { // which projects each placed Agent session works for (kb/agent_projects.go)
+			apierr.WriteJSON(w, map[string]any{"items": e.AgentPlacements()})
+			return
+		}
 		if !kinds[kind] {
 			apierr.Write(w, http.StatusNotFound, errors.New("unknown kind"))
 			return
@@ -136,7 +140,7 @@ func (s *Service) kbRoutes() {
 		}
 		// A project's Agents: the live sessions working in its code directories.
 		if d.Kind == kb.KindProject {
-			if p, ok := e.Store.Project(d.ID); ok && len(p.Dirs) > 0 {
+			if p, ok := e.Store.Project(d.ID); ok && (len(p.Dirs) > 0 || e.HasAgentPlacements(p.Slug)) {
 				var agents []any
 				for _, m := range s.devices(r.Context()) {
 					list, _ := s.sessions(r.Context(), m.ID)
@@ -144,7 +148,7 @@ func (s *Service) kbRoutes() {
 						if sess.Assistant || sess.Status == proto.StatusOffline {
 							continue
 						}
-						for _, pp := range e.ProjectsForDir(m.ID, sess.Cwd) {
+						for _, pp := range e.ProjectsForAgent(m.ID, sess.SessionID, sess.Cwd) {
 							if pp.Slug == p.Slug {
 								agents = append(agents, sess)
 								break
@@ -215,6 +219,26 @@ func (s *Service) kbRoutes() {
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&u); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if r.PathValue("kind") == kb.KindAgentProjects { // place one Agent session: {"projects": [...]}, none removes it
+			machine, session, ok := kb.SplitAgentPlacementID(r.PathValue("id"))
+			if !ok {
+				apierr.Write(w, http.StatusBadRequest, errors.New("id is <machine>~<session>"))
+				return
+			}
+			slugs, err := e.PlaceAgent(machine, session, u.Projects)
+			if errors.Is(err, kb.ErrNotFound) {
+				apierr.Write(w, http.StatusNotFound, err)
+				return
+			} else if err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
+			if slugs == nil {
+				slugs = []string{}
+			}
+			apierr.WriteJSON(w, map[string]any{"id": kb.AgentPlacementID(machine, session), "projects": slugs})
 			return
 		}
 		if (u.ProjectMode != nil || u.SourceURLs != nil) && !fullRole(r) {

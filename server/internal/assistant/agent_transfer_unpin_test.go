@@ -117,6 +117,7 @@ func newUnpinEnv(t *testing.T) *unpinEnv {
 	e.conversations(proto.StatusWorking)
 	s.signal(superviseSignal{Todo: e.transferred.ID, Kind: sigReport, Report: upReportQuestion, Key: "unpin-report", Detail: unpinReport})
 	waitFor(t, "lead1's queued report", func() bool { return s.queuedFor("lead1") == 1 })
+	settleService(t, s)
 
 	e.failed, e.cancelled, e.worker = todoNow(s, failed.ID), todoNow(s, e.cancelled.ID), todoNow(s, worker.ID)
 	e.planned, e.transferred = todoNow(s, e.planned.ID), todoNow(s, e.transferred.ID)

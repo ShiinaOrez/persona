@@ -173,7 +173,7 @@ func (s *Service) transferTarget(ctx context.Context, cfg Settings, lead string)
 	if err := s.validateSupervisorLead(ctx, lead); err != nil {
 		return err
 	}
-	if s.runtimeWithoutSupervisionPolicy(ctx, cfg.MachineID, lead) {
+	if s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, lead), lead) {
 		return errors.New("the target lead's runtime cannot receive supervision policy")
 	}
 	return nil

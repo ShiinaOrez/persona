@@ -160,6 +160,9 @@ export struct AgentListPage {
   @Local listWidth:number=0;
   @Local private quickViewportWidth: number = 0;
   @Local private quickContentWidth: number = 0;
+  @Local private quickScrollX: number = 0;
+  private canFadeQuickStart(): boolean { return this.quickScrollX > 1; }
+  private canFadeQuickEnd(): boolean { return this.quickContentWidth - this.quickViewportWidth - this.quickScrollX > 1; }
   @Computed get isCompact(): boolean { return this.environment.isCompactSlab || Tokens.isCompactWidth(this.listWidth); }
   private narrowRow():boolean { return this.listWidth>0 && this.listWidth<252*Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(15)); }
   @Param decisions: AgentDecisionQueue = new AgentDecisionQueue();
@@ -717,12 +720,12 @@ export struct AgentListPage {
   @Builder needsYouHeader(binding:BoundAgentGroup) {
     Button({type:ButtonType.Normal}) {
       Row({space:6}) {
-        Text(this.groupTitle(binding.value)).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600)
+        Text(this.groupTitle(binding.value)).fontSize(Tokens.typeSize('sectionHeader', this.isCompact)).minFontScale(Tokens.typeMinScale('sectionHeader')).maxFontScale(Tokens.typeMaxScale('sectionHeader')).fontWeight(600)
           .fontColor(Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.phone_agent_section_ink') : Colors.secondary)
           .maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
         if (binding.value.totalRowCount>0) {
-          Text(binding.value.totalRowCount>99?'99+':String(binding.value.totalRowCount)).fontSize(Tokens.typeSize('caption', this.isCompact))
-            .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Bold).textAlign(TextAlign.Center)
+          Text(binding.value.totalRowCount>99?'99+':String(binding.value.totalRowCount)).fontSize(Tokens.typeSize('label', this.isCompact))
+            .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Bold).textAlign(TextAlign.Center)
             .fontColor(Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.phone_agent_count_ink') : Colors.needs)
             .padding({left:6,right:6,top:2,bottom:2})
             .constraintSize({minWidth:PhoneStyle.formSize(20.33,23.67,this.environment.fontScale),minHeight:PhoneStyle.formSize(18.33,25.67,this.environment.fontScale)})
@@ -970,11 +973,11 @@ export struct AgentListPage {
               Button({type:ButtonType.Normal}) {
                 Row({space:8}) {
                   AgentNeedsYouMark({kind:card.request.kind,fontScale:this.environment.fontScale,surface:Colors.surface})
-                  Column({space:2}) {
+                  Column({space:3}) {
                     Text(this.cardTitle(card,binding)).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600)
                       .lineHeight(PhoneStyle.settingsExampleLineHeight(20.33,27.67,this.environment.fontScale)).maxLines(2).fontColor(Colors.ink)
                     if (!index) Text([this.rowTitle(binding),this.model.machineName(card.machine)].filter((v:string)=>!!v).join(' · '))
-                      .fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).lineHeight(PhoneStyle.settingsExampleLineHeight(14.33,21.67,this.environment.fontScale))
+                      .fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).lineHeight(Tokens.typeLineHeightVp('label', this.environment.fontScale, this.isCompact))
                       .fontColor(Colors.secondary).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
                     if (this.cardWaitLine(card, binding.presentation).text) {
                       Text(this.cardWaitLine(card, binding.presentation).text)
@@ -993,9 +996,12 @@ export struct AgentListPage {
               }.width('100%').constraintSize({minHeight:0}).padding(0).backgroundColor(Color.Transparent)
                 .responseRegion([{x:0,y:-12,width:'100%',height:44},{x:0,y:0,width:'100%',height:'100%'}])
                 .onClick(() => this.openRow(binding.bound.value)).id('agents.request.'+card.request.id)
-              if (card.preview) Text(this.decisionPreview(card)).fontSize(17).maxFontScale(Tokens.interfaceFontMaxScale).minFontScale(Tokens.typeMinScale('bodyUi')).fontColor(Colors.ink)
-                .lineSpacing(LengthMetrics.vp(PhoneStyle.sidebarMetric(17*(1.45-1.19),this.environment.fontScale)),{onlyBetweenLines:true})
-                .lineHeight(PhoneStyle.settingsExampleLineHeight(20.33,27.67,this.environment.fontScale)).maxLines(3).textAlign(TextAlign.Start)
+              if (card.preview) Text(this.decisionPreview(card))
+                .fontSize(Tokens.typeSize('secondary', this.isCompact))
+                .minFontScale(Tokens.typeMinScale('secondary'))
+                .maxFontScale(Tokens.typeMaxScale('secondary'))
+                .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.isCompact))
+                .fontColor(Colors.ink).maxLines(3).textAlign(TextAlign.Start)
                 .width('100%').onClick(() => this.openRow(binding.bound.value)).id('agents.preview.'+card.request.id)
               if (card.quickOptions().length) this.decisionChoices(card,binding)
             }.width('100%').alignItems(HorizontalAlign.Start).padding({left:20,right:20,top:index===0?19:20})
@@ -1758,23 +1764,25 @@ export struct AgentListPage {
         else this.searchControl()
       }
       Row({ space: this.compactRoot ? 0 : 6 }) {
-        Stack({ alignContent: Alignment.End }) {
+        Stack({ alignContent: Alignment.Center }) {
           Scroll(this.quickScroller) {
             Row({ space: this.compactRoot ? 2 : 4 }) {
               ForEach(this.shownQuickFilters, (key: string) => {
                 Button({ type: ButtonType.Capsule }) {
-                  Row({space: this.compactRoot ? 3 : 4}) {
-                    if (key !== 'all' && key !== 'feishu' && key !== 'terminal') Circle().width(5).height(5)
+                  Row({space: 4}) {
+                    if (key !== 'all' && key !== 'feishu' && key !== 'terminal') Circle().width(6).height(6)
                       .fill(key === 'needsYou' ? Colors.needs : key === 'unread' ? Colors.unread : key === 'working' ? Colors.working : Colors.secondary)
                     Text(tr(QUICK_LABELS[key])).fontSize(Tokens.interfaceFontVp(this.compactRoot ? 14 : 15, this.environment.fontScale))
                       .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-                      .fontWeight(this.workspace.quickFilter === key ? FontWeight.Bold : FontWeight.Normal)
+                      .fontWeight(this.workspace.quickFilter === key ? 600 : FontWeight.Medium)
                       .fontColor(this.workspace.quickFilter === key ? Colors.link : Colors.ink).maxLines(1)
                     if (key !== 'all' && this.workspace.filterCounts[key] !== undefined) Text(String(Wire.number(this.workspace.filterCounts,key)))
                       .fontSize(Tokens.interfaceFontVp(this.compactRoot ? 14 : 15, this.environment.fontScale))
                       .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-                      .fontFeature(Tokens.tabularNumerals).fontWeight(FontWeight.Medium).fontColor(Colors.secondary)
-                  }.padding({left:this.compactRoot ? 6 : 8,right:this.compactRoot ? 6 : 8,top:4,bottom:4}).borderRadius(Tokens.radiusCapsule)
+                      .fontFeature(Tokens.tabularNumerals)
+                      .fontWeight(this.workspace.quickFilter === key ? 600 : FontWeight.Medium)
+                      .fontColor(this.workspace.quickFilter === key ? Colors.link : Colors.secondary)
+                  }.padding({left:this.compactRoot ? 7 : 8,right:this.compactRoot ? 7 : 8,top:4,bottom:4}).borderRadius(Tokens.radiusCapsule)
                     .backgroundColor(this.compactRoot && this.workspace.quickFilter === key ? Colors.selection : Color.Transparent)
                     .animation(Motion.state(this.environment.reduceMotion))
                 }
@@ -1793,33 +1801,56 @@ export struct AgentListPage {
                     this.revealQuickFilter(key);
                   }).id('agents.quick.' + key)
               }, (key: string) => key)
-            }.padding({left:4,right:this.compactRoot ? 20 : 24})
+            }.padding({left:4,right:8})
               .onAreaChange((_old: Area, area: Area) => {
                 const w = Number(area.width);
                 if (Number.isFinite(w) && w > 0 && Math.abs(w - this.quickContentWidth) > 0.5) this.quickContentWidth = w;
               })
           }.width('100%').height(this.quickHeight()).align(Alignment.Start).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+            .onDidScroll(() => { this.quickScrollX = this.quickScroller.currentOffset().xOffset; })
             .onAreaChange((_old: Area, area: Area) => {
               const w = Number(area.width);
               if (Number.isFinite(w) && w > 0 && Math.abs(w - this.quickViewportWidth) > 0.5) this.quickViewportWidth = w;
             })
             .id('agents.quick')
-          if (this.quickContentWidth > this.quickViewportWidth + 1) {
-            Row()
-              .width(12)
-              .height(this.quickHeight())
-              .linearGradient({
-                direction: GradientDirection.Right,
-                colors: this.compactRoot ? [
-                  [Colors.surfaceTransparent, 0],
-                  [Colors.surface, 1]
-                ] : [
-                  [Colors.groupedTransparent, 0],
-                  [Colors.grouped, 1]
-                ]
-              })
-              .hitTestBehavior(HitTestMode.None)
-              .accessibilityLevel('no')
+          if (this.canFadeQuickStart() || this.canFadeQuickEnd()) {
+            Row() {
+              if (this.canFadeQuickStart()) {
+                Row()
+                  .width(14)
+                  .height(this.quickHeight())
+                  .linearGradient({
+                    direction: GradientDirection.Right,
+                    colors: this.compactRoot ? [
+                      [Colors.surface, 0],
+                      [Colors.surfaceTransparent, 1]
+                    ] : [
+                      [Colors.grouped, 0],
+                      [Colors.groupedTransparent, 1]
+                    ]
+                  })
+              }
+              Blank().layoutWeight(1)
+              if (this.canFadeQuickEnd()) {
+                Row()
+                  .width(14)
+                  .height(this.quickHeight())
+                  .linearGradient({
+                    direction: GradientDirection.Right,
+                    colors: this.compactRoot ? [
+                      [Colors.surfaceTransparent, 0],
+                      [Colors.surface, 1]
+                    ] : [
+                      [Colors.groupedTransparent, 0],
+                      [Colors.grouped, 1]
+                    ]
+                  })
+              }
+            }
+            .width('100%')
+            .height(this.quickHeight())
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
           }
         }.layoutWeight(1).height(this.quickHeight())
         if (this.compactRoot) Divider().vertical(true).strokeWidth(0.5).height(22*this.quickHeight()/44).color(Colors.divider)

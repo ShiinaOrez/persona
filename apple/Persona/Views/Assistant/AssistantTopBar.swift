@@ -568,6 +568,12 @@ struct AssistantTopBar: View {
         Section(menuTitle) {
             // A leader conversation's first item: the page of everything under its direction (#11516).
             DirectionPageMenuItem(key: key, showsPermissions: $showDefaultPermissions)
+            #if os(iOS)
+            if let key, let store = model.existingChat(key), model.assistantLeaders.contains(key.sessionID),
+               model.features(key.group).contains(DirectionClearAction.feature) {
+                DirectionClearMenu(action: store.directionClear)
+            }
+            #endif
             // The Agent SDK could not run here (#2455): it says so, and why.
             if session?.runtimeFallback?.isEmpty == false,
                let r = AssistantRuntime.status(runtime: session?.runtime, fallback: session?.runtimeFallback) {

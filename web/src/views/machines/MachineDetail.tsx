@@ -43,6 +43,7 @@ import { hubLabel, routeText } from "../../lib/mesh";
 import { machineDeployment } from "../../lib/machine-deploy";
 import { classifyConnection } from "../../lib/node-health";
 import { SCREEN_PAGE, screenPath, showsScreen } from "../../lib/computer";
+import { openRemoteScreenSpatialWindow, useSpatialActive } from "../../lib/spatial";
 import { standaloneOn, useModuleStates } from "../../core/module-host";
 import { osFamily } from "../../lib/machine-capabilities";
 import { MachineToolView, MachineViewLinks } from "./MachineViews";
@@ -276,6 +277,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   // a hub that renames computers, and one of its own (a linked hub's is renamed there)
   const canRename = useStore((s) => s.features.includes(MACHINE_RENAME_FEATURE)) && m?.kind !== "hub" && ownHub;
   const [renaming, setRenaming] = useState(false);
+  const spatial = useSpatialActive();
 
   if (!m) {
     return (
@@ -304,7 +306,12 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
       right={
         <>
           {showsScreen(m) && standaloneOn(SCREEN_PAGE) && (
-            <Button icon="monitor" href={screenPath(mid)} title={t("machines-machinedetail.screen_hint")}>
+            <Button
+              icon="monitor"
+              href={screenPath(mid)}
+              title={t(spatial ? "machines-machinedetail.screen_spatial_hint" : "machines-machinedetail.screen_hint")}
+              onClick={spatial ? (e) => { e.preventDefault(); void openRemoteScreenSpatialWindow(mid); } : undefined}
+            >
               {t("machines-machinedetail.screen")}
             </Button>
           )}

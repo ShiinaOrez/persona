@@ -1,0 +1,113 @@
+package connectorwire
+
+import "time"
+
+// SyncState describes source synchronization independently of connection and triage state.
+type SyncState string
+
+const (
+	SyncHealthy   SyncState = "healthy"
+	SyncPartial   SyncState = "partial_failure"
+	SyncReconnect SyncState = "reconnect"
+	SyncDisabled  SyncState = "disabled"
+	SyncDegraded  SyncState = "degraded"
+)
+
+// SyncStage is the independently observed stage of a source's sync.
+type SyncStage string
+
+const (
+	SyncInboxAccounts    SyncStage = "inbox_accounts"
+	SyncInboxAccount     SyncStage = "inbox_account"
+	SyncInboxFolders     SyncStage = "inbox_folders"
+	SyncInboxSummaries   SyncStage = "inbox_summaries"
+	SyncInboxBody        SyncStage = "inbox_body"
+	SyncArchiveAccounts  SyncStage = "archive_accounts"
+	SyncArchiveAccount   SyncStage = "archive_account"
+	SyncArchiveFolders   SyncStage = "archive_folders"
+	SyncArchiveSummaries SyncStage = "archive_summaries"
+	SyncArchiveGap       SyncStage = "archive_gap"
+	SyncArchiveBody      SyncStage = "archive_body"
+	SyncFull             SyncStage = "full"
+	SyncIncremental      SyncStage = "incremental"
+	SyncSubscription     SyncStage = "subscription"
+)
+
+// SyncSubject identifies an account or binding without carrying a display name or address.
+type SyncSubject string
+
+// SyncReadCode is a redacted reason shared with source readers.
+type SyncReadCode string
+
+const (
+	SyncReadFailed          SyncReadCode = "failed"
+	SyncReadTimeout         SyncReadCode = "timeout"
+	SyncReadRateLimited     SyncReadCode = "rate_limited"
+	SyncReadLoginRefused    SyncReadCode = "login_refused"
+	SyncReadBodyUnavailable SyncReadCode = "body_unavailable"
+)
+
+// SyncHealth is the latest outcome of one source stage. Notification times survive recovery;
+// compared to FailureSince, they can also identify notices already sent within the active incident.
+type SyncHealth struct {
+	Subject       SyncSubject  `json:"subject,omitempty"`
+	Stage         SyncStage    `json:"stage"`
+	State         SyncState    `json:"state"`
+	Code          SyncReadCode `json:"code,omitempty"`
+	LastAttemptAt time.Time    `json:"last_attempt_at,omitzero"`
+	LastSuccessAt time.Time    `json:"last_success_at,omitzero"`
+	FailureSince  time.Time    `json:"failure_since,omitzero"`
+	Failures      int          `json:"failures,omitempty"`
+	Sustained     bool         `json:"sustained,omitempty"`
+	LastP0At      time.Time    `json:"last_p0_at,omitzero"`
+	LastP1At      time.Time    `json:"last_p1_at,omitzero"`
+}
+
+// Observe updates the stage after one attempt. Repeated pages of a single polling
+// round should be supplied as one attempt by the caller. An interval of zero
+// marks a scheduled source overdue on its first failed run.
+func (h SyncHealth) Observe(at time.Time, interval time.Duration, code SyncReadCode) SyncHealth {
+	if !at.After(h.LastAttemptAt) {
+		return h
+	}
+	wasReconnect := h.State == SyncReconnect
+	h.LastAttemptAt, h.Code = at, code
+	switch code {
+	case "":
+		h.State, h.LastSuccessAt = SyncHealthy, at
+		h.Failures, h.FailureSince, h.Sustained = 0, time.Time{}, false
+	case SyncReadBodyUnavailable:
+		h.State = SyncDegraded
+		h.Failures, h.FailureSince, h.Sustained = 0, time.Time{}, false
+	default:
+		if h.Failures == 0 {
+			h.FailureSince = at
+		}
+		h.Failures = min(h.Failures+1, 3)
+		h.State = SyncPartial
+		if code == SyncReadLoginRefused || wasReconnect {
+			h.State, h.Code = SyncReconnect, SyncReadLoginRefused
+		}
+		h.Sustained = h.Sustained || h.State == SyncReconnect ||
+			(interval == 0 || SustainedSyncFailure(h.Failures, h.FailureSince, at, interval))
+	}
+	return h
+}
+
+// SustainedSyncFailure applies the consecutive-failure and elapsed-time thresholds.
+func SustainedSyncFailure(failures int, first, latest time.Time, interval time.Duration) bool {
+	return failures >= 3 && !first.IsZero() && latest.Sub(first) >= max(10*time.Minute, 2*interval)
+}
+
+// Disabled hides active failure facts for a paused stage without changing its stored history.
+func (h SyncHealth) Disabled() SyncHealth {
+	return SyncHealth{Subject: h.Subject, Stage: h.Stage, State: SyncDisabled}
+}
+
+// AfterReconnect clears a rejected credential's incident and keeps the last successful read and notification times.
+func (h SyncHealth) AfterReconnect() SyncHealth {
+	if h.State == SyncReconnect {
+		h.State, h.Code, h.FailureSince, h.Failures, h.Sustained = "", "", time.Time{}, 0, false
+	}
+	return h
+}

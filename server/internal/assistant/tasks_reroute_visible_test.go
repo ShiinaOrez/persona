@@ -63,7 +63,10 @@ func TestRerouteRecordedWithDisplayNames(t *testing.T) {
 	failWorkLauncherCheck(s, "server") // leave box as the single healthy alternative.
 
 	task := planFirstTask(t, s, "l4")
-	checkPlacementGolden(t, task.Placement, "v1 enforce l4 -> box (healthy_launcher) | l4 launcher_unhealthy | server launcher_unhealthy | box health=1")
+	checkPlacementGolden(t, task.Placement, "v1 enforce l4 ->  (healthy_launcher) | l4 launcher_unhealthy | server launcher_unhealthy | box health=1")
+	if task.Placement.Status != placementStatusPending || task.Placement.Target != "box" || task.Placement.Choice != "" || task.Placement.SessionID != "" {
+		t.Fatalf("preview placement = %+v, want pending targeting box with empty choice/session", task.Placement)
+	}
 	if task.Machine != "box" {
 		t.Fatalf("task was not rerouted to box: %+v", task)
 	}

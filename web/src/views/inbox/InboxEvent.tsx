@@ -31,7 +31,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { StatusMark } from "../../ui/StatusMark";
 import { useFoldScroll } from "../chat/fold-scroll";
-import { OutboundSenderPicker, useOutboundSenderSelection } from "../chat/outbound-sender";
+import { OutboundSenderPicker, useOutboundSenderSelection, useOutboundToneAdapt } from "../chat/outbound-sender";
 import { useInboxView } from "../../lib/inbox-view-memory";
 import { InboxLine } from "./InboxLine";
 import { Glyph, Spark, Tag } from "./InboxParts";
@@ -507,8 +507,9 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
       refreshSenders();
     }
   }, [retryableAttempt, showSenderPicker, refreshSenders]);
+  const senderScope = `${itemKey(item)}\0${s.version}`;
   const sender = useOutboundSenderSelection({
-    scopeKey: `${itemKey(item)}\0${s.version}`,
+    scopeKey: senderScope,
     options: senders.options,
     defaultSender: senders.defaultSender,
     busy: busy || lockedAttempt,
@@ -518,6 +519,19 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
   const [text, setText] = useState(s.text);
   const [say, setSay] = useState("");
   const [acting, setActing] = useState<"" | "confirm" | "reject" | "instruct" | "redraft">("");
+  const b = suggestionButtons(s);
+  const tone = useOutboundToneAdapt(sender, {
+    scopeKey: senderScope,
+    enabled: showSenderPicker && !attempt && !targetStale && !replyReadOnly && Boolean(b.edit),
+    text: editing ? text : s.text,
+    onApplyText: (next) => {
+      setText(next);
+      setEditing(true);
+    },
+    manager: item.manager,
+    headers: itemRequest(item),
+    disabled: busy || acting !== "",
+  });
   const ime = useComposition();
   const { onBlur: resetIme } = ime;
   const inFlightRef = useRef(false);
@@ -534,11 +548,10 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
       resetIme();
     }
   }, [s.text, editing, resetIme]);
-  const b = suggestionButtons(s);
   const act = async (action: "confirm" | "reject" | "instruct", body?: string) => {
     if ((replyReadOnly && action !== "reject") || busy || inFlightRef.current) return;
     if (action === "instruct" && !body?.trim()) return;
-    if (action === "confirm" && (targetStale || isReplySuggestion && !sender.canSend)) return;
+    if (action === "confirm" && (targetStale || (isReplySuggestion && (!sender.canSend || tone.converting)))) return;
     inFlightRef.current = true;
     setActing(action);
     try {
@@ -629,7 +642,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
             data-suggestion-editor
           />
           <BoundMentions text={text} mentions={s.mentions} />
-          {showSenderPicker && <OutboundSenderPicker selection={sender} className="mt-0" />}
+          {showSenderPicker && <OutboundSenderPicker selection={sender} tone={tone} className="mt-0" />}
           {!replyReadOnly && !targetStale && (
             <label className="flex h-8 items-center gap-2 rounded-control bg-field px-2.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
               <Icon name="chat" size={13} className="shrink-0 text-ink-3" />
@@ -653,13 +666,13 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
             </label>
           )}
           {!targetStale && <div className="flex flex-wrap justify-end gap-2">
-            <Button tone="quiet" disabled={busy} onClick={() => { if (inFlightRef.current) return; setEditing(false); setText(s.text); setSay(""); }}>{t("common.cancel")}</Button>
+            <Button tone="quiet" disabled={busy} onClick={() => { if (inFlightRef.current) return; setEditing(false); setText(s.text); setSay(""); tone.reset(); }}>{t("common.cancel")}</Button>
             {!replyReadOnly && (
               <>
                 <Button tone={say.trim() ? "accent" : "secondary"} icon="spark" disabled={!say.trim() || (busy && acting !== "instruct")} busy={acting === "instruct"} onClick={() => void act("instruct", say.trim())}>
                   {t("inbox-inboxevent.say")}
                 </Button>
-                <Button tone={say.trim() ? "secondary" : "accent"} icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!text.trim() || !sender.canSend || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm", edited)}>
+                <Button tone={say.trim() ? "secondary" : "accent"} icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!text.trim() || !sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm", edited)}>
                   {b.confirm}
                 </Button>
               </>
@@ -677,12 +690,12 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
             </p>
           ))}
           {s.note && <p className="mt-1.5 text-label leading-relaxed text-ink-3">{s.note}</p>}
-          {showSenderPicker && <OutboundSenderPicker selection={sender} />}
+          {showSenderPicker && <OutboundSenderPicker selection={sender} tone={tone} />}
           {!targetStale && <div className="mt-3 flex flex-wrap justify-end gap-2">
             <Button tone="quiet" disabled={busy && acting !== "reject"} busy={acting === "reject"} onClick={() => void act("reject")}>{t("inbox-inboxevent.reject")}</Button>
             {!replyReadOnly && b.edit && <Button tone="secondary" icon="pencil" disabled={busy} onClick={() => { if (inFlightRef.current) return; setText(s.text); setEditing(true); }}>{t("inbox-inboxevent.edit")}</Button>}
             {!replyReadOnly && (
-              <Button tone="accent" icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!sender.canSend || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>
+              <Button tone="accent" icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>
                 {b.confirm}
               </Button>
             )}

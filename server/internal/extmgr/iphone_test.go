@@ -283,6 +283,7 @@ func TestIPhoneApprovals(t *testing.T) {
 	h.refreshIPhoneMacs(ctx)
 	steps := json.RawMessage(`{"steps": [{"action": "tap", "target": {"n": 4}}, {"action": "type", "text": "secret words"}], "numbering": 7}`)
 
+	deskOf(h)
 	done := make(chan proto.ToolResult, 1)
 	go func() { done <- h.callIPhoneTool(ctx, "c", "iphone_do", steps) }()
 	card := answerCard(t, h, true, false)
@@ -596,11 +597,11 @@ func TestIPhoneInstall(t *testing.T) {
 	mux := h.routes()
 	m, seen := iphoneMac(t, h, "mac", []proto.IPhoneDevice{testIPhone}, nil)
 	m.info.Arch = "arm64"
+	src := &helperDevices{urls: []string{"https://example.com/dl/v1/persona-iphone-bridge-darwin-arm64.gz"}}
+	h.opts.Devices = src
 	if err := h.extensions.reg.SetEnabled(ctx, iphoneExtensionID, true, "test"); err != nil {
 		t.Fatal(err)
 	}
-	src := &helperDevices{urls: []string{"https://example.com/dl/v1/persona-iphone-bridge-darwin-arm64.gz"}}
-	h.opts.Devices = src
 	if code, _ := call(t, mux, "POST", "/api/v1/machines/mac/iphone/install", h.cfg.Token, ""); code != 404 {
 		t.Fatalf("installing needs the computer on: %d", code)
 	}
@@ -909,6 +910,7 @@ func TestIPhoneTypedTextStaysOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refreshIPhoneMacs(ctx)
+	deskOf(h)
 	done := make(chan proto.ToolResult, 1)
 	go func() {
 		done <- h.callIPhoneTool(ctx, "c", "iphone_do", json.RawMessage(`{"steps": [{"action": "type", "text": "`+message+`", "target": {"n": 4}},

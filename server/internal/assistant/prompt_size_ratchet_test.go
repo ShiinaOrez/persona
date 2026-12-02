@@ -34,7 +34,7 @@ const promptSizeBaseline = "testdata/prompt_sizes.json"
 
 // fixedPrefixKey starts the keys of the per-role fixed prefixes: what every request of a role's conversation carries
 // before the owner's first word, summed from the pieces (the shared instructions golden the role runs on, its
-// supervision policy as supervisionPolicyFor renders it, and every eager tool of the assistant list: coreTools, plus
+// guided supervision policy as supervisionPolicy renders it, and every eager tool of the assistant list: coreTools, plus
 // leaderCoreTools for a leader). A prefix is a sum of other entries, so it stays out of the pieces' total, and it may
 // never grow, not even by a move: text moved between pieces of one role must not make that role's requests heavier.
 const fixedPrefixKey = "fixed_prefix."
@@ -175,7 +175,7 @@ func promptSizePieces(t *testing.T) map[string]int {
 		{"side", "full", supervisionrole.RoleSide(), [][]string{coreTools}},
 		{"background", "background", supervisionrole.RoleBackground(), [][]string{coreTools}},
 	} {
-		set(fixedPrefixKey+r.name, md(r.variant)+len(supervisionPolicyFor(r.role, false))+eager(r.tools...))
+		set(fixedPrefixKey+r.name, md(r.variant)+len(supervisionPolicy(r.role))+eager(r.tools...))
 	}
 	return sizes
 }
