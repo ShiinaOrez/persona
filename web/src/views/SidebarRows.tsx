@@ -545,9 +545,10 @@ export const SessionRow = memo(function SessionRow({ s: row, k, reg, hover, acti
   // a Persona chat's row (the sidebar's chat mark, the same on every row): no mark before its title, its working arc or
   // unread dot at the end as an Agent row's state
   const chatRow = !showState && icon === "chat";
-  // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by, the code
-  // gives way first when the row is narrow
-  const after = prefix ? <span className={cx(prefixClass, "shrink-[20]")}>{prefix}</span> : null;
+  // a tab's name or a pane's code (#2, perf) after the title, not before it: the title is what a row is read by. A long
+  // title no longer squeezes the name away (the owner, 2026-12-02): the name keeps its width up to 40% of the line,
+  // truncated past that, and the title gives way
+  const after = prefix ? <span className={cx(prefixClass, "shrink-0")} style={{ maxWidth: "40%" }}>{prefix}</span> : null;
   // one ref per key, so letting go takes out only this row's entry (keyedRefs)
   const regRow = useMemo(() => reg(k), [reg, k]);
   // words left unsent in its box, once you are not in it (#5568): in place of what it asks or did

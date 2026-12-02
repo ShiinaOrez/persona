@@ -895,10 +895,10 @@ function TabRow({ t: tab, ...p }: { t: HerdrTab } & TreeProps) {
       active={Boolean(open) && shut}
       to={to}
       go={go}
-      // a long tab name gives way: it would run under the "N agents" button (endRoom) and hide the agent's title;
-      // squeezed, it shrinks (truncated) before the title goes under its minimum (SessionRow)
+      // a long tab name stops at 40% of the line, truncated, so it never runs under the "N agents" button (endRoom) or
+      // hides the agent's title, and a long title never hides it either (SessionRow)
       prefix={tab.label}
-      prefixClass="min-w-0 max-w-[50%] shrink truncate text-[11.5px] text-ink-3 tabular-nums"
+      prefixClass="min-w-0 truncate text-[11.5px] text-ink-3 tabular-nums"
       showTodoTag={single}
       onMenu={single ? onRowMenu : onTabMenu}
       menuLabel={single ? undefined : t("sidebar.tab_actions")}
@@ -940,7 +940,7 @@ function TabRow({ t: tab, ...p }: { t: HerdrTab } & TreeProps) {
                 to={paneRoute(s)}
                 go={go}
                 prefix={agentLabel(s)}
-                prefixClass="min-w-0 shrink truncate text-[11px] text-ink-3"
+                prefixClass="min-w-0 truncate text-[11px] text-ink-3"
                 host={s === tab.launcher ? t("sidebar.launcher") : undefined}
                 showTodoTag
                 onMenu={onRowMenu}
