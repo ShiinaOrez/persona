@@ -1076,6 +1076,8 @@ class OkHttpHubConnection(
         put("type", "client_hello")
         put("platform", "android")
         put("version", config.version)
+        put("client_protocol", HubCompat.ClientProtocol)
+        put("min_hub_protocol", HubCompat.MinHubProtocol)
         config.deviceId?.let { put("device_id", it) }
         config.build?.let { put("build", it) }
         config.os?.let { put("os", it) }

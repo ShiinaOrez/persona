@@ -12,6 +12,8 @@ enum class HubCompat {
     AppTooOld;
 
     companion object {
+        /** The protocol level this client implements. */
+        const val ClientProtocol = 1
         const val MinHubProtocol = 1
 
         /** What a hub's hello says; no hello yet (it went by before the page was there, or none came) says nothing. */
