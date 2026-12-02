@@ -8,6 +8,7 @@ import { effortVariantBase, matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
 import { isCurrentModel } from "./model-switch";
 import { familyBlocks, type PanelBlock } from "./model-families";
+import type { ModelGroupRule } from "./model-group-rules";
 import type { SpeedOption } from "./session-speed";
 import { defaultVariant, groupVariants, variantName } from "./model-variant-groups";
 
@@ -446,6 +447,8 @@ export interface SectionsInput {
   fold?: boolean;
   /** Flat launcher search keeps the real session setup without a Recommended projection. */
   promote?: boolean;
+  /** The user's own model groups (lib/model-group-rules.ts), tried before the series recognized by themselves. */
+  groupRules?: readonly ModelGroupRule[];
 }
 
 /** A saved copy's model among the providers: undefined when its provider is gone, or its list is read and lacks it
@@ -472,7 +475,7 @@ function resolveCopy(providers: PanelProvider[], copy: PanelConfig): { provider:
  * the older versions folded unless unfolded (`openFamilies`), searched for or in use (lib/model-families.ts); the
  * ALL_GROUP_MAX cut counts the rows shown.
  */
-export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, fold = true, promote = true }: SectionsInput): PanelSection[] {
+export function panelSections({ providers, state, view: chosen, query, favorites, recent, overrides, presets, openFamilies, fold = true, promote = true, groupRules }: SectionsInput): PanelSection[] {
   const q = query.trim();
   const open = openFamilies ?? NONE_OPEN;
   // an older version the user is using never folds away: the one that runs or waits, a favorite's, a recent setup's,
@@ -532,7 +535,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     for (const p of shown) if (state.recommended.includes(p.id)) for (const r of groups.get(p.id) ?? []) if (r !== now) promoted.push(r);
     if (promoted.length) {
       // the model that runs stays first; the rest keep their families together
-      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: fold && !q, keep, open, scope: "recommended", listed });
+      const blocks = familyBlocks(now ? promoted.slice(1) : promoted, { fold: fold && !q, keep, open, scope: "recommended", listed, rules: groupRules });
       if (blocks && now) blocks.unshift({ key: "recommended\nnow", rows: [now], older: 0 });
       out.push({ key: "recommended", kind: "recommended", rows: blocks ? blocks.flatMap((b) => b.rows) : promoted, ...(blocks ? { blocks } : {}) });
       const moved = new Set(promoted);
@@ -562,7 +565,7 @@ export function panelSections({ providers, state, view: chosen, query, favorites
     if (!rows.length) continue;
     // families together, older versions folded (not under a search)
     const key = `provider:${p.id}`;
-    const blocks = familyBlocks(rows, { fold: fold && !q, keep, open, scope: key, listed });
+    const blocks = familyBlocks(rows, { fold: fold && !q, keep, open, scope: key, listed, rules: groupRules });
     const shownRows = blocks ? blocks.flatMap((b) => b.rows) : rows;
     // the model that runs now stays, wherever it is in the list
     const cut = capped && shownRows.length > ALL_GROUP_MAX ? shownRows.filter((r, i) => i < ALL_GROUP_MAX || r.current) : shownRows;

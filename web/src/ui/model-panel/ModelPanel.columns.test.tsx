@@ -21,7 +21,7 @@ vi.hoisted(() => {
 });
 
 const { ModelPanel } = await import("./ModelPanel");
-const { panelStoreKey } = await import("./store");
+const { modelGroupRulesKey, panelStoreKey } = await import("./store");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -314,6 +314,70 @@ describe("the model panel's columns", () => {
     expect(groups.find((g) => g.dataset.panelFamily === "claude")?.querySelector("[data-panel-fold]")).toBeNull();
     expect(groups.find((g) => g.dataset.panelFamily === "gpt")?.querySelector("[data-panel-fold]")).toBeNull();
     expect(groups.find((g) => g.dataset.panelFamily === "other")?.querySelector("[data-panel-fold]")).toBeNull();
+  });
+
+  it("groups the middle column by the user's own rules first, and follows a change made in another tab", async () => {
+    const agyMixed: PanelProvider = {
+      id: "agy",
+      name: "agy",
+      engine: "agy",
+      models: [
+        ...["high", "xhigh", "medium", "low"].map((e) => level("gemini-4-neon", "Gemini 4 Neon", e)),
+        { id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] },
+        { id: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)", efforts: [] },
+        ...["low", "medium", "high"].map((e) => level("claude-opus-5-5", "Claude Opus 5.5", e)),
+        { id: "custom-alpha", name: "Custom Alpha", efforts: [] },
+      ],
+    };
+    localStorage.setItem(modelGroupRulesKey(), JSON.stringify([
+      { match: "gemini-pro-orchestrator*", group: "Orchestrators" },
+      { match: "custom alpha", group: "Mine" },
+    ]));
+    act(() =>
+      root.render(
+        <ModelPanel
+          anchor={anchor}
+          onClose={vi.fn()}
+          providers={[agyMixed, claude, codex]}
+          state={{ current: { provider: "agy", model: "gemini-pro-orchestrator-neon" }, recommended: ["agy"] }}
+          scope="assistant"
+          onPick={vi.fn(async () => true)}
+        />,
+      ),
+    );
+    await flush();
+    const families = () => [...document.body.querySelectorAll<HTMLElement>("[data-panel-family]")].map((g) => [g.dataset.panelFamily, g.getAttribute("aria-label")]);
+    const familyRows = (key: string) =>
+      [...document.body.querySelectorAll<HTMLElement>(`[data-panel-family="${key}"] [data-panel-row]`)].map((r) => r.querySelector(".truncate")?.textContent);
+    expect(families()).toEqual([
+      ["gemini", "Gemini"],
+      ["group:orchestrators", "Orchestrators"],
+      ["claude", "Claude"],
+      ["group:mine", "Mine"],
+    ]);
+    expect(familyRows("group:orchestrators")).toEqual(["Orchestrator (Neon)", "Orchestrator (Argon)"]);
+    expect(familyRows("group:mine")).toEqual(["Custom Alpha"]);
+
+    // another tab of this hub keeps other rules: the open panel follows at once
+    localStorage.setItem(modelGroupRulesKey(), JSON.stringify([{ match: "gemini-4-neon", group: "Neon" }]));
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: modelGroupRulesKey() })));
+    expect(families()).toEqual([
+      ["group:neon", "Neon"],
+      ["gemini", "Gemini"],
+      ["claude", "Claude"],
+      ["other", "其他"],
+    ]);
+    expect(familyRows("group:neon")).toEqual(["Gemini 4 Neon"]);
+    expect(familyRows("gemini")).toEqual(["Orchestrator (Neon)", "Orchestrator (Argon)"]);
+
+    // and none at all: the panel groups as it always did
+    localStorage.removeItem(modelGroupRulesKey());
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: modelGroupRulesKey() })));
+    expect(families()).toEqual([
+      ["gemini", "Gemini"],
+      ["claude", "Claude"],
+      ["other", "其他"],
+    ]);
   });
 });
 

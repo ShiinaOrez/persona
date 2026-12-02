@@ -1886,7 +1886,9 @@ chat (#5033), where the panel only offers models and says plainly which one the 
   (unrecognized models and custom typed IDs) sit under a localized **Other** header in the same `text-submeta` `ink-3`
   style (no fold) so they never visually fall under the preceding series. Why: grouping at series level avoids noisy
   per-tier header clutter while keeping each line's newest version visible and older ones one tap (or search) away
-  (2026-11-17, updated #16792).
+  (2026-11-17, updated #16792). A group of the user's own rules (Settings › Models › Connections › Model groups,
+  `docs/web/web.md` "The user's own groups") is drawn exactly as a series: the same header, its name as typed, its own
+  fold; a rule naming a built-in series adds to that series' block rather than drawing a second header.
 - Usage placement (#5056): the Agent's context meter is a separate, right-aligned row below the composer card, not part of
   the header or the model-pill container. The composer, Session Insights and enabled sidebar details use the same
   context share and progress bar. When only the current context size is available, the composer and Session Insights

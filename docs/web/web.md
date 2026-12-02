@@ -3042,6 +3042,32 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   no versioned line has two rows; series headers activate once at least two series appear or a versioned line has older
   versions. Why: grouping by series avoids header clutter across gateways and Antigravity while still keeping older
   versions one tap away under "More models" / "Earlier versions" (2026-11-17, updated #16792).
+- **The user's own groups** (`lib/model-group-rules.ts`, kept by `ui/model-panel/store.ts`; Settings › Models ›
+  Connections › **Model groups**, folded, `views/settings/ModelGroups.tsx`): a gateway's own model IDs can defeat the
+  recognition above (an alias it coins, such as `ds41-flash-x`, lands under Other), so the user can add rules, each a
+  pattern and a group name, tried before it everywhere the panel groups (a provider group, Recommended, the model-first
+  view), for every provider and every assistant of this hub. In a pattern `*` stands for any text and every other
+  character for itself, in any case, and the pattern must fit a whole text: `flash` fits only a model called exactly
+  that, `*flash*` every one with "flash" in it, as the item's hint says. It is tried on a model's ID, what the model
+  resolves to (an alias's model, as the recognition reads it), both of these after their last `/` too (the vendor path
+  dropped), and its name. A model listed once per thinking effort (Antigravity's, folded into one row) is tried only by
+  its ID without the effort, the base the recognition reads too, so it stays in one group whichever level its row stands
+  for and whether a search shows one level or all. The provider's Default entry and a model ID typed by hand (or typed
+  before) are never matched: they stay first and under Other. The first rule that matches wins: **Move up** and **Move
+  down** reorder, **Edit** changes a rule in its own row (Enter keeps it, Escape leaves it), and the focus stays with
+  the rule a control acted on; **Remove** offers Undo, which puts the rule back where it was, or, when the list has
+  filled up meanwhile, changes nothing and says so rather than pushing the last rule out. A group named as a built-in
+  series in any case (`deepseek`) adds the model to that series; any other name is a group of its own under that name,
+  in first-mention order like a series; a rule naming the series a model is already in changes nothing. A matched model
+  keeps the version line it was recognized in, so its older versions still fold, but only among the models the same
+  group took; one the panel did not recognize is unversioned and keeps list order. Inside a series or group, Claude's
+  tiers come first by capability, then the other lines by first mention. The matching backs up only as far as the last
+  `*`, so it takes at most (pattern length + 1) × (text length + 1) steps: no exponential backtracking, as a regular
+  expression built from a pattern could have. With no rules (the default) the panel groups exactly as above. The rules
+  stay in this browser, for this hub (`persona.modelPanel.<base>.groups`, at most 100 rules, a pattern up to 120
+  characters and a group name up to 40), as the panel's favorites do; open panels and other tabs follow a change at
+  once. Screenshots: the mock hub with `MOCK_MODEL_PICK=1 MOCK_MODEL_GROUP_RULES=1` (`scripts/mock/model_groups_mock.py`),
+  whose gateway lists IDs the recognition partly misses.
 - **Context below the composer** (#5056): `ContextMeter` sits in the right-aligned usage row below the composer card.
   The visible label and fill show the used share at every width (#9155). The popover still shows the remaining share and
   token counts. Unknown context mounts no meter.
@@ -3084,8 +3110,9 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   a toast, as an edit's refused send does (`ChatView` `deliver`, `switchRefused` in `lib/session-models.ts`), not into a
   failed bubble. Sending again sends it on the launcher the agent runs on.
 - **Kept in this browser**: favorites, the last five setups that applied (Recent) and per-model customizations (effort,
-  Fast) live in `localStorage` (`persona.modelPanel.<base>.agent.*`, apart from a Persona chat's). The hub has no store for
-  such preferences, so they do not follow you to another browser: a choice for this step.
+  Fast) live in `localStorage` (`persona.modelPanel.<base>.agent.*`, apart from a Persona chat's), and so do the user's
+  own model groups (`persona.modelPanel.<base>.groups`, shared by every panel). The hub has no store for such
+  preferences, so they do not follow you to another browser: a choice for this step.
 - **Deviations from Cindy**: provider marks are the mark of the Agent each launcher runs (Persona has no model-vendor
   logos, #5497), so launchers of one Agent share its mark and each launcher summary names its launcher; quota and price are drawn only
   where the existing launcher answer / exact catalog entry supplies them; ↑↓ also move between rows; a pending switch to
@@ -3138,7 +3165,10 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   **New main chat…** dialog (#4662). The Main chat settings editor shows the same explanation from its provider draft.
   A same-kind default, an unloaded launcher list, an unknown default or a conversation pick shows no strip.
 - **Tests**: `lib/model-families.test.ts` (families from IDs, order, folding, what never folds, the newest under a
-  search), `lib/session-models.test.ts` (providers, the current row, unavailable reasons, Codex, prices, what a pick
+  search, the user's own groups: mixed lines, an alias, a model listed per level), `lib/model-group-rules.test.ts` (what
+  a rule matches, its bounded steps, what a list may hold, where it is kept), `views/settings/ModelGroups.test.tsx`
+  (folded, add, Move up and down, Edit, Remove and Undo, the focus), `ui/model-panel/ModelPanel.columns.test.tsx` (the
+  three columns, the user's own groups changed in another tab among them), `lib/session-models.test.ts` (providers, the current row, unavailable reasons, Codex, prices, what a pick
   sends, the lists kept and read again), `lib/session-panel.test.ts` (the switch to another launcher: with and without the
   feature, another engine, the pending setup and note, what a switch or its cancel sends, the pill's pending setup, which
   send refusals are the switch's), `lib/assistant-panel.test.ts` (a Persona chat's setup and where it comes from, its pill,
@@ -3313,7 +3343,8 @@ runtime, channel, model, effort). A hub without the routes (404) keeps the launc
   card says a save never stops a running session (new sessions and each running one's next turn use it).
 - **Settings › Models is four pages** (`views/settings/ModelsSettings.tsx`, `views/settings/models-pages.ts`, #18378), one
   per layer of execution, chosen with one segmented control under the tab's title, each with a line saying what it is for:
-  **Pools** (the defaults, then the pools), **Connections** (model providers, channels), **Computers** (engines, computer
+  **Pools** (the defaults, then the pools), **Connections** (model providers, channels, then the folded **Model groups**,
+  `#settings-model-groups`, "The user's own groups" above), **Computers** (engines, computer
   groups) and **By use** (model profiles, model configuration). A page is drawn, and read from the hub, when it is
   first opened; it is then kept, hidden, while the tab is open, so a pool or a group being edited and the provider
   wizard are as they were left when the person comes back, as on the one long page. Another assistant's pages start over.
