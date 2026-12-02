@@ -147,6 +147,7 @@ const LinkTodoDialog = memo(lazyDialog(() => import("./LinkTodoDialog").then((m)
 // All Persona chats as a panel beside the sidebar, from its own chunk on the first open
 const AllChatsPopover = lazyDialog(() => import("./assistant/AllChatsPopover").then((m) => m.AllChatsPopover));
 const BotmuxModeChip = lazy(() => import("./BotmuxModeChip"));
+const PinnedQuickChip = lazy(() => import("./agents/PinnedQuickChip"));
 // Menus and edit controls load on intent; the ordinary sidebar keeps its first-screen budget (#12017).
 const ConversationRowMenu = lazy(() => import("./ConversationRowMenu"));
 const SidebarConversationArrange = lazy(() => import("./assistant/SidebarConversationArrange"));
@@ -1259,7 +1260,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     onCounts: reportCounts,
     hideAgentIntroducedUnread: effectiveHideAgentIntroduced,
     onAgentIntroducedUnread: reportAgentIntroducedUnread,
-    bar: (counts) => quickFilters ? <FilterBar selection={filter} counts={counts ?? NO_COUNTS} onChoose={chooseFilter} /> : null,
+    bar: (counts) => quickFilters ? <FilterBar selection={filter} counts={counts ?? NO_COUNTS} onChoose={chooseFilter} onNavigate={onNavigate} /> : null,
   } : undefined, [quickFilters, filter, effectiveHideAgentIntroduced, botmuxHidden, chooseFilter, reportCounts, reportAgentIntroducedUnread]);
   const groupsRef = useRef<HTMLDivElement>(null);
   // the words ⌘K's "Filter Agents list" put on the list, its search (#6589): only its words, which the hub matches as
@@ -1866,7 +1867,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
         {add && !snapshot && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} />}
       </div>
       <Collapse open={!folded} sidebarFold>
-        <FilterBar selection={filter} counts={filterTotals} onChoose={choose} />
+        <FilterBar selection={filter} counts={filterTotals} onChoose={choose} onNavigate={onNavigate} />
       </Collapse>
       </div>
     }>
@@ -2065,14 +2066,16 @@ const GroupingBar = memo(function GroupingBar({ groupings, selection, onChoose }
 const CHIPS_FADE = { maskImage: "linear-gradient(to right, #000 calc(100% - 16px), transparent)" };
 
 /** Quick filters describe the visible inventory; an empty Lark filter is never offered. */
-const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { selection: AgentFilter; counts: FilterCounts; onChoose: (f: AgentFilter) => void }) {
+const FilterBar = memo(function FilterBar({ selection, counts, onChoose, onNavigate }: { selection: AgentFilter; counts: FilterCounts; onChoose: (f: AgentFilter) => void; onNavigate?: () => void }) {
   const keys = shownFilters(selection, counts);
+  // the pinned Agents' chip at the line's end (agents/PinnedQuickChip.tsx), from the first pin on
+  const hasPinned = useStore((s) => (s.pins?.sessions.length ?? 0) > 0);
   const format = useBotmuxMode();
   const shown = useBotmuxShown();
   const editable = useAgentsDisplayEditable();
   const botmuxMode = shown !== true ? "hide" : format;
   const showBotmuxChip = counts.feishu > 0 || shown === false;
-  if (keys.length < 2 && !showBotmuxChip) return null;
+  if (keys.length < 2 && !showBotmuxChip && !hasPinned) return null;
   return (
     // one line that scrolls sideways, as the phone's chips do, never a second row under the title
     <div className="scrollbar-none mt-1.5 flex gap-0.5 overflow-x-auto px-1" style={CHIPS_FADE}>
@@ -2104,6 +2107,7 @@ const FilterBar = memo(function FilterBar({ selection, counts, onChoose }: { sel
       })}
       </div>}
       {showBotmuxChip && <Suspense fallback={null}><BotmuxModeChip mode={botmuxMode} disabled={!editable} /></Suspense>}
+      {hasPinned && <Suspense fallback={null}><PinnedQuickChip onNavigate={onNavigate} /></Suspense>}
       <span aria-hidden className="w-4 shrink-0" />
     </div>
   );
