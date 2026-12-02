@@ -1157,3 +1157,239 @@ func TestConversationTopicsTransientHistoryNotReadyPreservesHealthyBoardAndRetri
 		}
 	})
 }
+
+func TestConversationTopicsFullBoardAdvancesCompactsAndProtectsOverrides(t *testing.T) {
+	s, f, d, runtime, model := conversationTopicIntegrationFixture(t)
+	ctx := t.Context()
+	now := conversationTopicTestAt
+
+	runtime.items = []proto.Item{
+		{ID: "item-1", Seq: 1, TS: now, Role: "user", Kind: proto.KindText, Text: "Initial batch"},
+	}
+	resolved, err := s.resolveConversationTopics(ctx, "server", "side-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed a full 30-topic board: 10 automatic resolved + 20 automatic needs_action.
+	seedTopics := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
+	for i := range seedTopics {
+		row := db.AssistantConversationTopicRow{
+			LogicalConversationID: resolved.key.LogicalConversationID,
+			ID:                    fmt.Sprintf("seed-%02d", i),
+			Title:                 fmt.Sprintf("Seed topic %02d", i),
+			Status:                "needs_action",
+			SourceItemID:          "item-1",
+			UpdatedAt:             now.Add(time.Duration(i) * time.Second),
+		}
+		if i < 10 {
+			row.Status = "resolved"
+			row.Resolution = fmt.Sprintf("Resolved #%d.", i)
+		}
+		seedTopics[i] = row
+	}
+	seedBoard := db.AssistantConversationTopicBoardRow{
+		LogicalConversationID: resolved.key.LogicalConversationID,
+		MachineID:             resolved.key.MachineID,
+		Space:                 resolved.key.Space,
+		Goal:                  "Track long conversation",
+		CoveredThroughItemID:  "item-1",
+		CoveredThroughSeq:     1,
+		History:               resolved.logical.History,
+		Epoch:                 resolved.logical.Epoch,
+		ProjectionVersion:     resolved.logical.ProjectionVersion,
+		Freshness:             "fresh",
+		UpdatedAt:             now,
+	}
+	snap, err := d.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.key, 0, seedBoard, seedTopics)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner overrides seed-00 (oldest resolved — must survive eviction) and deletes seed-01 (tombstone).
+	if w := conversationTopicHTTP(t, s, http.MethodPatch, "/api/v1/assistant/conversations/side-chat/topics/items/seed-00",
+		fmt.Sprintf(`{"expected_version":%d,"title":"Owner pinned resolved","status":"resolved","resolution":"Owner confirmed."}`, snap.Board.Version)); w.Code != http.StatusOK {
+		t.Fatalf("owner patch seed-00: %d %s", w.Code, w.Body)
+	}
+	snap, err = d.AssistantConversationTopics(ctx, resolved.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := conversationTopicHTTP(t, s, http.MethodPatch, "/api/v1/assistant/conversations/side-chat/topics/items/seed-01",
+		fmt.Sprintf(`{"expected_version":%d,"deleted":true}`, snap.Board.Version)); w.Code != http.StatusOK {
+		t.Fatalf("owner delete seed-01: %d %s", w.Code, w.Body)
+	}
+
+	// Pass 1: Add 2 new history items; model proposes 3 new topics (29 live + 3 = 32 -> evicts 2 oldest automatic resolved: seed-02, seed-03).
+	runtime.mu.Lock()
+	runtime.items = append(runtime.items,
+		proto.Item{ID: "item-2", Seq: 2, TS: now.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "New work item 2"},
+		proto.Item{ID: "item-3", Seq: 3, TS: now.Add(2 * time.Minute), Role: "user", Kind: proto.KindText, Text: "New work item 3"},
+	)
+	runtime.mu.Unlock()
+	f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Archived: true, Rev: 101})
+
+	model.results = []conversationTopicModelResult{
+		{
+			Goal: "Track long conversation",
+			Topics: []conversationTopicModelTopic{
+				{ID: "fresh-1", Title: "Follow up on item 2", Status: "needs_action", SourceItemID: "m1"},
+				{ID: "fresh-2", Title: "Follow up on item 3a", Status: "needs_action", SourceItemID: "m2"},
+				{ID: "fresh-3", Title: "Follow up on item 3b", Status: "needs_action", SourceItemID: "m2"},
+			},
+		},
+		// Pass 2: Model merges fresh-2 and fresh-3 into fresh-2 via removed_topic_ids, and also lists owner-pinned seed-00 (must be ignored).
+		{
+			Goal: "Track long conversation",
+			Topics: []conversationTopicModelTopic{
+				{ID: "fresh-2", Title: "Consolidated follow up on item 3", Status: "needs_action", SourceItemID: "m1"},
+			},
+			RemovedTopicIDs: []string{"fresh-3", "seed-00", "seed-01"},
+		},
+	}
+
+	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
+		t.Fatal(err)
+	}
+	snap1, err := d.AssistantConversationTopics(ctx, resolved.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap1.Board.Freshness != "fresh" || snap1.Board.LastError != "" || snap1.Board.CoveredThroughSeq != 3 {
+		t.Fatalf("full board did not advance past 30-topic limit: %+v", snap1.Board)
+	}
+	byID1 := map[string]db.AssistantConversationTopicRow{}
+	live1 := 0
+	for _, row := range snap1.Topics {
+		byID1[row.ID] = row
+		if row.DeletedAt == nil {
+			live1++
+		}
+	}
+	if live1 != db.AssistantConversationTopicsMost {
+		t.Fatalf("live count after pass 1 = %d, want %d", live1, db.AssistantConversationTopicsMost)
+	}
+	if !byID1["seed-00"].UserOverride || byID1["seed-00"].Title != "Owner pinned resolved" {
+		t.Fatalf("owner override seed-00 was evicted or altered: %+v", byID1["seed-00"])
+	}
+	if byID1["seed-01"].DeletedAt == nil {
+		t.Fatalf("tombstone seed-01 was lost: %+v", byID1["seed-01"])
+	}
+	for _, evicted := range []string{"seed-02", "seed-03"} {
+		if _, exists := byID1[evicted]; exists {
+			t.Fatalf("oldest automatic resolved %s should have been evicted", evicted)
+		}
+	}
+	for _, added := range []string{"fresh-1", "fresh-2", "fresh-3"} {
+		if _, exists := byID1[added]; !exists {
+			t.Fatalf("new topic %s missing after pass 1", added)
+		}
+	}
+
+	// Pass 2: Model merges fresh-3 into fresh-2 via removed_topic_ids -> board shrinks from 30 to 29 live topics in Postgres.
+	runtime.mu.Lock()
+	runtime.items = append(runtime.items,
+		proto.Item{ID: "item-4", Seq: 4, TS: now.Add(3 * time.Minute), Role: "user", Kind: proto.KindText, Text: "Merge the two item 3 follow-ups"},
+	)
+	runtime.mu.Unlock()
+	f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Archived: true, Rev: 102})
+	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
+		t.Fatal(err)
+	}
+	read := conversationTopicReadHTTP(t, s)
+	if read.Board.Freshness != "fresh" || read.Board.Counts.Total != db.AssistantConversationTopicsMost-1 {
+		t.Fatalf("after model merge shrink: freshness=%q total=%d, want fresh and %d",
+			read.Board.Freshness, read.Board.Counts.Total, db.AssistantConversationTopicsMost-1)
+	}
+	snap2, err := d.AssistantConversationTopics(ctx, resolved.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID2 := map[string]db.AssistantConversationTopicRow{}
+	for _, row := range snap2.Topics {
+		byID2[row.ID] = row
+	}
+	if snap2.Board.CoveredThroughSeq != 4 {
+		t.Fatalf("covered_through_seq = %d, want 4", snap2.Board.CoveredThroughSeq)
+	}
+	if _, exists := byID2["fresh-3"]; exists {
+		t.Fatal("merged topic fresh-3 should have been pruned from Postgres")
+	}
+	if byID2["fresh-2"].Title != "Consolidated follow up on item 3" {
+		t.Fatalf("merged topic fresh-2 not updated: %+v", byID2["fresh-2"])
+	}
+	if !byID2["seed-00"].UserOverride || byID2["seed-01"].DeletedAt == nil {
+		t.Fatalf("protected rows were removed by removed_topic_ids: seed-00=%+v seed-01=%+v", byID2["seed-00"], byID2["seed-01"])
+	}
+}
+
+func TestConversationTopicsLongConversationColdStartUsesRecentWindow(t *testing.T) {
+	s, _, d, runtime, model := conversationTopicIntegrationFixture(t)
+	ctx := t.Context()
+	now := conversationTopicTestAt
+
+	const totalItems = conversationTopicInitialWindowSeqs + 900 // 2500 items -> initial window starts at after=900
+	items := make([]proto.Item, totalItems)
+	for i := range items {
+		items[i] = proto.Item{
+			ID:   fmt.Sprintf("long-%d", i+1),
+			Seq:  i + 1,
+			TS:   now.Add(time.Duration(i) * time.Second),
+			Role: "user",
+			Kind: proto.KindText,
+			Text: fmt.Sprintf("Turn %d", i+1),
+		}
+	}
+	runtime.items = items
+	runtime.after = nil
+
+	model.fn = func(req ai.Request) (conversationTopicModelResult, error) {
+		var in conversationTopicModelInput
+		if err := json.Unmarshal([]byte(req.Messages[0].Content), &in); err != nil {
+			return conversationTopicModelResult{}, err
+		}
+		if len(in.New) == 0 {
+			return conversationTopicModelResult{}, errors.New("empty model input")
+		}
+		last := in.New[len(in.New)-1]
+		return conversationTopicModelResult{
+			Goal: "Cover recent window",
+			Topics: []conversationTopicModelTopic{{
+				ID:           fmt.Sprintf("recent-%d", last.Seq),
+				Title:        fmt.Sprintf("Recent topic at %d", last.Seq),
+				Status:       "needs_action",
+				SourceItemID: last.ItemID,
+			}},
+		}, nil
+	}
+
+	resolved, err := s.resolveConversationTopics(ctx, "server", "side-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
+		t.Fatal(err)
+	}
+
+	runtime.mu.Lock()
+	afterCursors := append([]int(nil), runtime.after...)
+	runtime.mu.Unlock()
+	wantStart := totalItems - conversationTopicInitialWindowSeqs
+	if len(afterCursors) == 0 || afterCursors[0] != wantStart {
+		t.Fatalf("cold-start forward cursors = %v, want first cursor %d (recent window instead of 0)", afterCursors, wantStart)
+	}
+	snap, err := d.AssistantConversationTopics(ctx, resolved.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Board.Freshness != "fresh" || snap.Board.CoveredThroughSeq != totalItems || snap.Board.CoveredThroughItemID != fmt.Sprintf("long-%d", totalItems) {
+		t.Fatalf("long conversation cold-start board = %+v", snap.Board)
+	}
+	var sentInput conversationTopicModelInput
+	if err := json.Unmarshal([]byte(model.LastRequest().Messages[0].Content), &sentInput); err != nil {
+		t.Fatal(err)
+	}
+	if len(sentInput.New) == 0 || sentInput.New[0].Seq != wantStart+1 {
+		t.Fatalf("first model material seq = %d, want %d", sentInput.New[0].Seq, wantStart+1)
+	}
+}

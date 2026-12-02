@@ -27,6 +27,7 @@ import (
 const (
 	conversationTopicHistoryPages        = 8
 	conversationTopicPageSize            = 200
+	conversationTopicInitialWindowSeqs   = conversationTopicHistoryPages * conversationTopicPageSize
 	conversationTopicInputRunes          = 24000
 	conversationTopicItemRunes           = 2000
 	conversationTopicSendResultRunes     = 300
@@ -558,7 +559,8 @@ func (s *Service) readConversationTopicHistoryOnce(ctx context.Context, resolved
 	snapshot *db.AssistantConversationTopicSnapshot) (conversationTopicHistory, error) {
 	out := conversationTopicHistory{}
 	after := 0
-	if snapshot != nil && snapshot.Board.CoveredThroughSeq > 0 && snapshot.Board.CoveredThroughItemID != "" {
+	coldStart := snapshot == nil || snapshot.Board.CoveredThroughSeq <= 0 || snapshot.Board.CoveredThroughItemID == ""
+	if !coldStart {
 		sameGeneration := snapshot.Board.History == resolved.logical.History &&
 			snapshot.Board.Epoch == resolved.logical.Epoch &&
 			snapshot.Board.ProjectionVersion == resolved.logical.ProjectionVersion
@@ -580,6 +582,19 @@ func (s *Service) readConversationTopicHistoryOnce(ctx context.Context, resolved
 	}
 	previousID, previousSeq := out.throughID, out.throughSeq
 	out.previousSeq = previousSeq
+	if coldStart && after == 0 {
+		// Cold-starting a long conversation from sequence 0 wastes passes on weeks-old history before reaching recent turns.
+		// Probe the tail once and bound the initial scan to the most recent window when the conversation exceeds it.
+		tail, err := s.logicalHistoryPage(ctx, resolved.store, resolved.logical, historyParams{
+			SessionID: resolved.logical.SessionID, Limit: 1, LazyImages: true,
+		})
+		if err != nil {
+			return out, err
+		}
+		if tail.ToSeq != nil && *tail.ToSeq > conversationTopicInitialWindowSeqs {
+			after = *tail.ToSeq - conversationTopicInitialWindowSeqs
+		}
+	}
 	for pageIndex := 0; pageIndex < conversationTopicHistoryPages; pageIndex++ {
 		cursor := after
 		page, err := s.logicalHistoryPage(ctx, resolved.store, resolved.logical, historyParams{
@@ -639,8 +654,9 @@ type conversationTopicModelTopic struct {
 }
 
 type conversationTopicModelResult struct {
-	Goal   string                        `json:"goal"`
-	Topics []conversationTopicModelTopic `json:"topics"`
+	Goal            string                        `json:"goal"`
+	Topics          []conversationTopicModelTopic `json:"topics"`
+	RemovedTopicIDs []string                      `json:"removed_topic_ids,omitempty"`
 }
 
 type conversationTopicSourceIndex struct {
@@ -884,6 +900,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 		expected, goal, current = snapshot.Board.Version, snapshot.Board.Goal, snapshot.Topics
 	}
 	proposed := []db.AssistantConversationTopicRow{}
+	var removedIDs []string
 	if len(history.materials) > 0 {
 		sourceIdx := newConversationTopicSourceIndex(current, history)
 		input, err := json.Marshal(conversationTopicModelInput{Current: sourceIdx.modelCurrent, New: sourceIdx.modelNew})
@@ -908,6 +925,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 		if snapshot == nil && len(result.Topics) == 0 {
 			return false, nil
 		}
+		removedIDs = result.RemovedTopicIDs
 		now := time.Now().UTC()
 		for _, candidate := range result.Topics {
 			candidate.ID = strings.TrimSpace(candidate.ID)
@@ -944,7 +962,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 	for _, candidate := range proposed {
 		evidence[candidate.ID] = s.conversationTopicProofFromItems(ctx, resolved, snapshot, candidate, history.items)
 	}
-	merged, err := reconcileConversationTopics(current, proposed, evidence)
+	reconciled, err := reconcileConversationTopicsWithRemovals(current, proposed, removedIDs, evidence)
 	if err != nil {
 		return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicReconcileFailed, err)
 	}
@@ -968,7 +986,7 @@ func (s *Service) organizeConversationTopicsWithOptions(ctx context.Context, res
 		Freshness: board.Freshness, UpdatedAt: board.UpdatedAt}); err != nil {
 		return false, s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicBoardInvalid, err)
 	}
-	updated, err := resolved.store.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.key, expected, board, merged)
+	updated, err := resolved.store.ApplyAssistantConversationTopicsAutomatic(ctx, resolved.key, expected, board, reconciled.topics, reconciled.pruned...)
 	if errors.Is(err, db.ErrAssistantConversationTopicVersion) {
 		s.conversationTopicsDirty(resolved.key)
 		return false, nil

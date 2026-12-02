@@ -140,6 +140,157 @@ func TestConversationTopicsReducerKeepsTheThirtyTopicLimit(t *testing.T) {
 	}
 }
 
+func TestConversationTopicsReconcileAtLimitEvictsOldestAutomaticResolvedAndPreservesOverrides(t *testing.T) {
+	deletedAt := conversationTopicTestAt.Add(10 * time.Minute)
+	current := make([]db.AssistantConversationTopicRow, 0, db.AssistantConversationTopicsMost+3)
+
+	// 2 owner-overridden resolved topics (oldest timestamps — must NEVER be evicted).
+	for i := range 2 {
+		row := conversationTopicRow(fmt.Sprintf("owner-resolved-%d", i), "Owner resolved", "resolved")
+		row.Resolution = "Owner decided."
+		row.UserOverride = true
+		row.UpdatedAt = conversationTopicTestAt.Add(time.Duration(i) * time.Second)
+		current = append(current, row)
+	}
+	// 10 automatic resolved topics with ascending UpdatedAt.
+	for i := range 10 {
+		row := conversationTopicRow(fmt.Sprintf("auto-resolved-%02d", i), "Auto resolved", "resolved")
+		row.Resolution = "Done."
+		row.UpdatedAt = conversationTopicTestAt.Add(time.Duration(10+i) * time.Second)
+		current = append(current, row)
+	}
+	// 18 automatic active topics (total 30 live).
+	for i := range 18 {
+		row := conversationTopicRow(fmt.Sprintf("auto-active-%02d", i), "Active work", "needs_action")
+		row.UpdatedAt = conversationTopicTestAt.Add(time.Duration(30+i) * time.Second)
+		current = append(current, row)
+	}
+	// 3 deletion tombstones (must stay persisted and must not consume live slots).
+	for i := range 3 {
+		row := conversationTopicRow(fmt.Sprintf("tombstone-%d", i), "Deleted", "needs_action")
+		row.DeletedAt = &deletedAt
+		row.UserOverride = true
+		current = append(current, row)
+	}
+
+	proposed := []db.AssistantConversationTopicRow{
+		conversationTopicRow("new-topic-1", "New decision 1", "needs_action"),
+		conversationTopicRow("new-topic-2", "New decision 2", "needs_action"),
+	}
+	res, err := reconcileConversationTopicsWithRemovals(current, proposed, nil, map[string]string{
+		"new-topic-1": "none",
+		"new-topic-2": "none",
+	})
+	if err != nil {
+		t.Fatalf("reconcile at limit failed: %v", err)
+	}
+	if len(res.pruned) != 2 || res.pruned[0] != "auto-resolved-00" || res.pruned[1] != "auto-resolved-01" {
+		t.Fatalf("pruned = %v, want [auto-resolved-00 auto-resolved-01]", res.pruned)
+	}
+	liveCount, tombstones := 0, 0
+	byID := map[string]db.AssistantConversationTopicRow{}
+	for _, row := range res.topics {
+		byID[row.ID] = row
+		if row.DeletedAt != nil {
+			tombstones++
+		} else {
+			liveCount++
+		}
+	}
+	if liveCount != db.AssistantConversationTopicsMost || tombstones != 3 {
+		t.Fatalf("live=%d tombstones=%d, want 30 and 3", liveCount, tombstones)
+	}
+	for _, want := range []string{"owner-resolved-0", "owner-resolved-1", "auto-resolved-02", "auto-active-00", "new-topic-1", "new-topic-2"} {
+		if _, ok := byID[want]; !ok {
+			t.Fatalf("expected topic %q to be preserved", want)
+		}
+	}
+	for _, gone := range []string{"auto-resolved-00", "auto-resolved-01"} {
+		if _, ok := byID[gone]; ok {
+			t.Fatalf("expected evicted topic %q to be removed", gone)
+		}
+	}
+}
+
+func TestConversationTopicsReconcileModelMergeShrinksAndProtectsOverrides(t *testing.T) {
+	deletedAt := conversationTopicTestAt.Add(time.Minute)
+	owner := conversationTopicRow("topic-owner", "Owner topic", "needs_action")
+	owner.UserOverride = true
+	tombstone := conversationTopicRow("topic-tombstone", "Deleted topic", "needs_action")
+	tombstone.DeletedAt = &deletedAt
+	current := []db.AssistantConversationTopicRow{
+		conversationTopicRow("topic-a", "Release checklist part 1", "needs_action"),
+		conversationTopicRow("topic-b", "Release checklist part 2", "needs_action"),
+		conversationTopicRow("topic-c", "Unrelated topic", "needs_action"),
+		owner,
+		tombstone,
+	}
+	proposed := []db.AssistantConversationTopicRow{
+		conversationTopicRow("topic-a", "Consolidated release checklist", "needs_action"),
+	}
+	// Model requests removing duplicate topic-b, plus erroneously lists topic-a (kept), topic-owner, and tombstone.
+	removed := []string{"topic-b", "topic-a", "topic-owner", "topic-tombstone", "nonexistent-id"}
+	res, err := reconcileConversationTopicsWithRemovals(current, proposed, removed, map[string]string{"topic-a": "none"})
+	if err != nil {
+		t.Fatalf("merge shrink failed: %v", err)
+	}
+	if len(res.pruned) != 1 || res.pruned[0] != "topic-b" {
+		t.Fatalf("pruned = %v, want [topic-b]", res.pruned)
+	}
+	byID := map[string]db.AssistantConversationTopicRow{}
+	for _, row := range res.topics {
+		byID[row.ID] = row
+	}
+	if _, exists := byID["topic-b"]; exists {
+		t.Fatal("merged duplicate topic-b should have been removed")
+	}
+	if byID["topic-a"].Title != "Consolidated release checklist" {
+		t.Fatalf("topic-a not updated: %+v", byID["topic-a"])
+	}
+	if _, exists := byID["topic-c"]; !exists {
+		t.Fatal("untouched topic-c was unexpectedly dropped")
+	}
+	if !byID["topic-owner"].UserOverride || byID["topic-tombstone"].DeletedAt == nil {
+		t.Fatalf("protected rows altered: owner=%+v tombstone=%+v", byID["topic-owner"], byID["topic-tombstone"])
+	}
+}
+
+func TestConversationTopicsReconcileAllUserOverridesAndActiveFallback(t *testing.T) {
+	t.Run("30 user_override topics cannot be evicted automatically", func(t *testing.T) {
+		current := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
+		for i := range current {
+			row := conversationTopicRow(fmt.Sprintf("owner-%02d", i), "Owner pinned", "resolved")
+			row.Resolution = "Owner decision."
+			row.UserOverride = true
+			current[i] = row
+		}
+		_, err := reconcileConversationTopicsWithRemovals(current, []db.AssistantConversationTopicRow{
+			conversationTopicRow("auto-overflow", "New auto topic", "needs_action"),
+		}, nil, map[string]string{"auto-overflow": "none"})
+		if !errors.Is(err, db.ErrAssistantConversationTopicLimit) {
+			t.Fatalf("overflow against 30 user_override rows = %v, want ErrAssistantConversationTopicLimit", err)
+		}
+	})
+
+	t.Run("30 automatic active topics evict oldest omitted active so long conversations still advance", func(t *testing.T) {
+		current := make([]db.AssistantConversationTopicRow, db.AssistantConversationTopicsMost)
+		for i := range current {
+			row := conversationTopicRow(fmt.Sprintf("active-%02d", i), "Active", "needs_action")
+			row.UpdatedAt = conversationTopicTestAt.Add(time.Duration(i) * time.Second)
+			current[i] = row
+		}
+		res, err := reconcileConversationTopicsWithRemovals(current, []db.AssistantConversationTopicRow{
+			conversationTopicRow("new-active", "Recent active topic", "needs_action"),
+		}, nil, map[string]string{"new-active": "none"})
+		if err != nil {
+			t.Fatalf("active eviction failed: %v", err)
+		}
+		if len(res.pruned) != 1 || res.pruned[0] != "active-00" || len(res.topics) != db.AssistantConversationTopicsMost {
+			t.Fatalf("pruned=%v len=%d", res.pruned, len(res.topics))
+		}
+	})
+}
+
 func TestConversationTopicsInputBudgetDoesNotCoverTheUnreadTail(t *testing.T) {
 	items := make([]proto.Item, 14)
 	for i := range items {

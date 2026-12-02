@@ -249,9 +249,9 @@ func insertAssistantConversationTopicBoardTx(ctx context.Context, tx pgx.Tx, key
 }
 
 // ApplyAssistantConversationTopicsAutomatic commits one incremental organization at expected. Protected rows and tombstones
-// are checked again in each SQL upsert, so an application mistake cannot turn into an owner-data overwrite.
+// are checked again in each SQL delete and upsert, so an application mistake cannot turn into an owner-data overwrite or deletion.
 func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key AssistantConversationTopicKey, expected int64,
-	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow) (out *AssistantConversationTopicSnapshot, result error) {
+	board AssistantConversationTopicBoardRow, topics []AssistantConversationTopicRow, pruneIDs ...string) (out *AssistantConversationTopicSnapshot, result error) {
 	if err := validAssistantConversationTopicBoard(board, key); err != nil {
 		return nil, err
 	}
@@ -263,7 +263,12 @@ func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key 
 		seen[topic.ID] = true
 	}
 	result = assistantConversationTopicTransaction(ctx, d, key, expected, func(ctx context.Context, tx pgx.Tx, current *AssistantConversationTopicBoardRow) error {
-		existing := map[string]AssistantConversationTopicRow{}
+		type existingTopicMeta struct {
+			userOverride bool
+			deleted      bool
+		}
+		existing := map[string]existingTopicMeta{}
+		liveCount := 0
 		if current != nil {
 			rows, err := tx.Query(ctx, `SELECT id,user_override,deleted_at IS NOT NULL FROM assistant_conversation_topics WHERE logical_conversation_id=$1`, key.LogicalConversationID)
 			if err != nil {
@@ -276,12 +281,9 @@ func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key 
 					rows.Close()
 					return err
 				}
-				existing[id] = AssistantConversationTopicRow{ID: id, UserOverride: override}
-				if deleted {
-					now := time.Now().UTC()
-					r := existing[id]
-					r.DeletedAt = &now
-					existing[id] = r
+				existing[id] = existingTopicMeta{userOverride: override, deleted: deleted}
+				if !deleted {
+					liveCount++
 				}
 			}
 			rows.Close()
@@ -289,13 +291,27 @@ func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key 
 				return err
 			}
 		}
-		newRows := 0
+		effectivePrune := make([]string, 0, len(pruneIDs))
+		pruneSeen := map[string]bool{}
+		for _, rawID := range pruneIDs {
+			id := strings.TrimSpace(rawID)
+			if id == "" || pruneSeen[id] || seen[id] {
+				continue
+			}
+			pruneSeen[id] = true
+			old, ok := existing[id]
+			if !ok || old.userOverride || old.deleted {
+				continue
+			}
+			effectivePrune = append(effectivePrune, id)
+		}
+		newLiveRows := 0
 		for _, topic := range topics {
-			if old, ok := existing[topic.ID]; !ok && old.DeletedAt == nil {
-				newRows++
+			if _, ok := existing[topic.ID]; !ok {
+				newLiveRows++
 			}
 		}
-		if len(existing)+newRows > AssistantConversationTopicsMost {
+		if liveCount-len(effectivePrune)+newLiveRows > AssistantConversationTopicsMost {
 			return ErrAssistantConversationTopicLimit
 		}
 		if current == nil {
@@ -303,8 +319,15 @@ func (d *DB) ApplyAssistantConversationTopicsAutomatic(ctx context.Context, key 
 				return err
 			}
 		}
+		if len(effectivePrune) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM assistant_conversation_topics
+				WHERE logical_conversation_id=$1 AND id = ANY($2) AND user_override=false AND deleted_at IS NULL`,
+				key.LogicalConversationID, effectivePrune); err != nil {
+				return err
+			}
+		}
 		for _, topic := range topics {
-			if old, ok := existing[topic.ID]; ok && (old.UserOverride || old.DeletedAt != nil) {
+			if old, ok := existing[topic.ID]; ok && (old.userOverride || old.deleted) {
 				continue
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO assistant_conversation_topics
@@ -341,7 +364,7 @@ func (d *DB) ApplyAssistantConversationTopicUserAdd(ctx context.Context, key Ass
 	}
 	result = assistantConversationTopicTransaction(ctx, d, key, expected, func(ctx context.Context, tx pgx.Tx, current *AssistantConversationTopicBoardRow) error {
 		var count int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM assistant_conversation_topics WHERE logical_conversation_id=$1`, key.LogicalConversationID).Scan(&count); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM assistant_conversation_topics WHERE logical_conversation_id=$1 AND deleted_at IS NULL`, key.LogicalConversationID).Scan(&count); err != nil {
 			return err
 		}
 		if count >= AssistantConversationTopicsMost {
