@@ -5273,6 +5273,16 @@ own model). The everyday answer is the first page; each later page is one step m
 - **When a Settings tab becomes pages**: when it holds several ideas a person must tell apart to change one thing,
   and the in-page outline only helps them jump between those ideas. A tab that is long but about one idea keeps the
   outline (`SettingsChapter`).
+- **Settings as one long page (web desktop, 2026-12-02)**: every category is a section of one scroll, the sidebar is its
+  table of contents (the category being read, then its chapters), and a panel on the right explains the setting under
+  the pointer or the focus where the content column and the panel both fit (scroller 900 px and up). Who it serves:
+  anyone changing a setting, who can now read every option in order instead of guessing which category holds it. A
+  section draws its content as it comes near and keeps it, so nothing is lost by scrolling away, the same promise as
+  the pages above. The phone keeps its list of categories and a page each.
+- **One field look in Settings**: every select, text, number and time box is 32 px high, `rounded-control`, `bg-field`
+  with `shadow-inset-field`, `text-meta`, and the accent ring on focus (`settingsInputClass` across a row,
+  `settingsFieldClass` sized by its content, 44 px on touch); switches are `Switch`, choices of two to four are
+  `Segmented`, checkboxes take the accent color. A prose box (About me) and a path box (mono) keep their own size.
 
 ## Integrations & Extensions in web Settings
 

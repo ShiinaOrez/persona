@@ -426,6 +426,26 @@ export interface SettingsChapterProps {
   showHeading?: boolean;
 }
 
+/** Chapters drawn inside call `onChange` as they come and go, after the commit that drew them (Settings as one long page
+ *  lists the chapters of the section being read in its sidebar, SettingsOverview.tsx). */
+export function ChaptersWatched({ onChange, children }: { onChange: () => void; children: ReactNode }) {
+  const latest = useRef(onChange);
+  latest.current = onChange;
+  const value = useMemo<TocContextValue>(() => {
+    let queued = false;
+    const changed = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        latest.current();
+      });
+    };
+    return { ...NOOP_CONTEXT, register: () => (changed(), changed) };
+  }, []);
+  return <SettingsTocContext.Provider value={value}>{children}</SettingsTocContext.Provider>;
+}
+
 export function SettingsChapter({
   id,
   title,
@@ -447,6 +467,7 @@ export function SettingsChapter({
       ref={sectionRef}
       id={`chapter-${id}`}
       data-settings-chapter={id}
+      data-settings-chapter-title={title}
       className={cx(
         mode === "pills" ? "scroll-mt-14" : "scroll-mt-6",
         showHeading && "mt-8 first:mt-0",

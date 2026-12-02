@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { managerOrder, useRoster } from "../../lib/managers";
 import { Loading } from "../../ui/atoms";
-import { Group, Row } from "./SettingsParts";
+import { Group, Row, settingsFieldClass } from "./SettingsParts";
 
 /**
  * Which manager a configuration editor reads and writes, independently of late requests (its children are drawn again
@@ -54,7 +54,7 @@ function PickedManager({ children, title, rowLabel, hint, hideSingle }: {
     {(!hideSingle || managers.length > 1 || !valid) && <Group title={label} footer={hint ?? t("settings-assistantsettings.configuration_target_hint")}>
       <Row label={rowLabel ?? label}>
         <select aria-label={label} value={manager} disabled={!managers.length}
-          className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-[13px] text-ink shadow-inset-field"
+          className={settingsFieldClass}
           onChange={(e) => {
             const target = e.target.value;
             setPicked(target);

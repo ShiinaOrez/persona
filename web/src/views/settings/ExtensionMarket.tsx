@@ -798,7 +798,7 @@ export function UninstallDialog({ id, name, version, pack, client, onClose, onDo
         {!!packMembers?.length && <UninstallChoice checked={members} onChange={(on) => { setMembers(on); setCascade(false); setDependents(null); }}
           title={t("settings-extensionmarket.uninstall_members_title")} hint={t("settings-extensionmarket.uninstall_members_hint", { names: named(packMembers.map((p) => p.id)) })} />}
       </div>
-      {dependents && <label className="mt-3 flex items-start gap-2.5 text-ink-2"><input type="checkbox" checked={cascade} onChange={(e) => setCascade(e.target.checked)} />{t("settings-extensionmarket.disable_dependents", { names: dependents.map((d) => d.name).join(t("settings-extensionmarket.list_separator")) })}</label>}
+      {dependents && <label className="mt-3 flex items-start gap-2.5 text-ink-2"><input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={cascade} onChange={(e) => setCascade(e.target.checked)} />{t("settings-extensionmarket.disable_dependents", { names: dependents.map((d) => d.name).join(t("settings-extensionmarket.list_separator")) })}</label>}
       {error && <p className="mt-2 rounded-[8px] bg-red-tint px-3 py-2 text-[12px] break-words text-red">{t("settings-extensionmarket.not_uninstalled", { error })}</p>}
       {partial && <div role="alert" data-partial-uninstall className="mt-2 rounded-[8px] bg-orange-tint px-3 py-2.5 text-[12px] leading-relaxed break-words text-orange">
         <p className="font-medium">{t("settings-extensionmarket.partial_title")}</p>

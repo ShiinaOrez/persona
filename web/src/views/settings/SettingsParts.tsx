@@ -1,22 +1,32 @@
-import { useEffect, useId, useRef } from "react";
+import { createContext, useContext, useEffect, useId, useRef } from "react";
 import { t } from "../../i18n";
 import { Button, Collapse, cx, EASE } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 
-export const settingsInputClass =
-  "h-8 w-full rounded-control bg-field px-2.5 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
+/** Settings' one field look: every select, text, number and time box on its pages has this height, size, fill and focus
+ *  ring (the owner, 2026-12-02: one design language for the controls of the long page). */
+const FIELD =
+  "h-8 rounded-control bg-field px-2.5 text-meta text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)] disabled:opacity-60";
+/** A field across its row or form. */
+export const settingsInputClass = `w-full ${FIELD}`;
+/** A field as wide as its content within a row (a select, a time); a finger's height on a touch screen. */
+export const settingsFieldClass = `min-w-0 max-w-full ${FIELD} pointer-coarse:min-h-11`;
+
+/** Settings as one long page explains the row under the pointer or the focus on the right (SettingsOverview.tsx), so
+ *  a row's hint stays one line there even where it would wrap. */
+export const HintsInPanel = createContext(false);
 
 export function Group({ title, footer, children, right, anchor }: { title?: React.ReactNode; footer?: React.ReactNode; children: React.ReactNode; right?: React.ReactNode; anchor?: string }) {
   return (
-    <section className="mb-6" data-settings-group={anchor}>
+    <section className="mb-6" data-group="" data-settings-group={anchor}>
       {(title || right) && (
         <div className="mb-1.5 flex items-end gap-2 px-1">
-          <h2 className="flex-1 text-[12px] font-medium text-ink-3">{title}</h2>
+          <h2 data-group-title="" className="flex-1 text-[12px] font-medium text-ink-3">{title}</h2>
           {right}
         </div>
       )}
       <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">{children}</div>
-      {footer && <p className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{footer}</p>}
+      {footer && <p data-group-footer="" className="mt-1.5 px-1 text-[11.5px] leading-relaxed text-ink-3">{footer}</p>}
     </section>
   );
 }
@@ -122,6 +132,8 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
 /** `wrapHint`: the hint wraps onto more lines instead of being cut at one (a sentence that says what the row does).
  *  `anchor`: the row's `data-settings-row`, where a settings search result (settings/search.ts) scrolls to. */
 export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrapValue, stackOnNarrow, anchor }: { label: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode; onClick?: () => void; mono?: boolean; icon?: IconName; wrapHint?: boolean; wrapValue?: boolean; stackOnNarrow?: boolean; anchor?: string }) {
+  const inPanel = useContext(HintsInPanel);
+  const wraps = wrapHint && !inPanel;
   const body = (
     <>
       {icon && (
@@ -130,19 +142,19 @@ export function Row({ label, hint, children, onClick, mono, icon, wrapHint, wrap
         </span>
       )}
       <div className="min-w-0 flex-1">
-        <div className="truncate text-meta text-ink">{label}</div>
-        {hint && <div className={cx("mt-0.5 text-submeta text-ink-3", wrapHint ? "whitespace-normal leading-snug" : "truncate")}>{hint}</div>}
+        <div data-row-label="" className="truncate text-meta text-ink">{label}</div>
+        {hint && <div data-row-hint="" className={cx("mt-0.5 text-submeta text-ink-3", wraps ? "whitespace-normal leading-snug" : "truncate")}>{hint}</div>}
       </div>
       {children !== undefined && <div className={cx("flex min-w-0 items-center gap-2 text-[12.5px] text-ink-2", wrapValue ? "max-w-1/2 shrink break-all" : "shrink-0", stackOnNarrow && "max-sm:w-full", mono && "font-mono")}>{children}</div>}
       {onClick && <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />}
     </>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} data-settings-row={anchor} className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11">
+    <button type="button" onClick={onClick} data-row="" data-settings-row={anchor} className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11">
       {body}
     </button>
   ) : (
-    <div data-settings-row={anchor} className={cx("flex gap-3 px-4 py-2.5", stackOnNarrow ? "flex-col items-stretch sm:flex-row sm:items-center" : "items-center")}>{body}</div>
+    <div data-row="" data-settings-row={anchor} className={cx("flex gap-3 px-4 py-2.5", stackOnNarrow ? "flex-col items-stretch sm:flex-row sm:items-center" : "items-center")}>{body}</div>
   );
 }
 

@@ -510,7 +510,7 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
             return (
               <div key={p} data-endpoint={p} className="flex flex-col gap-1.5">
                 <label className="flex items-center gap-1.5 text-meta text-ink">
-                  <input type="checkbox" data-testid={`channel-endpoint-${p}`} checked={!!e} disabled={busy} onChange={(ev) => toggleEndpoint(p, ev.target.checked)} />
+                  <input type="checkbox" className="accent-[var(--accent)]" data-testid={`channel-endpoint-${p}`} checked={!!e} disabled={busy} onChange={(ev) => toggleEndpoint(p, ev.target.checked)} />
                   {protocolLabel(p)}
                 </label>
                 {e && (
@@ -519,7 +519,7 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
                       value={e.base_url ?? ""} disabled={busy} onChange={(ev) => setEndpoint(p, { base_url: ev.target.value })} spellCheck={false} inputMode="url" />
                     {API_PROTOCOLS.has(p) && (
                       <label className="flex items-center gap-1.5 whitespace-nowrap text-meta text-ink">
-                        <input type="checkbox" data-testid={`endpoint-api-${p}`} checked={!!e.api} disabled={busy} onChange={(ev) => setEndpoint(p, { api: ev.target.checked })} />
+                        <input type="checkbox" className="accent-[var(--accent)]" data-testid={`endpoint-api-${p}`} checked={!!e.api} disabled={busy} onChange={(ev) => setEndpoint(p, { api: ev.target.checked })} />
                         {t("execution.endpoint_api")}
                       </label>
                     )}
@@ -548,7 +548,7 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
             <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
               {machines.map((m) => (
                 <label key={m.id} className="flex items-center gap-1.5 text-meta text-ink">
-                  <input type="checkbox" checked={(draft.scope_machines ?? []).includes(m.id)} disabled={busy} onChange={(e) => toggleMachine(m.id, e.target.checked)} />
+                  <input type="checkbox" className="accent-[var(--accent)]" checked={(draft.scope_machines ?? []).includes(m.id)} disabled={busy} onChange={(e) => toggleMachine(m.id, e.target.checked)} />
                   {m.name}
                 </label>
               ))}

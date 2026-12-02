@@ -726,7 +726,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
         </ol>
 
         {hasLegacyChat && <label className="flex items-start gap-2 rounded-card bg-inset p-3 text-[12px] leading-relaxed text-ink-2">
-          <input type="checkbox" className="mt-0.5 shrink-0" checked={clearLegacyChat} onChange={(e) => setClearLegacyChat(e.target.checked)} />
+          <input type="checkbox" className="mt-0.5 shrink-0 accent-[var(--accent)]" checked={clearLegacyChat} onChange={(e) => setClearLegacyChat(e.target.checked)} />
           <span>{t("settings-providerwizard.chat_clear_legacy")}</span>
         </label>}
 

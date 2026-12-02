@@ -26,7 +26,7 @@ import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { refreshAssistant, useStore } from "../../lib/store";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { Disclosure, Group, Pill, Row, settingsInputClass, Switch } from "../settings/SettingsParts";
+import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch } from "../settings/SettingsParts";
 import { SettingsChapter } from "./SettingsToc";
 import { SkillsGroup } from "./Skills";
 import { lazyPage } from "../../lib/lazy-page";
@@ -833,7 +833,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Row label={t("settings-assistantsettings.workspace_preference")} hint={t("settings-assistantsettings.workspace_hint")} wrapHint stackOnNarrow anchor="workspace-preference">
           <select aria-label={t("settings-assistantsettings.workspace_preference")} value={info?.task_workspace_preference ?? "prefer-existing"}
             disabled={!info || info.manager !== manager || workspaceBusy}
-            className="w-full min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-[13px] text-ink shadow-inset-field sm:w-auto [@media(pointer:coarse)]:min-h-11"
+            className={cx(settingsFieldClass, "w-full sm:w-auto")}
             onChange={(e) => void setWorkspacePreference(e.target.value as "prefer-existing" | "prefer-new")}>
             <option value="prefer-existing">{t("settings-assistantsettings.workspace_prefer_existing")}</option>
             <option value="prefer-new">{t("settings-assistantsettings.workspace_prefer_new")}</option>
@@ -959,7 +959,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                 <Row label={t("settings-assistantsettings.auto_supervision_mode")} hint={t("settings-assistantsettings.auto_supervision_mode_hint")} wrapHint stackOnNarrow anchor="auto-supervision-mode">
                   <select aria-label={t("settings-assistantsettings.auto_supervision_mode")} value={supervisionMode}
                     disabled={info.manager !== manager || supervisionBusy}
-                    className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field pointer-coarse:min-h-11"
+                    className={settingsFieldClass}
                     onChange={(e) => void setSupervisionMode(e.target.value)}>
                     {!supervisionChoices.includes(supervisionMode) && <option value={supervisionMode} disabled>{supervisionMode}</option>}
                     {supervisionChoices.map((m) => <option key={m} value={m}>{t(`settings-assistantsettings.auto_supervision_mode_${m}`)}</option>)}
@@ -975,7 +975,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                 <Row label={t("settings-assistantsettings.delivery_gate")} hint={t("settings-assistantsettings.delivery_gate_hint")} wrapHint stackOnNarrow anchor="delivery-gate">
                   <select aria-label={t("settings-assistantsettings.delivery_gate")} value={info.delivery_gate}
                     disabled={info.manager !== manager || deliveryBusy}
-                    className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field pointer-coarse:min-h-11"
+                    className={settingsFieldClass}
                     onChange={(e) => void setDeliveryGate(e.target.value)}>
                     {!(DELIVERY_GATES as readonly string[]).includes(info.delivery_gate) && <option value={info.delivery_gate} disabled>{info.delivery_gate}</option>}
                     {DELIVERY_GATES.map((gate) => <option key={gate} value={gate}>{t(`settings-assistantsettings.delivery_gate_${gate}`)}</option>)}
@@ -986,7 +986,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
                 <Row label={t("settings-assistantsettings.orchestration_policy")} hint={t("settings-assistantsettings.orchestration_policy_hint")} wrapHint stackOnNarrow anchor="orchestration-policy">
                   <select aria-label={t("settings-assistantsettings.orchestration_policy")} value={info.orchestration_policy}
                     disabled={info.manager !== manager || orchestrationBusy}
-                    className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field pointer-coarse:min-h-11"
+                    className={settingsFieldClass}
                     onChange={(e) => void setOrchestrationPolicy(e.target.value)}>
                     {!(ORCHESTRATION_POLICIES as readonly string[]).includes(info.orchestration_policy) && <option value={info.orchestration_policy} disabled>{info.orchestration_policy}</option>}
                     {ORCHESTRATION_POLICIES.map((policy) => <option key={policy} value={policy}>{t(`settings-assistantsettings.orchestration_policy_${policy}`)}</option>)}
@@ -1047,7 +1047,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
       <Group title={t("settings-assistantsettings.default_permissions")} footer={t("settings-assistantsettings.default_permissions_hint")}>
         <Row label={t("settings-assistantsettings.default_permissions")} anchor="default-permissions">
           <select aria-label={t("settings-assistantsettings.default_permissions")} value={info?.default_permission_mode ?? ""} disabled={!info || info.manager !== manager || permissionBusy}
-            className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-[13px] text-ink shadow-inset-field"
+            className={settingsFieldClass}
             onChange={(e) => void setPermission(e.target.value)}>
             <option value="" disabled>{t("settings-assistantsettings.default_permissions_unset")}</option>
             {PERMISSION_MODES.map((mode) => <option key={mode.id} value={mode.id}>{mode.title}</option>)}
@@ -1056,7 +1056,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Row label={t("settings-assistantsettings.readonly_mode")} hint={t("settings-assistantsettings.readonly_mode_hint")} wrapHint stackOnNarrow anchor="readonly-mode">
           <select aria-label={t("settings-assistantsettings.readonly_mode")} value={info?.readonly_mode ?? "sandbox"}
             disabled={!info || info.manager !== manager || readonlyBusy}
-            className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field pointer-coarse:min-h-11"
+            className={settingsFieldClass}
             onChange={(e) => void setReadonlyMode(e.target.value as "sandbox" | "prompt")}>
             <option value="sandbox">{t("settings-assistantsettings.readonly_mode_sandbox")}</option>
             <option value="prompt">{t("settings-assistantsettings.readonly_mode_prompt")}</option>
@@ -1119,7 +1119,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
             <Group anchor="meetings" title={t("settings-assistantsettings.meetings_title")} footer={t("settings-assistantsettings.meeting_attendance_footer")}>
               <Row label={t("settings-assistantsettings.meeting_attendance")}>
                 <select aria-label={t("settings-assistantsettings.meeting_attendance")} value={info.meeting_attendance_default} disabled={info.manager !== manager || meetingBusy}
-                  className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-[13px] text-ink shadow-inset-field"
+                  className={settingsFieldClass}
                   onChange={(e) => void setMeetingRole(e.target.value)}>
                   {/* A role this page does not know yet stays shown as it is, not as the first option. */}
                   {!(MEETING_ROLES as readonly string[]).includes(info.meeting_attendance_default) && <option value={info.meeting_attendance_default} disabled>{info.meeting_attendance_default}</option>}
@@ -1189,7 +1189,7 @@ function AssistantSettingsForManager({ manager, owner, explicitManager, bare, re
         <Group anchor="standing-memory" footer={t("settings-assistantsettings.standing_memory_footer")}>
           <Row label={t("settings-assistantsettings.standing_memory")} hint={t("settings-assistantsettings.standing_memory_hint")} wrapHint>
             <select aria-label={t("settings-assistantsettings.standing_memory")} value={String(info.memory_extension_standing_bytes)} disabled={info.manager !== manager || standingBusy}
-              className="min-w-0 max-w-full rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field"
+              className={settingsFieldClass}
               onChange={(e) => void setStandingBytes(Number(e.target.value))}>
               {/* A value this page does not know stays shown as it is, not as the first option. */}
               {!(STANDING_MEMORY_BYTES as readonly number[]).includes(info.memory_extension_standing_bytes) && <option value={String(info.memory_extension_standing_bytes)} disabled>{info.memory_extension_standing_bytes}</option>}

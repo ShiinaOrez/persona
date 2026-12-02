@@ -25,6 +25,7 @@ import { Dialog, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { ConfigurationForm } from "./configuration/ConfigurationForm";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
+import { useSpiedSection } from "./spied-section";
 import { TasksKernelModules } from "./TasksKernelModules";
 import { TodosV2AttentionPrefs } from "./TodosV2AttentionPrefs";
 
@@ -115,14 +116,19 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
 
 function LabsVisit({ manager }: { manager: string }) {
   const { ready, unseen, visible, seen, waiting, synced } = useLabsState();
+  // A visit is the page's time on screen; on Settings as one long page, the time its section is the one being read (it
+  // is drawn before the reader gets there, and stays after they leave).
+  const spied = useSpiedSection();
+  const here = spied === null || spied === "labs";
   const [entry, setEntry] = useState<{ unseen: readonly LabId[]; remaining: LabId[]; synced: boolean } | null>(null);
-  if (entry === null && manager && ready) {
+  if (here && entry === null && manager && ready) {
     setEntry({ unseen, remaining: visible.filter((id) => !seen.includes(id) && !waiting.includes(id)), synced });
-  }
+  } else if (!here && entry !== null) setEntry(null);
   useLayoutEffect(() => {
     if (entry) void markLabsSeen(manager, entry.remaining, entry.synced);
   }, [entry, manager]);
-  return <LabCards manager={manager} newIds={entry?.unseen} />;
+  // what was new when the visit began stays marked through it; before one and after it, what is still unseen
+  return <LabCards manager={manager} newIds={entry ? entry.unseen : here ? undefined : unseen} />;
 }
 
 export function LabsSettings({ modules, trackVisit = true }: { modules?: readonly LabsModule[]; trackVisit?: boolean } = {}) {

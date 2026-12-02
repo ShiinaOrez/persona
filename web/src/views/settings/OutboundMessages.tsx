@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { Button, Loading } from "../../ui/atoms";
-import { Group, SettingsHint } from "./SettingsParts";
+import { Group, SettingsHint, settingsInputClass } from "./SettingsParts";
 
 type Identity = "bot" | "user";
 const privacyModes = ["rules_and_model", "rules_only", "model_only"] as const;
@@ -14,7 +14,6 @@ type OutboundState = { identity: Identity; privacy?: Privacy; approval_id?: stri
 type Change = { identity: Identity } | { privacy: Privacy } | { revision: number; scope: Scope };
 type Approval = { approval_id?: string; status: "pending" | "approved" | "declined" | "failed" | "unchanged" };
 const path = "/assistant/outbound-messages";
-const selectClass = "min-h-11 w-full min-w-0 rounded-control bg-field px-3 py-2 text-meta text-ink shadow-inset-field";
 
 export function OutboundMessages({ manager, changed }: { manager: string; changed: () => void }) {
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -124,7 +123,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
       <div className="space-y-3 p-4">
         <label className="block space-y-2 text-meta text-ink">
           <span>{t("settings-outbound.identity")}</span>
-          <select aria-label={t("settings-outbound.identity")} className={selectClass} value={choice} disabled={busy || !identity} onChange={e => setChoice(e.target.value as Identity)}>
+          <select aria-label={t("settings-outbound.identity")} className={settingsInputClass} value={choice} disabled={busy || !identity} onChange={e => setChoice(e.target.value as Identity)}>
             <option value="bot">{t("settings-outbound.bot")}</option>
             <option value="user">{t("settings-outbound.user")}</option>
           </select>
@@ -134,7 +133,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
       {privacy && <div className="space-y-3 p-4">
         <label className="block space-y-2 text-meta text-ink">
           <span>{t("settings-outbound.privacy")}</span>
-          <select aria-label={t("settings-outbound.privacy")} className={selectClass} value={privacyChoice} disabled={busy} aria-describedby="outbound-privacy-hint" onChange={e => setPrivacyChoice(e.target.value as Privacy)}>
+          <select aria-label={t("settings-outbound.privacy")} className={settingsInputClass} value={privacyChoice} disabled={busy} aria-describedby="outbound-privacy-hint" onChange={e => setPrivacyChoice(e.target.value as Privacy)}>
             {privacyModes.map(mode => <option key={mode} value={mode}>{t(`settings-outbound.${mode}`)}</option>)}
           </select>
         </label>
@@ -146,15 +145,15 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
         <p className="text-meta text-ink-3">{t("settings-outbound.channel")}: {t("settings-outbound.lark")}</p>
         <label className="block space-y-2 text-meta text-ink">
           <span>{t("settings-outbound.target")}</span>
-          <input aria-label={t("settings-outbound.target")} className={selectClass} value={target} placeholder="oc_example" disabled={busy || all} onChange={e => setTarget(e.target.value)} />
+          <input aria-label={t("settings-outbound.target")} className={settingsInputClass} value={target} placeholder="oc_example" disabled={busy || all} onChange={e => setTarget(e.target.value)} />
         </label>
         <label className="flex min-h-11 items-center gap-3 text-meta text-ink">
-          <input type="checkbox" checked={all} disabled={busy} onChange={e => setAll(e.target.checked)} />
+          <input type="checkbox" className="accent-[var(--accent)]" checked={all} disabled={busy} onChange={e => setAll(e.target.checked)} />
           {t("settings-outbound.all_chats")}
         </label>
         <label className="block space-y-2 text-meta text-ink">
           <span>{t("settings-outbound.scenario")}</span>
-          <select aria-label={t("settings-outbound.scenario")} className={selectClass} value={scenario} disabled={busy} onChange={e => setScenario(e.target.value as Scope["scenario"])}>
+          <select aria-label={t("settings-outbound.scenario")} className={settingsInputClass} value={scenario} disabled={busy} onChange={e => setScenario(e.target.value as Scope["scenario"])}>
             <option value="inbox_reply">{t("settings-outbound.inbox_reply")}</option>
             <option value="assistant_message">{t("settings-outbound.assistant_message")}</option>
           </select>
