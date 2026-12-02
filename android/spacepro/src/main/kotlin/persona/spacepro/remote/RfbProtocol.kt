@@ -138,6 +138,7 @@ object RfbProtocol {
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.takeIf(String::isNotBlank) ?: return false
+        if (!PairingInputParser.isSafeHostLiteralOrName(host)) return false
         return when (scheme) {
             "https" -> true
             "http" -> PairingInputParser.isPrivateOrLoopbackHost(host)

@@ -68,8 +68,31 @@ object PairingInputParser {
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "https" && scheme != "http") return null
         val host = uri.host?.takeIf(String::isNotBlank) ?: return null
+        if (!isSafeHostLiteralOrName(host)) return null
         if (scheme == "http" && !isPrivateOrLoopbackHost(host)) return null
         return withScheme
+    }
+
+    /** Rejects malformed IPv6 literals and non-canonical numeric/octal/hex IPv4 literals on any scheme. */
+    internal fun isSafeHostLiteralOrName(host: String): Boolean {
+        val bare = host.trim().lowercase().trim('[', ']')
+        if (bare.isEmpty()) return false
+        if (':' in bare) {
+            return parseIpv6Bytes(bare) != null
+        }
+        val stripped = bare.removeSuffix(".")
+        if (stripped.isEmpty()) return false
+        val labels = stripped.split('.')
+        val allNumeric = labels.all { label ->
+            label.isNotEmpty() && (
+                label.all { ch -> ch in '0'..'9' } ||
+                    (label.startsWith("0x") && label.length > 2 && label.drop(2).all { ch -> ch in '0'..'9' || ch in 'a'..'f' })
+                )
+        }
+        if (allNumeric) {
+            return parseIpv4Bytes(stripped) != null
+        }
+        return true
     }
 
     internal fun isPrivateOrLoopbackHost(host: String): Boolean {

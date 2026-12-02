@@ -86,6 +86,12 @@ class SpaceProCoreLogicTest {
         assertNull(PairingInputParser.parse("http://$octalCgnat:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://$octalLan:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://[::ffff:$octalTen]:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://192.0.2.010:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://$octalTen:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://[::ffff:192.0.2.010]:18661", "manual-tok"))
+        assertNull(PairingInputParser.parse("https://[::ffff:$octalTen]:18661", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("https://192.0.2.9:18661", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("https://[::ffff:192.0.2.9]:18661", "manual-tok"))
         assertNotNull(PairingInputParser.parse("http://[fd00::1]:18660", "manual-tok"))
         assertNotNull(PairingInputParser.parse("http://[fe80::1]:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://[2001:db8::1]:18660", "manual-tok"))
@@ -129,6 +135,11 @@ class SpaceProCoreLogicTest {
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$octalRfc1918:18660"))
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$octalCgnat:18660"))
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://[::ffff:$octalTen]:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("https://192.0.2.010:18661"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("https://$octalTen:18661"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("https://[::ffff:192.0.2.010]:18661"))
+        assertTrue(RfbProtocol.isAllowedHubScreenUrl("https://192.0.2.9:18661"))
+        assertTrue(RfbProtocol.isAllowedHubScreenUrl("https://[::ffff:192.0.2.9]:18661"))
         assertTrue(RfbProtocol.isSameHubOrigin("https://hub.example.com/screen/m1", "https://hub.example.com:443"))
         assertTrue(
             RfbProtocol.isSameHubOrigin(
@@ -328,5 +339,65 @@ class SpaceProCoreLogicTest {
         val beforeGen = controller.currentLifecycleGenForTest()
         controller.exitDemo()
         assertTrue(controller.currentLifecycleGenForTest() > beforeGen)
+    }
+
+    @Test
+    fun failedInteractionsFetchPreservesReviewerWhileSuccessfulEmptyClearsAndHardeningHelpersHold() {
+        val controller = SpatialAppController()
+        val sessionA = SessionKey("mac-1", "agent-a")
+        val interactionA = Interaction(
+            id = "int-a",
+            machineId = sessionA.machineId,
+            sessionId = sessionA.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:00:00Z",
+        )
+        controller.seedTestStateForTest(
+            state = SpatialUiState(
+                selectedAgentSessionKey = sessionA,
+                subwindowMode = SubwindowMode.NeedsYouReviewer("int-a"),
+                pendingInteractions = listOf(interactionA),
+            ),
+            subscribed = setOf(sessionA),
+            activeTerminals = emptySet(),
+        )
+
+        // Failed interactions() fetch (null) must NOT clear NeedsYouReviewer or drop its subscription.
+        controller.reconcileLiveSnapshotForTest(machines = null, sessions = null, interactions = null)
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-a"), controller.state.value.subwindowMode)
+        assertEquals(1, controller.state.value.pendingInteractions.size)
+        assertTrue(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Successful empty interactions() fetch clears stale NeedsYouReviewer and prunes its subscription.
+        controller.reconcileLiveSnapshotForTest(machines = null, sessions = null, interactions = emptyList())
+        assertEquals(SubwindowMode.NeedsYouReviewer(null), controller.state.value.subwindowMode)
+        assertTrue(controller.state.value.pendingInteractions.isEmpty())
+        assertFalse(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Merging slow HTTP snapshot with newer WS items preserves both sorted by seq.
+        val wsNewer = listOf(
+            Item(id = "i2", seq = 2, role = "assistant", kind = "text", text = "live ws"),
+            Item(id = "i3", seq = 3, role = "assistant", kind = "text", text = "newest ws"),
+        )
+        val httpOlder = listOf(
+            Item(id = "i1", seq = 1, role = "user", kind = "text", text = "first"),
+            Item(id = "i2", seq = 2, role = "assistant", kind = "text", text = "live ws"),
+        )
+        val merged = SpatialAppController.mergeSessionItems(wsNewer, httpOlder)
+        assertEquals(listOf("i1", "i2", "i3"), merged.map { it.id })
+
+        // Stored/hub endpoint filter drops public cleartext & octal IPv4 while keeping HTTPS + LAN HTTP.
+        val lanHost = listOf(192, 168, 1, 50).joinToString(".")
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val filtered = SpatialAppController.filterAllowedHubUrls(
+            address = "http://public.example.com:18660",
+            candidates = listOf(
+                "http://$octalTen:18660",
+                "https://192.0.2.010:18661",
+                "https://hub.example.com:18661",
+                "http://$lanHost:18660",
+            ),
+        )
+        assertEquals(listOf("https://hub.example.com:18661", "http://$lanHost:18660"), filtered)
     }
 }
