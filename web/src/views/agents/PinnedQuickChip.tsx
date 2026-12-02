@@ -7,10 +7,11 @@ import { useMemo } from "react";
 import { t } from "../../i18n";
 import { activityOf, sessionTitle, shortTime } from "../../lib/format";
 import { agentKey, pinnedSessions } from "../../lib/pins";
-import { navigate } from "../../lib/router";
+import { navigate, useRoute } from "../../lib/router";
 import { holdSidebarScroll } from "../../lib/sidebar-api";
 import { useAgentSessions } from "../../lib/sessions";
 import { useStore } from "../../lib/store";
+import { rowKey, useActiveKey } from "../SidebarParts";
 import { cx, Menu, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
@@ -19,6 +20,8 @@ export default function PinnedQuickChip({ onNavigate }: { onNavigate?: () => voi
   const pins = useStore((s) => s.pins);
   const pinned = useMemo(() => (pins ? pinnedSessions(sessions, pins) : []), [sessions, pins]);
   const menu = useMenu();
+  // the one on screen is marked, as the list marks its row (a tab's address resolves to its pane, useActiveKey)
+  const activeKey = useActiveKey(useRoute());
   if (!pinned.length) return null;
   const label = t("sidebar.pinned_section");
   const needs = pinned.some((s) => activityOf(s) === "needs_you");
@@ -27,6 +30,7 @@ export default function PinnedQuickChip({ onNavigate }: { onNavigate?: () => voi
     label: sessionTitle(s),
     state: activityOf(s),
     hint: s.updated_at ? shortTime(s.updated_at) : undefined,
+    current: rowKey(s) === activeKey,
     onSelect: () => {
       // the list stays where the reader left it: no jump up to the Pinned group
       holdSidebarScroll(`s:${agentKey(s)}`);

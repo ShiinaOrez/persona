@@ -927,6 +927,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
       aria-haspopup={it.children ? "menu" : undefined}
       aria-keyshortcuts={it.accel}
       aria-checked={it.radio ? Boolean(it.checked) : undefined}
+      aria-current={it.current ? "page" : undefined}
       aria-describedby={detail ? detailId : undefined}
       onMouseEnter={onHover}
       onClick={onChoose}
@@ -935,6 +936,7 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
         it.wrap || detail ? "min-h-8 py-1.5" : "h-8",
         it.danger ? "text-red" : "text-ink",
         asking && "bg-red-tint font-medium",
+        it.current && !asking && "bg-hover-2 font-medium",
         it.dim && "opacity-55",
       )}
     >

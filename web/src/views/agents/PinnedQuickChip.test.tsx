@@ -60,6 +60,16 @@ describe("PinnedQuickChip", () => {
     expect(sidebarScrollHeld("s:studio/a", Date.now() + 5000)).toBe(false);
   });
 
+  it("marks the one on screen in the sidebar's current-row shade", () => {
+    history.replaceState(null, "", "/s/studio/a");
+    act(() => root.render(<PinnedQuickChip />));
+    act(() => chip()!.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+    expect(rows.map((r) => r.getAttribute("aria-current"))).toEqual([null, "page"]);
+    expect(rows[1].className).toContain("bg-hover-2");
+    history.replaceState(null, "", "/");
+  });
+
   it("has no attention dot when none needs you", () => {
     state.sessions = state.sessions.map((s) => ({ ...s, status: "idle", state: "idle" }));
     act(() => root.render(<PinnedQuickChip />));
