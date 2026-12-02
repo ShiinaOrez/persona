@@ -169,17 +169,23 @@ func controlledDatabaseTarget(cfg *Config, part string) (backup.Target, error) {
 		if own.Moved.IsZero() {
 			return backup.Target{}, errors.New("the built-in manager has no active database of its own")
 		}
-		database := own.URL
-		if own.Name != "" {
-			var err error
-			database, err = db.WithDatabase(cfg.DatabaseURL, own.Name)
-			if err != nil {
-				return backup.Target{}, err
-			}
+		database, err := ownManagerDatabaseURL(cfg.DatabaseURL, own)
+		if err != nil {
+			return backup.Target{}, err
 		}
 		return backup.ControlledTarget(part, database)
 	}
 	return backup.Target{}, errors.New("unknown controlled database track")
+}
+
+func ownManagerDatabaseURL(hubURL string, own managerconf.OwnDatabase) (string, error) {
+	if own.Name != "" {
+		return db.WithDatabase(hubURL, own.Name)
+	}
+	if own.URL == "" {
+		return "", errors.New("the built-in manager database address is missing")
+	}
+	return own.URL, nil
 }
 
 func exclusiveHubProgram(ctx context.Context, services serviceFinder, target string) bool {

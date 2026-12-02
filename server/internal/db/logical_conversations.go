@@ -1065,14 +1065,30 @@ func (d *DB) ConversationPendingHandoff(ctx context.Context, machine, session, s
 	return json.RawMessage(raw), err
 }
 
+// ClearConversationPreparedSupervision settles the policy used by an accepted direct input without a queue receipt.
+func (d *DB) ClearConversationPreparedSupervision(ctx context.Context, machine, session, segment string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET handoff=convert_to((convert_from(handoff,'UTF8')::jsonb - 'prepared_supervision')::text,'UTF8')
+	 WHERE logical_machine=$1 AND logical_session=$2 AND target_segment=$3 AND phase='accepted'
+	 AND convert_from(handoff,'UTF8')::jsonb ? 'prepared_supervision'`, machine, session, segment)
+	return err
+}
+
 func (d *DB) ConversationPreparation(ctx context.Context, machine, session, operation string) (json.RawMessage, bool, error) {
 	var raw []byte
 	var claimed bool
 	err := d.pool.QueryRow(ctx, `SELECT handoff,start_claimed FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&raw, &claimed)
 	return json.RawMessage(raw), claimed, err
 }
-func (d *DB) ClaimConversationPreparation(ctx context.Context, machine, session, operation string) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,updated_at=now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND NOT start_claimed`, machine, session, operation)
+
+// ClaimConversationPreparation saves the policy sent by the winning preparation alongside its first-turn handoff.
+// A retry can recover the prepared session without guessing which policy its preparation saw.
+func (d *DB) ClaimConversationPreparation(ctx context.Context, machine, session, operation, policy string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,updated_at=now(),
+	 handoff=CASE WHEN $4::text='' AND NOT (convert_from(handoff,'UTF8')::jsonb ? 'prepared_supervision') THEN handoff
+	 ELSE convert_to(((convert_from(handoff,'UTF8')::jsonb - 'prepared_supervision') ||
+	 jsonb_strip_nulls(jsonb_build_object('prepared_supervision',NULLIF($4::text,''))))::text,'UTF8') END
+	 WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND NOT start_claimed`,
+		machine, session, operation, policy)
 	return tag.RowsAffected() == 1, err
 }
 

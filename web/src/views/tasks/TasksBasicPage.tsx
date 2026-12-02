@@ -19,16 +19,21 @@ import { SegmentedTrack } from "../../ui/Segmented";
 import {
   createTask,
   filterTaskSummaries,
+  getCachedTaskCounts,
   getCachedTaskDetail,
   getCachedTaskList,
+  invalidateCachedTaskLists,
   isTaskManagerOfflineError,
   isTasksContractsUnavailableError,
+  isTerminalTaskPhase,
   listTasks,
   parseCoreTaskPhase,
   resolveTasksCapability,
   setCachedTaskList,
+  shouldContinueTaskPaging,
   subscribeTaskCache,
   taskCompositeKey,
+  taskListApiFilter,
   taskPhaseTone,
   taskWaitKey,
   type TaskListFilter,
@@ -44,6 +49,9 @@ export interface TasksBasicPageProps {
 }
 
 const LIST_PAGE_LIMIT = 50;
+// Cap consecutive cursor pages that yield zero new matching rows so rolling-upgrade
+// Hub filtering or misbehaving cursors cannot loop forever.
+const MAX_EMPTY_AUTO_PAGES = 8;
 const TASKS_VIEW_KEY = "persona.tasks.view";
 
 type TasksViewMode = "workspace" | "basic";
@@ -115,24 +123,33 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
     [features, assistant, roster, detailManager],
   );
 
+  const [filter, setFilter] = useState<TaskListFilter>("active");
+  const apiFilter = taskListApiFilter(filter);
+
   // Subscribe to cache updates so detail edits / deletes reflect immediately in list rows.
   const cacheVersion = useSyncExternalStore(
     subscribeTaskCache,
     () => {
-      const entry = getCachedTaskList(listManager);
-      return `${entry?.fetchedAt ?? 0}:${entry?.tasks.length ?? 0}:${entry?.revision ?? ""}`;
+      const entry = getCachedTaskList(listManager, filter);
+      return `${listManager ?? ""}:${filter}:${entry?.fetchedAt ?? 0}:${entry?.tasks.length ?? 0}:${entry?.nextCursor ?? ""}:${entry?.revision ?? ""}`;
     },
-    () => "0:0:",
+    () => "::0:0::",
   );
   void cacheVersion;
 
-  const cachedList = getCachedTaskList(listManager);
+  const cachedList = getCachedTaskList(listManager, filter);
+  const requestScope = `${owner}\u0000${listManager ?? ""}\u0000${filter}`;
+  const [settledScope, setSettledScope] = useState<string>("");
   const [loading, setLoading] = useState(!cachedList);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [listError, setListError] = useState<unknown>(null);
+  const [scopedListError, setScopedListError] = useState<{ scope: string; error: unknown } | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<unknown>(null);
+  const [emptyAutoPages, setEmptyAutoPages] = useState(0);
+  const [continueEmptyPaging, setContinueEmptyPaging] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const listError = scopedListError?.scope === requestScope ? scopedListError.error : null;
+  const isInitialLoading = !cachedList && !listError && (loading || settledScope !== requestScope);
 
-  const [filter, setFilter] = useState<TaskListFilter>("active");
   const [query, setQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -140,6 +157,10 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const [creating, setCreating] = useState(false);
   const [viewMode, setViewMode] = useState<TasksViewMode>(readTasksViewPref);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const loadingMoreRef = useRef(false);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
 
   const hasWorkspaceSlot = useHasTasksSlot("tasks.page");
 
@@ -154,19 +175,30 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   }, []);
 
   const refreshList = useCallback(() => {
+    invalidateCachedTaskLists(listManager, filter);
+    setLoadMoreError(null);
     setRefreshTick((n) => n + 1);
-  }, []);
+  }, [listManager, filter]);
 
   useEffect(() => {
+    loadMoreAbortRef.current?.abort();
+    loadMoreAbortRef.current = null;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setLoadMoreError(null);
+    setEmptyAutoPages(0);
+    setContinueEmptyPaging(false);
+
     const ac = new AbortController();
-    const prev = getCachedTaskList(listManager);
+    const prev = getCachedTaskList(listManager, filter);
     setLoading(!prev);
-    setListError(null);
+    setScopedListError(null);
 
     const load = async () => {
       try {
         const res = await listTasks({
           manager: listManager,
+          filter: apiFilter,
           limit: LIST_PAGE_LIMIT,
           etag: prev?.etag,
           signal: ac.signal,
@@ -185,57 +217,94 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
               fetchedAt: Date.now(),
             },
             "replace",
+            filter,
           );
         } else if (prev && (res.revision !== prev.revision || res.etag !== prev.etag)) {
           setCachedTaskList(
             listManager,
             { ...prev, etag: res.etag ?? prev.etag, revision: res.revision ?? prev.revision, fetchedAt: Date.now() },
             "replace",
+            filter,
           );
         }
+        setSettledScope(requestScope);
         setLoading(false);
       } catch (err) {
         if (ac.signal.aborted || credentialOwner() !== owner) return;
-        setListError(err);
+        setScopedListError({ scope: requestScope, error: err });
+        setSettledScope(requestScope);
         setLoading(false);
       }
     };
     void load();
-    return () => ac.abort();
-  }, [listManager, owner, refreshTick]);
+    return () => {
+      ac.abort();
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+      loadingMoreRef.current = false;
+    };
+  }, [listManager, filter, apiFilter, owner, refreshTick, requestScope]);
 
-  const loadMore = async () => {
-    const current = getCachedTaskList(listManager);
-    if (!current?.nextCursor || loadingMore) return;
+  const loadMore = useCallback(async () => {
+    const current = getCachedTaskList(listManager, filter);
+    if (!current?.nextCursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    setLoadMoreError(null);
+    const ac = new AbortController();
+    loadMoreAbortRef.current = ac;
     try {
       const res = await listTasks({
         manager: listManager,
+        filter: apiFilter,
         limit: LIST_PAGE_LIMIT,
         cursor: current.nextCursor,
+        signal: ac.signal,
         owner,
       });
-      if (credentialOwner() !== owner) return;
+      if (ac.signal.aborted || credentialOwner() !== owner) return;
       if (!res.notModified) {
+        const prevKeys = new Set(current.tasks.map((item) => taskCompositeKey(item.manager, item.id)));
+        const newlyMatched = filterTaskSummaries(res.data.tasks, filter, "").filter(
+          (item) => !prevKeys.has(taskCompositeKey(item.manager, item.id)),
+        ).length;
+        const nextCursor =
+          res.data.next_cursor && res.data.next_cursor !== current.nextCursor
+            ? res.data.next_cursor
+            : undefined;
         setCachedTaskList(
           listManager,
           {
             tasks: res.data.tasks,
             counts: res.data.counts,
-            nextCursor: res.data.next_cursor,
+            nextCursor,
             etag: res.etag,
             revision: res.revision,
             fetchedAt: Date.now(),
           },
           "append",
+          filter,
         );
+        if (newlyMatched > 0) {
+          setEmptyAutoPages(0);
+          setContinueEmptyPaging(false);
+        } else {
+          setEmptyAutoPages((n) => n + 1);
+          setContinueEmptyPaging(Boolean(nextCursor));
+        }
       }
     } catch (err) {
-      toast(errorText(err), "error");
+      if (ac.signal.aborted || credentialOwner() !== owner) return;
+      setContinueEmptyPaging(false);
+      setLoadMoreError(err);
     } finally {
-      setLoadingMore(false);
+      if (loadMoreAbortRef.current === ac) {
+        loadMoreAbortRef.current = null;
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
-  };
+  }, [listManager, filter, apiFilter, owner]);
 
   const canWriteList = !listCapability.known || listCapability.canWrite;
 
@@ -267,8 +336,76 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   };
 
   const tasks = useMemo(() => cachedList?.tasks ?? [], [cachedList]);
-  const counts = cachedList?.counts ?? { open: 0, closed: 0, needs_you: 0 };
+  const counts = cachedList?.counts ?? getCachedTaskCounts(listManager) ?? { open: 0, closed: 0, needs_you: 0 };
   const visible = useMemo(() => filterTaskSummaries(tasks, filter, query), [tasks, filter, query]);
+  const canLoadMore = useMemo(
+    () =>
+      emptyAutoPages < MAX_EMPTY_AUTO_PAGES &&
+      shouldContinueTaskPaging({
+        filter,
+        tasks,
+        counts,
+        nextCursor: cachedList?.nextCursor,
+      }),
+    [emptyAutoPages, filter, tasks, counts, cachedList?.nextCursor],
+  );
+  const autoPagingEmpty = visible.length === 0 && !query.trim() && (canLoadMore || loadingMore || Boolean(loadMoreError));
+  const shouldAutoContinueEmpty =
+    canLoadMore &&
+    !loadMoreError &&
+    ((visible.length === 0 && !query.trim()) || (continueEmptyPaging && (!query.trim() || visible.length > 0)));
+
+  // Automatically load the next cursor page when the bottom sentinel approaches the scroll viewport,
+  // or immediately continue when a filtered page returned no matching rows so unchanged list height
+  // cannot stall pagination (bounded by MAX_EMPTY_AUTO_PAGES).
+  useEffect(() => {
+    if (!canLoadMore || isInitialLoading || loadingMore || loadMoreError) return;
+    if (query.trim() && visible.length === 0) return;
+
+    if ((visible.length === 0 && !query.trim()) || continueEmptyPaging) {
+      void loadMore();
+      return;
+    }
+
+    const sentinel = sentinelRef.current;
+    const root = scrollRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    let triggered = false;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (triggered || !entries.some((entry) => entry.isIntersecting)) return;
+        triggered = true;
+        void loadMore();
+      },
+      { root, rootMargin: "160px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [
+    canLoadMore,
+    continueEmptyPaging,
+    isInitialLoading,
+    loadingMore,
+    loadMoreError,
+    cachedList?.nextCursor,
+    query,
+    visible.length,
+    loadMore,
+  ]);
+
+  const hasMultipleTaskManagers = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of tasks) {
+      const id = item.manager?.trim();
+      if (id) {
+        ids.add(id);
+        if (ids.size > 1) return true;
+      }
+    }
+    return false;
+  }, [tasks]);
+  // Only show the owning assistant on rows in a true multi-assistant aggregate view.
+  const showManagerOnRows = !listManager && (isMultiManager || hasMultipleTaskManagers);
 
   const managerNameOf = useCallback(
     (id: string) => roster?.managers.find((m) => m.id === id)?.name ?? id,
@@ -379,18 +516,9 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                 {onToggleSidebar && (
                   <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
                 )}
-                <div className="min-w-0">
-                  <h1 className="truncate text-base font-semibold text-ink">{t("tasks-core.title")}</h1>
-                  {!kernelUnavailable && cachedList && (
-                    <p className="truncate text-submeta text-ink-3 tabular-nums">
-                      {t("tasks-core.subtitle_counts", {
-                        open: counts.open,
-                        needs_you: counts.needs_you,
-                        closed: counts.closed,
-                      })}
-                    </p>
-                  )}
-                </div>
+                <h1 className="truncate text-base font-semibold tracking-[-0.01em] text-ink">
+                  {t("tasks-core.title")}
+                </h1>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {hasWorkspaceSlot && !kernelUnavailable && (
@@ -425,8 +553,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                 <SegmentedTrack
                   role="tablist"
                   label={t("tasks-core.filter_label")}
-                  className="grid grid-cols-3 rounded-lg p-0.5"
-                  thumbClassName="rounded-md bg-surface shadow-btn"
+                  className="grid grid-cols-3 rounded-control bg-inset p-0.5 shadow-hairline"
+                  thumbClassName="rounded-chip bg-surface shadow-btn"
                 >
                   {filters.map((item) => {
                     const selected = filter === item.id;
@@ -439,7 +567,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                         data-selected={selected ? "true" : "false"}
                         onClick={() => setFilter(item.id)}
                         className={cx(
-                          "relative z-[1] flex min-w-0 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-tree-row font-medium transition-colors whitespace-nowrap",
+                          "relative z-[1] flex min-w-0 items-center justify-center gap-1.5 rounded-chip px-2 py-1.5 text-label font-medium transition-colors whitespace-nowrap",
                           selected ? "text-ink" : "text-ink-2 hover:text-ink",
                         )}
                       >
@@ -447,7 +575,11 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                         <span
                           className={cx(
                             "text-submeta tabular-nums",
-                            item.id === "needs_you" && item.count > 0 ? "font-semibold text-attention" : "text-ink-3",
+                            item.id === "needs_you" && item.count > 0
+                              ? "font-semibold text-attention"
+                              : selected
+                                ? "text-ink-2"
+                                : "text-ink-3",
                           )}
                         >
                           {item.count}
@@ -467,8 +599,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
               </div>
             )}
 
-            <div className="tasks-core-scroll">
-              {loading && !cachedList ? (
+            <div ref={scrollRef} className="tasks-core-scroll">
+              {isInitialLoading ? (
                 <div className="flex h-48 items-center justify-center">
                   <Loading />
                 </div>
@@ -499,73 +631,128 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                     {t("tasks-core.retry")}
                   </Button>
                 </div>
-              ) : visible.length === 0 ? (
+              ) : visible.length === 0 && !autoPagingEmpty ? (
                 <div className="flex flex-col items-center gap-2 px-6 py-12 text-center" data-testid="tasks-list-empty">
                   <Icon name="target" size={22} className="text-ink-3" />
-                  <p className="text-sm font-medium text-ink">{emptyState().title}</p>
+                  <p className="text-meta font-medium text-ink">{emptyState().title}</p>
                   <p className="max-w-xs text-tree-row text-ink-3">{emptyState().body}</p>
                 </div>
               ) : (
-                <>
-                  <ul role="list" data-testid="tasks-flat-list">
-                    {visible.map((task) => {
-                      const key = taskCompositeKey(task.manager, task.id);
-                      const isSelected = selectedKey === key;
-                      const tone = taskPhaseTone(task.phase);
-                      const waitText = waitSummary(task);
-                      const cachedDetail = getCachedTaskDetail(task.manager, task.id);
-                      const agentCount = cachedDetail?.detail.task.agents.length ?? 0;
+                <div className="tasks-core-list-wrap">
+                  {visible.length > 0 && (
+                    <ul role="list" className="tasks-core-list" data-testid="tasks-flat-list">
+                      {visible.map((task) => {
+                        const key = taskCompositeKey(task.manager, task.id);
+                        const isSelected = selectedKey === key;
+                        const parsedPhase = parseCoreTaskPhase(task.phase);
+                        const isNeedsYou = parsedPhase === "needs_you";
+                        const isTerminal = isTerminalTaskPhase(task.phase);
+                        const statusTone = isTerminal ? "muted" : taskPhaseTone(task.phase);
+                        const statusText = phaseLabel(task.phase);
+                        const rawWaitText = waitSummary(task);
+                        const waitText = rawWaitText && rawWaitText !== statusText ? rawWaitText : "";
+                        const cachedDetail = getCachedTaskDetail(task.manager, task.id);
+                        const agentCount = cachedDetail?.detail.task.agents.length ?? 0;
+                        const managerLabel = showManagerOnRows && task.manager ? managerNameOf(task.manager) : "";
 
-                      return (
-                        <li key={key}>
-                          <button
-                            type="button"
-                            className="tasks-core-row"
-                            data-selected={isSelected ? "true" : "false"}
-                            data-task-row={task.id}
-                            onClick={() => selectTask(task)}
-                          >
-                            <span className="tasks-core-dot" data-tone={tone} aria-hidden="true" />
-                            <div className="flex min-w-0 flex-1 flex-col gap-1">
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                        return (
+                          <li key={key} className="tasks-core-list-item">
+                            <button
+                              type="button"
+                              className="tasks-core-row"
+                              data-selected={isSelected ? "true" : "false"}
+                              data-needs-you={isNeedsYou ? "true" : "false"}
+                              data-terminal={isTerminal ? "true" : "false"}
+                              data-task-row={task.id}
+                              onClick={() => selectTask(task)}
+                            >
+                              <div className="tasks-core-row-head">
+                                <span
+                                  className={cx(
+                                    "tasks-core-row-title truncate text-meta",
+                                    isTerminal
+                                      ? "font-normal text-ink-2"
+                                      : isNeedsYou
+                                        ? "font-semibold text-ink"
+                                        : "font-medium text-ink",
+                                  )}
+                                >
                                   {task.title}
                                 </span>
-                                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
+                                <span className="tasks-core-row-time shrink-0 text-submeta text-ink-3 tabular-nums">
                                   {ago(task.updated_at) || formatDate(task.updated_at)}
                                 </span>
                               </div>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-label text-ink-2">
-                                <span className="tasks-core-pill" data-tone={tone}>
-                                  {phaseLabel(task.phase)}
+                              <div className="tasks-core-row-meta text-submeta text-ink-3">
+                                <span className="tasks-core-status" data-tone={statusTone} data-phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}>
+                                  <span className="tasks-core-status-dot" aria-hidden="true" />
+                                  <span>{statusText}</span>
                                 </span>
                                 {waitText && (
-                                  <span className="min-w-0 truncate text-ink-2">{waitText}</span>
+                                  <>
+                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
+                                    <span className="min-w-0 truncate text-ink-2">{waitText}</span>
+                                  </>
                                 )}
                                 {agentCount > 0 && (
-                                  <span className="shrink-0 text-ink-3">
-                                    {t("tasks-core.agent_count", { count: agentCount })}
-                                  </span>
+                                  <>
+                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
+                                    <span className="shrink-0 tabular-nums text-ink-3">
+                                      {t("tasks-core.agent_count", { count: agentCount })}
+                                    </span>
+                                  </>
                                 )}
-                                {isMultiManager && task.manager && (
-                                  <span className="shrink-0 text-ink-3">{managerNameOf(task.manager)}</span>
+                                {managerLabel && (
+                                  <>
+                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
+                                    <span className="shrink-0 text-ink-3" data-testid="task-row-manager">
+                                      {managerLabel}
+                                    </span>
+                                  </>
                                 )}
                               </div>
-                            </div>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
 
-                  {cachedList?.nextCursor && (
-                    <div className="flex justify-center p-4">
-                      <Button tone="secondary" size="sm" busy={loadingMore} onClick={() => void loadMore()}>
-                        {loadingMore ? t("tasks-core.loading_more") : t("tasks-core.load_more")}
+                  {(loadingMore || shouldAutoContinueEmpty) && (
+                    <div className="tasks-core-load-footer" data-testid="tasks-loading-more">
+                      <Loading label={t("tasks-core.loading_more")} />
+                    </div>
+                  )}
+
+                  {!loadingMore && Boolean(loadMoreError) && (
+                    <div className="tasks-core-load-error" role="alert" data-testid="tasks-load-more-error">
+                      <span className="min-w-0 truncate text-submeta text-ink-2">
+                        {t("tasks-core.load_more_failed")}
+                      </span>
+                      <Button
+                        tone="secondary"
+                        size="sm"
+                        icon="retry"
+                        testId="tasks-load-more-retry"
+                        onClick={() => {
+                          setEmptyAutoPages(0);
+                          void loadMore();
+                        }}
+                      >
+                        {t("tasks-core.retry")}
                       </Button>
                     </div>
                   )}
-                </>
+
+                  {canLoadMore && !loadingMore && !loadMoreError && !shouldAutoContinueEmpty && (
+                    <div
+                      ref={sentinelRef}
+                      className="tasks-core-sentinel"
+                      data-testid="tasks-load-more-sentinel"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
               )}
             </div>
           </section>

@@ -5,7 +5,6 @@ import { quickPicks } from "./launcher-column";
 import { matches } from "./launcher-models";
 import { cleanModelId, validModelId } from "./model-id";
 import { familyBlocks, type FamilyModelRef, type PanelBlock } from "./model-families";
-import type { ModelGroupRule } from "./model-group-rules";
 import {
   RECENT_MAX,
   panelSections,
@@ -30,8 +29,6 @@ export interface ModelFirstInput {
   overrides: PanelOverrides;
   openFamilies: ReadonlySet<string>;
   recommended?: readonly ModelFirstRecommendation[];
-  /** The user's own model groups (lib/model-group-rules.ts), tried before the series recognized by themselves. */
-  groupRules?: readonly ModelGroupRule[];
 }
 
 export interface ModelFirstResult {
@@ -91,7 +88,6 @@ export function modelFirstView({
   overrides,
   openFamilies,
   recommended = [],
-  groupRules,
 }: ModelFirstInput): ModelFirstResult {
   const q = query.trim();
   const pickableProviders = providers.filter((p) => !p.unavailable && !p.locked);
@@ -126,7 +122,6 @@ export function modelFirstView({
       overrides,
       fold: false,
       promote: false,
-      groupRules,
     });
     const providerRows = sections.filter((s) => s.kind === "provider").flatMap((s) => s.rows).filter((r) => r.kind === "model");
     const hasConcrete = providerRows.some((r) => !isSyntheticDefault(r));
@@ -211,7 +206,6 @@ export function modelFirstView({
     keep,
     listed,
     mergeProviders: true,
-    rules: groupRules,
   });
 
   if (blocks) {

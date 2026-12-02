@@ -94,32 +94,62 @@ export struct PhoneTodoDetailForm {
     this.editor.change(this.workspace,plan,field);
   }
 
+  private isNeedsYou(): boolean { return this.status === tr('needs_you'); }
+  @Builder statusPill() {
+    Text(this.status).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontWeight(600)
+      .fontColor(this.isNeedsYou() ? Colors.needs : this.tone)
+      .padding({left:Tokens.spaceS,right:Tokens.spaceS,top:Tokens.spaceXxs+1,bottom:Tokens.spaceXxs+1})
+      .backgroundColor(this.isNeedsYou() ? Colors.needsWash : Colors.control).borderRadius(Tokens.radiusCapsule)
+      .bindContextMenu(this.statusMenu,ResponseType.LongPress)
+  }
+
   @Builder summary() {
     Column({space:6}) {
-      TextInput({text:this.editor.title,placeholder:tr('todo_detail_title')})
+      TextArea({text:this.editor.title,placeholder:tr('todo_detail_title')})
         .width('100%').constraintSize({minHeight:this.metric(28,35.3)}).padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .fontSize(Tokens.typeSize('pageTitle', nativeEnvironment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('pageTitle')).maxFontScale(Tokens.typeMaxScale('pageTitle'))
+        .lineHeight(Tokens.typeLineHeightVp('pageTitle', nativeEnvironment.fontScale, nativeEnvironment.isCompactSlab))
         .fontWeight(600).fontColor(Colors.ink)
         .enabled(this.canChange('title')).enterKeyType(EnterKeyType.Done).onFocus(() => this.editor.focus(this.workspace))
-        .onChange((v:string) => this.editor.type(v)).onSubmit(() => this.editor.commitTitle(this.workspace))
+        .onChange((v:string) => {
+          if (v.includes('\n') || v.includes('\r')) {
+            const cleaned = v.replace(/[\r\n]+/g, '');
+            this.editor.type(cleaned);
+            this.editor.commitTitle(this.workspace);
+            try { this.getUIContext().getFocusController().clearFocus(); } catch (_) {}
+            return;
+          }
+          this.editor.type(v);
+        })
+        .onSubmit(() => this.editor.commitTitle(this.workspace))
         .onBlur(() => this.editor.commitTitle(this.workspace)).id('todo.detail.title')
-      Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(6),cross:LengthMetrics.vp(4)}}) {
-        Text(this.status).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontWeight(600).fontColor(this.tone)
-          .padding({left:7,right:7,top:2,bottom:2}).backgroundColor(Colors.control).borderRadius(10)
-          .bindContextMenu(this.statusMenu,ResponseType.LongPress)
-        Text('·').fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
-        Text(this.activeCount()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
-        if (this.created()) {
+      if (nativeEnvironment.fontScale >= 1.25) {
+        Column({space:Tokens.spaceXs}) {
+          this.statusPill()
+          Text(this.activeCount()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
+          if (this.created()) {
+            Text(this.created()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      } else {
+        Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(6),cross:LengthMetrics.vp(4)}}) {
+          this.statusPill()
           Text('·').fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
-          Text(this.created()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+          Text(this.activeCount()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
-        }
-      }.width('100%')
+          if (this.created()) {
+            Text('·').fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+            Text(this.created()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
+          }
+        }.width('100%')
+      }
       if (this.statusLine) Text(this.statusLine).fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
         .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
       if (this.workspace.selected.doneReason) Text(this.workspace.selected.doneReason).fontSize(Tokens.typeSize('secondary', nativeEnvironment.isCompactSlab))
@@ -201,10 +231,10 @@ export struct PhoneTodoDetailForm {
       this.mark(field==='priority' ? $r('sys.symbol.flag') : $r('sys.symbol.folder'))
       this.words(tr('todo_detail_'+field))
       Text(field==='project' ? this.projectName() : tr('todo_detail_'+(this.editor.plan.priority || 'normal')))
-        .fontSize(Tokens.typeSize('cardTitle', nativeEnvironment.isCompactSlab))
-        .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle'))
+        .fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab))
+        .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .fontColor(Colors.secondary).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}).flexShrink(1)
-      SymbolGlyph($r('sys.symbol.chevron_down')).fontSize('11vp').fontColor([Colors.tertiary])
+      SymbolGlyph($r('sys.symbol.chevron_down')).fontSize('12vp').fontColor([Colors.secondary])
     }.width('100%').constraintSize({minHeight:this.metric(51.8,58.8)}).padding({left:20,right:20})
       .enabled(this.canChange(field)).bindMenu(this.choices(field)).id('todo.plan.'+field)
   }
@@ -216,9 +246,9 @@ export struct PhoneTodoDetailForm {
         this.toggleRow('due','todo_detail_due')
         if (this.editor.plan.hasDue) {
           this.rule(60);this.toggleRow('allDay','todo_detail_all_day')
-          this.rule(20);this.dateRow('due')
+          this.rule(60);this.dateRow('due')
         }
-        this.rule(20);this.toggleRow('remind','todo_detail_remind')
+        this.rule(60);this.toggleRow('remind','todo_detail_remind')
         if (this.editor.plan.hasReminder) {
           this.rule(60);this.dateRow('remind')
           if (Wire.text(this.workspace.selected.data(),'reminded_at')) Text(tr('todo_detail_reminded').replace('{text}',this.dateLabel(Date.parse(Wire.text(this.workspace.selected.data(),'reminded_at')))))

@@ -399,7 +399,6 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 	if !cutover.Empty() {
 		p.Online = u.controlledConfirmationMachines(p.Online)
 	}
-	prepared := r.Development != nil || !cutover.Empty()
 	if r.Development != nil {
 		if err := u.claimDevelopmentAdoption(); err != nil {
 			fail(err)
@@ -413,21 +412,29 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		u.broadcastStatus()
 		adoption = p
 	}
-	if prepared {
-		for _, name := range update.ProgramNames {
-			if _, ok := programs[name]; ok {
-				p.Programs = append(p.Programs, update.Swapped{Target: filepath.Join(filepath.Dir(target), name)})
-			}
+	for _, name := range update.ProgramNames {
+		if _, ok := programs[name]; ok {
+			p.Programs = append(p.Programs, update.Swapped{Target: filepath.Join(filepath.Dir(target), name)})
 		}
-		p.Run = runAs(u.self, p.Programs)
-		var err error
-		if r.Development != nil {
-			err = update.PrepareDevelopmentAdoption(u.dir, &p)
-		} else {
-			err = update.PrepareProgramRecovery(&p)
+	}
+	p.Run = runAs(u.self, p.Programs)
+	if r.Development != nil {
+		err = update.PrepareDevelopmentAdoption(u.dir, &p)
+	} else {
+		err = update.PrepareProgramRecovery(&p)
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	if r.Development == nil && cutover.Empty() {
+		// This pending record can restore every program. It becomes confirmable only after all replacements.
+		if err := update.Save(update.PendingPath(u.dir), p); err != nil {
+			fail(err)
+			return
 		}
-		if err != nil {
-			fail(err) // no live program has been changed
+		if err := secretkey.SyncDir(u.dir); err != nil {
+			fail(err)
 			return
 		}
 	}
@@ -437,6 +444,8 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			swapped = false
 			if p.ControlledAttempt != "" {
 				u.clearFailedControlled()
+			} else {
+				_ = os.Remove(update.PendingPath(u.dir))
 			}
 			if paused {
 				u.h.resumeDevelopmentWriters()
@@ -450,6 +459,7 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			fail(err)
 			return
 		}
+		adoption = p // cleanup must carry the same attempt ID as the bound development journal
 		pauseCtx, cancel := context.WithTimeout(context.Background(), developmentQuiesceWait)
 		paused = true // even on a drain timeout, rollback must release the admission gate
 		err := u.h.quiesce.pause(pauseCtx)
@@ -460,43 +470,21 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			return
 		}
 	}
-	var prev string
-	if prepared {
-		// From here on the durable journal owns all recovery material, even
-		// when a replacement fails partway through the transaction.
-		swapped = true
-		prev, err = p.Prev, update.InstallPrepared(target, bin)
-	} else {
-		prev, err = update.Swap(target, bin)
-	}
-	if err != nil {
-		if swapped {
-			restore()
-		}
+	// The durable journal owns all preimages, including when a replacement fails partway through.
+	swapped = true
+	if err := update.InstallPrepared(target, bin); err != nil {
+		restore()
 		fail(err)
 		return
 	}
-	swapped = true
-	p.Prev = prev
-	for _, name := range update.ProgramNames {
-		if pb, ok := programs[name]; ok {
-			var err error
-			programTarget := filepath.Join(filepath.Dir(target), name)
-			if prepared {
-				err = update.InstallPrepared(programTarget, pb)
-			} else {
-				var sw update.Swapped
-				sw, err = update.SwapProgram(programTarget, pb)
-				p.Programs = append(p.Programs, sw)
-			}
-			if err != nil {
-				restore()
-				fail(fmt.Errorf("%s: %w", name, err))
-				return
-			}
+	for _, program := range p.Programs {
+		name := filepath.Base(program.Target)
+		if err := update.InstallPrepared(program.Target, programs[name]); err != nil {
+			restore()
+			fail(fmt.Errorf("%s: %w", name, err))
+			return
 		}
 	}
-	p.Run = runAs(u.self, p.Programs)
 	if r.Development != nil {
 		if err := u.detachDevelopmentWeb(&p); err != nil {
 			restore()
@@ -504,6 +492,7 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 			return
 		}
 	}
+	p.InstallComplete = true
 	p.ControlledReady = p.ControlledAttempt != ""
 	if err := update.Save(update.PendingPath(u.dir), p); err != nil {
 		restore()
@@ -531,14 +520,11 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 		u.h.logf("update: handing over to %s", m.Version)
 		if err := u.handover(ctx, p.RunPath(), m.Build); err != nil {
 			restore()
-			if !swapped {
-				_ = os.Remove(update.PendingPath(u.dir))
-			}
 			fail(i18n.Err("hub-selfupdate.err_no_start", i18n.Args{"error": err.Error()}))
 		}
 		return
 	}
-	if err := u.startWatch(prev, update.PendingPath(u.dir)); err != nil {
+	if err := u.startWatch(p.Prev, update.PendingPath(u.dir)); err != nil {
 		u.h.logf("update: watchdog: %v (the new version still checks itself)", err)
 	}
 	u.set("restarting", "", "")
@@ -546,9 +532,6 @@ func (u *updater) installCandidate(parent context.Context, auto bool, candidate 
 	time.Sleep(500 * time.Millisecond) // the apps get the restarting event before the socket goes
 	if err := u.exec(p.RunPath()); err != nil {
 		restore()
-		if !swapped {
-			_ = os.Remove(update.PendingPath(u.dir))
-		}
 		fail(err)
 	}
 }

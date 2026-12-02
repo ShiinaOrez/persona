@@ -11881,8 +11881,12 @@
       "value": "Home Screen Widget"
     },
     {
+      "name": "xiaoyi_widget_card_title",
+      "value": "Fleet Pulse Widget"
+    },
+    {
       "name": "xiaoyi_pin_widget_action",
-      "value": "Pin Fleet Pulse Widget"
+      "value": "Pin to Home Screen"
     },
     {
       "name": "xiaoyi_pin_widget_note",

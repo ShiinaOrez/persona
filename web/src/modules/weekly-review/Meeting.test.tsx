@@ -98,6 +98,42 @@ describe("the review meeting", () => {
     expect(host.querySelector("[role=alert]")?.textContent).toBe("That time is no longer free. Pick another.");
   });
 
+  it("says what came of the booked time's call, with Call Me Now while no call rings or is on", async () => {
+    const at = booked.meeting!.at!;
+    const withCall = (call: string) => ({ ...booked, meeting: { ...booked.meeting!, call } }) as WeeklyReview;
+    act(() => root.render(<MeetingBar review={withCall("missed")} onReview={() => {}} onStale={() => {}} />));
+    expect(host.textContent).toContain(t("weekly-review.meeting_call_missed", { time: meetingTime(at) }));
+    act(() => button(t("weekly-review.meeting_call_now"))!.click());
+    await flush();
+    expect(hub.picks).toEqual([{ choice: "call" }]);
+    act(() => root.render(<MeetingBar review={withCall("ended")} onReview={() => {}} onStale={() => {}} />));
+    expect(host.textContent).toContain(t("weekly-review.meeting_call_ended", { time: meetingTime(at) }));
+    expect(button(t("weekly-review.meeting_call_now"))).toBeUndefined(); // held: its to-do is done, the hub refuses
+    act(() => root.render(<MeetingBar review={withCall("notified")} onReview={() => {}} onStale={() => {}} />));
+    expect(host.textContent).toContain(t("weekly-review.meeting_booked", { time: meetingTime(at) }));
+    for (const call of ["ringing", "answered"]) {
+      act(() => root.render(<MeetingBar review={withCall(call)} onReview={() => {}} onStale={() => {}} />));
+      expect(host.textContent).toContain(t(call === "ringing" ? "weekly-review.meeting_call_ringing" : "weekly-review.meeting_call_answered"));
+      expect(button(t("weekly-review.meeting_call_now"))).toBeUndefined();
+    }
+  });
+
+  it("reads the review again every few seconds while its call rings or is on", () => {
+    vi.useFakeTimers();
+    try {
+      let stale = 0;
+      const ringing = { ...booked, meeting: { ...booked.meeting!, call: "ringing" } } as WeeklyReview;
+      act(() => root.render(<MeetingBar review={ringing} onReview={() => {}} onStale={() => stale++} />));
+      act(() => vi.advanceTimersByTime(5000));
+      expect(stale).toBe(1);
+      act(() => root.render(<MeetingBar review={{ ...ringing, meeting: { ...ringing.meeting!, call: "ended" } }} onReview={() => {}} onStale={() => stale++} />));
+      act(() => vi.advanceTimersByTime(15000));
+      expect(stale).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows nothing for a review without a meeting or a newer state", () => {
     act(() => root.render(<MeetingBar review={{ ...offered, meeting: undefined }} onReview={() => {}} onStale={() => {}} />));
     expect(host.textContent).toBe("");

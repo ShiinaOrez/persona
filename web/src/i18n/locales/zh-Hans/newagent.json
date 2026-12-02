@@ -116,5 +116,7 @@
   "runs_hint": "将此任务启动 {count} 次，每次在独立的 worktree 中运行，以便对比结果。",
   "start_runs": "启动 {count} 次",
   "desktop_unavailable": "这台电脑上的 {app} 桌面启动器当前不可用，请选择其他启动器后继续。",
-  "desktop_project_detached": "本次会话不再关联原先选择的桌面项目。"
+  "desktop_project_detached": "本次会话不再关联原先选择的桌面项目。",
+  "workspace_load_failed": "工作区加载失败。请在下方选择文件夹，或重新打开此窗口重试。",
+  "folder_absolute_required": "请先选择文件夹或输入完整路径，再启动。"
 }

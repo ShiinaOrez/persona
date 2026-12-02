@@ -1,6 +1,5 @@
 {
   "title": "任务",
-  "subtitle_counts": "{open} 进行中 · {needs_you} 待你处理 · {closed} 已完成",
   "filter_label": "任务筛选",
   "filter_active": "活跃",
   "filter_needs_you": "待你处理",
@@ -16,8 +15,8 @@
   "cancel": "取消",
   "refresh": "刷新",
   "retry": "重试",
-  "load_more": "加载更多",
   "loading_more": "加载中…",
+  "load_more_failed": "加载更多任务失败",
   "back_to_list": "任务",
   "empty_active_title": "暂无活跃任务",
   "empty_active_body": "可以在上方快速新建，或直接让 Persona 开始处理。",

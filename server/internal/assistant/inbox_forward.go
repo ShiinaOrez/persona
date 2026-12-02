@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -1647,20 +1648,21 @@ func (s *Service) resolveFallbackSupervisorConversation(ctx context.Context, t T
 		add(t.Origin)
 	}
 
-	// Prefer a currently listed assistant conversation on the assistant machine.
+	// Prefer a currently listed assistant conversation on its authoritative computer.
 	for _, id := range candidates {
-		if c, ok := s.session(ctx, here.MachineID, id); ok && c.Assistant {
-			return here.MachineID, id
+		m := s.directionMachine(ctx, here, id)
+		if c, ok := s.session(ctx, m, id); ok && c.Assistant {
+			return cmp.Or(c.MachineID, m), id
 		}
 	}
 	// Otherwise fall back to the first valid supervising conversation (durable queue delivers once it reconnects).
 	for _, id := range candidates {
 		if id == here.Main || (id != "" && id == here.BackgroundSupervisor) {
-			return here.MachineID, id
+			return s.directionMachine(ctx, here, id), id
 		}
 	}
 	if len(candidates) > 0 {
-		return here.MachineID, candidates[0]
+		return s.directionMachine(ctx, here, candidates[0]), candidates[0]
 	}
 	return "", ""
 }

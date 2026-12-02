@@ -85,7 +85,7 @@ test('a late removal ACK cannot pop a reentered native detail page', async () =>
 
 test('core Hub owns its explanatory footer before the separate Advanced card in each published language',()=>{
   const build=directory.slice(directory.indexOf('  build() {'),directory.indexOf('export struct PhoneSettingsOptions'));
-  const hub=build.indexOf("this.section(tr('phone_settings_hub')");
+  const hub=build.indexOf("this.section(() => tr('phone_settings_hub')");
   const common=build.indexOf("'phone_settings_common_groups_footer'");
   const advanced=build.indexOf("this.section('',['phone_settings_advanced'])");
   const advancedFooter=build.indexOf("'phone_advanced_footer'");

@@ -51,7 +51,7 @@ beforeEach(() => {
     parent: { machineId: "computer", workspaceId: "folder-parent", host: "orca", cwd: "/collections", label: "Collection folder", owner: credentialOwner(), manager: "assistant" }, changed: vi.fn(), onCreated: vi.fn() };
   fetcher = vi.fn(async (url, init) => {
     calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : undefined, headers: new Headers(init?.headers) });
-    if (String(url).endsWith("/workspaces")) return response({ workspaces: rows });
+    if (new URL(String(url), "http://fixture").pathname.endsWith("/workspaces")) return response({ workspaces: rows });
     if (String(url).endsWith("/worktree/prepare")) return response(info);
     if (String(url).endsWith("/worktree/create")) return response(created);
     return response({});
@@ -81,7 +81,7 @@ it("a Paseo workspace: the basic form in Paseo's folder, the source as its own p
   Object.assign(getState(), { machines: [{ id: "computer", name: "Development computer", online: true, engine_hosts: ["paseo"], engine_default: "paseo" }] });
   const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((url, init) => {
-    if (String(url).endsWith("/workspaces")) return Promise.resolve(response({ workspaces: [paseoRow] }));
+    if (new URL(String(url), "http://fixture").pathname.endsWith("/workspaces")) return Promise.resolve(response({ workspaces: [paseoRow] }));
     if (String(url).endsWith("/worktree/prepare")) {
       calls.push({ url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) });
       return Promise.resolve(response({ root: "/projects/demo", repoName: "Demo", branch: "main", path: "/paseo/worktrees/abcd1234", automatic_name: true }));

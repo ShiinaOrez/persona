@@ -13,13 +13,13 @@ import { agentId, agentName, providerAgent } from "./agent-kind";
 import { assistantEngineId } from "./assistant-execution";
 import { explicitLauncherModel } from "./compatibility";
 import { isExecutionProviderId } from "./execution-id";
-import type { AssistantSetup } from "./assistant-models";
-import { ALL_EFFORTS, defaultModel, effortOfModel, modelName, typedModelOffered, type AgentModel, type LauncherModels } from "./launcher-models";
+import { followedModel, type AssistantSetup } from "./assistant-models";
+import { ALL_EFFORTS, defaultModel, effortOfModel, modelName, typedModelOffered, type AgentModel, type LauncherDefault, type LauncherModels } from "./launcher-models";
 import { launcherSupervisionPolicy } from "./launcher-supervision";
 import { validModelId } from "./model-id";
-import { cleanSetup, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
+import { cleanSetup, followDefaultRow, type PanelConfig, type PanelModel, type PanelProvider, type PanelState } from "./model-panel";
 import { providerTitle } from "./provider-names";
-import { currentModelRow, modelLabel, type AssistantLaunchers, type ModelList } from "./session-models";
+import { currentModelRow, defaultRunsName, modelLabel, type AssistantLaunchers, type ModelList } from "./session-models";
 import { startSpeedOptions, type SpeedOption } from "./session-speed";
 import type { ModelPick } from "./types";
 
@@ -55,6 +55,9 @@ export interface AssistantPanelOptions {
   /** A new conversation may choose an advertised native speed for its first turn. */
   starting?: boolean;
   speeds?: readonly SpeedOption[];
+  /** The default the chat follows when it is not `info.def` (Main chat's own, the background supervisor's:
+   *  AssistantChat.def): a pick of a launcher with no model runs the model it names there (followedModel). */
+  def?: LauncherDefault | null;
 }
 
 /** The panel's providers and state for a Persona chat running `setup`: `info` the computer's launchers for the main chat
@@ -63,6 +66,16 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
   const { typed = false, engine = "claude", running = false } = o;
   const runs = assistantEngineId(engine);
   const launchers = info?.launchers ?? [];
+  const def = o.def === undefined ? info?.def : o.def;
+  // What a start on `launcher` with no model runs (a pick of its default entry sends none): the model the chat's default
+  // names on it, as the hub fills it in, else what the launcher runs by default (`fixed`: its own model). Its summary
+  // says it, and so does Claude Code's own default entry, as New Agent's Default row does (followDefaultRow).
+  const followDefault = (list: LauncherModels | null | undefined, kind: string, launcher: string, fixed?: string) => {
+    const followed = list?.locked ? undefined : followedModel(def, launcher);
+    const defaultRuns = defaultRunsName(list, fixed, followed);
+    const rows = (list?.models ?? []).map((m) => followDefaultRow(panelModel(m, kind, Boolean(o.starting)), defaultRuns, { own: m.default && !followed, setting: Boolean(followed) }));
+    return { defaultRuns, rows };
+  };
   const providers: PanelProvider[] = launchers.map((l) => {
     const kind = agentId(providerAgent(l.agent_type || l.agent || "claude", l.name));
     const normalizedKind = assistantEngineId(kind);
@@ -70,13 +83,12 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
     const isDefault = info?.def?.provider === l.name;
     const configuredModel = explicitLauncherModel(l.model);
     const configured = (isDefault && explicitLauncherModel(info?.def?.model)) || configuredModel;
-    const defaultRow = currentModelRow(e.list?.models ?? [], configured) ?? defaultModel(e.list?.models ?? []);
-    const defaultName = defaultRow ? (defaultRow.resolved ? modelLabel(defaultRow.resolved) : modelName(defaultRow)) : configured ? modelLabel(configured) : undefined;
-    const p: PanelProvider = { id: l.name, name: providerTitle(l), engine: kind, models: null, isDefault, defaultModel: defaultName };
+    const { defaultRuns, rows } = followDefault(e.list, kind, l.name, configuredModel);
+    const p: PanelProvider = { id: l.name, name: providerTitle(l), engine: kind, models: null, isDefault, defaultModel: defaultRuns || undefined };
     if (e.error) p.error = e.error;
     if (e.loading || (e.list === undefined && !e.error)) p.loading = true;
     if (e.list !== undefined) {
-      let models = (e.list?.models ?? []).map((m) => panelModel(m, kind, Boolean(o.starting)));
+      let models = rows;
       // a launcher that fixes its own --model takes no model with a pick: what it runs by default, only
       if (e.list?.locked) models = models.filter((m) => m.id === defaultModel(e.list?.models ?? [])?.id);
       // no list to read (a direct API the computer can't ask, an older hub): the model it is configured with
@@ -94,7 +106,7 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
   if (info && !isExecutionProviderId(setup.provider) && !providers.some((p) => p.id === setup.provider)) {
     const claude = setup.provider === "claude";
     const e = listOf(setup.provider);
-    const models = e.list ? e.list.models.map((m) => panelModel(m, engine, Boolean(o.starting))) : setup.model ? [{ id: setup.model, name: modelLabel(setup.model), efforts: [] }] : [];
+    const models = e.list ? followDefault(e.list, engine, setup.provider).rows : setup.model ? [{ id: setup.model, name: modelLabel(setup.model), efforts: [] }] : [];
     providers.unshift({
       id: setup.provider, name: providerTitle({ name: setup.provider }), engine, models: claude && e.list === undefined && !e.error ? null : models,
       ...(claude ? { loading: e.loading || (e.list === undefined && !e.error), error: e.error } : { unavailable: t("chat-modelpill.provider_gone") }),

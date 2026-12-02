@@ -18,7 +18,7 @@ import { cleanSetup, type PanelConfig, type PanelModel, type PanelPreset, type P
 import { providerIdNote, providerTitle } from "./provider-names";
 import { effortTitle, modeTitle } from "./session-actions";
 import { isCurrentModel } from "./model-switch";
-import { currentModelRow, modelLabel, type ModelList, type PillSetup } from "./session-models";
+import { currentModelRow, defaultRunsName, modelLabel, type ModelList, type PillSetup } from "./session-models";
 import type { Launcher } from "./types";
 
 /** What the form holds for the model: `launcher` "" follows Model settings › New agent; `model` "" is the launcher's
@@ -45,23 +45,11 @@ export function modelTitle(list: LauncherModels | null | undefined, id: string):
   return m ? modelName(m) : modelLabel(id);
 }
 
-/** The model a default entry stands for, by the name the list gives it elsewhere (Claude Code's "Opus 5.5"), else a short
- *  form of its id. */
-function resolvedTitle(models: AgentModel[], d: AgentModel): string {
-  const twin = currentModelRow(models, d.resolved ?? d.id);
-  return twin && twin !== d ? modelName(twin) : modelLabel(d.resolved ?? d.id);
-}
-
 /** What a launcher's Default row runs, by name ("" when nothing says): the launcher's own `--model` when it fixes it,
  *  else Model settings' model on their launcher, else what the default entry stands for, else the launcher's model when
- *  its list has no default entry. The Default row and the pill both say it. */
+ *  its list has no default entry (lib/session-models.ts defaultRunsName). The Default row and the pill both say it. */
 function defaultRuns(l: Launcher | undefined, list: LauncherModels | null | undefined, followed: ModelBinding): string {
-  const d = list ? defaultModel(list.models) : undefined;
-  if (list?.locked) return l?.model ? modelLabel(l.model) : "";
-  if (followed.model) return modelTitle(list, followed.model);
-  if (d?.resolved && list) return resolvedTitle(list.models, d);
-  if (d && d.id !== DEFAULT_ROW) return modelName(d);
-  return !d && l?.model ? modelLabel(l.model) : "";
+  return defaultRunsName(list, l?.model, followed.model);
 }
 
 export interface NewAgentPanelInput {
@@ -149,6 +137,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
     const note = locked || folded?.description || (nativeOmp ? t("newagent.follow_launcher") : undefined);
     const detail = [runsModel, note].filter(Boolean).join(" · ");
     if (detail) first.description = detail;
+    if (runsModel) first.runs = runsModel;
     const defaultEffort = settingsEffort(agent, choice, followed, l) || (agent === "codex" ? undefined : d?.default_effort);
     if (defaultEffort) first.defaultEffort = defaultEffort;
     if (folded?.resolved) first.resolved = folded.resolved;

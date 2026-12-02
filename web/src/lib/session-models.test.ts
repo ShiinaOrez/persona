@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import type { LauncherModels } from "./launcher-models";
-import { currentModelRow, forgetModel, modelLabel, modelList, pillView, readModels, sessionModelHost, sessionSwitches, type ModelList } from "./session-models";
+import { currentModelRow, defaultRunsName, forgetModel, modelLabel, modelList, pillView, readModels, sessionModelHost, sessionSwitches, type ModelList } from "./session-models";
 import { pickPlan, sessionPanel, speedStep } from "./session-panel";
 import type { Launcher, Session } from "./types";
 
@@ -48,12 +48,39 @@ describe("the providers of an Agent's chat", () => {
     const { providers } = sessionPanel(session(), launchers, lists({ gateway: { list: claudeList } }));
     const own = providers.find((p) => p.id === "gateway")!;
     expect(own.models).toEqual([
-      { id: "default", name: "Default (recommended)", resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high" },
+      // Claude Code's own default entry reads as New Agent's Default row: what it follows, and the model it runs
+      { id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", runs: "Opus 5.5", providerDefault: true, resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high" },
       { id: "opus", name: "Opus 5.5", resolved: "claude-opus-5-5", efforts: ALL, defaultEffort: "high", description: "Most capable", context: 200000, price: { input: 4, output: 20, cache_read: 0.2 } },
       { id: "haiku", name: "Haiku 5.5", resolved: "claude-haiku-5-5", efforts: ["low", "high"] },
       // a typed ID's efforts aren't known: Claude Code takes any
       { id: "vendor/model-x", name: "vendor/model-x", efforts: ALL, custom: true },
     ]);
+  });
+
+  it("Claude Code's default entry names the model a launcher's own settings fix, where the node marks that model's row instead", () => {
+    // the entry's own words are about the model it resolves to, not the one that runs: they are left out
+    const fixedList: LauncherModels = { agent: "claude", models: [
+      { id: "default", name: "Default (recommended)", description: "Opus 5.5 · Most capable for complex work", resolved: "claude-opus-5-5", efforts: ALL },
+      { id: "claude-fable-5-2[1m]", name: "Fable", default: true, efforts: ALL },
+    ] };
+    const { providers } = sessionPanel(session(), launchers, lists({ gateway: { list: fixedList } }));
+    const own = providers.find((p) => p.id === "gateway")!;
+    expect(own.models!.map((m) => [m.id, m.name, m.description, m.providerDefault])).toEqual([
+      ["default", t("lib-new-agent-panel.follow_launcher"), "Fable", true],
+      ["claude-fable-5-2[1m]", "Fable", undefined, undefined],
+    ]);
+    // the launcher's summary names the same model
+    expect(own.defaultModel).toBe("Fable");
+  });
+
+  it("Claude Code's default entry keeps its own description while it is what runs, naming its model once", () => {
+    const described: LauncherModels = { agent: "claude", models: [
+      { ...claudeList.models[0], description: "Opus 5.5 · Most capable for complex work" },
+      ...claudeList.models.slice(1),
+    ] };
+    const own = sessionPanel(session(), launchers, lists({ gateway: { list: described } })).providers.find((p) => p.id === "gateway")!;
+    expect(own.models![0]).toMatchObject({ id: "default", description: "Opus 5.5 · Most capable for complex work", runs: "Opus 5.5" });
+    expect(own.defaultModel).toBe("Opus 5.5");
   });
 
   it("puts the session's own launcher first when the computer doesn't list it, and says while lists are read or failed", () => {
@@ -228,12 +255,39 @@ describe("what the pill says", () => {
     expect(currentModelRow(list.models, "gemini-4-neon-low")?.id).toBe("gemini-4-neon");
   });
 
-  it("loading or failed only while there is no list; no model before one is known, the default entry's name once read", () => {
+  it("loading or failed only while there is no list; no model before one is known, the model the default entry runs once read", () => {
     expect(pillView(session({ model: undefined }), { loading: true })).toMatchObject({ loading: true, failed: false });
     expect(pillView(session({ model: undefined }), { loading: true }).model).toBeUndefined();
     expect(pillView(session(), { list: claudeList, loading: true }).loading).toBe(false);
     expect(pillView(session(), { error: "x" })).toMatchObject({ failed: true, model: "opus 5.5" });
-    expect(pillView(session({ model: undefined }), { list: claudeList }).model).toBe("Default (recommended)");
+    // never Claude Code's "Default (recommended)": the list's name for the model it runs
+    expect(pillView(session({ model: undefined }), { list: claudeList })).toMatchObject({ model: "Opus 5.5", effort: "high" });
+    // nothing says what the entry runs: its own name still
+    expect(pillView(session({ model: undefined }), { list: { agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] } }).model).toBe("Default (recommended)");
+  });
+
+  it("names what a start with no model runs: the list's name for the default entry's model, else a short form of its id", () => {
+    const entry = { id: "default", name: "Default (recommended)", resolved: "claude-opus-5-5", efforts: ALL };
+    expect(defaultRunsName(claudeList)).toBe("Opus 5.5");
+    expect(defaultRunsName({ agent: "claude", models: [{ ...entry, default: true, resolved: "claude-sonnet-5-5" }] })).toBe("sonnet 5.5");
+    // nothing says what it runs
+    expect(defaultRunsName({ agent: "claude", models: [{ id: "default", name: "Default (recommended)", default: true }] })).toBe("");
+    expect(defaultRunsName(undefined)).toBe("");
+    // a launcher whose own settings fix a model: the node marks that model's row default, the entry keeps what it
+    // resolves to; the row marked is named by its own name, never by the entry that resolves to it too
+    const fixed = (models: LauncherModels["models"]): LauncherModels => ({ agent: "claude", models: [entry, ...models] });
+    expect(defaultRunsName(fixed([{ id: "opus", name: "Opus", default: true, resolved: "claude-opus-5-5" }]))).toBe("Opus");
+    expect(defaultRunsName(fixed([{ id: "opus", name: "Opus", default: true, resolved: "claude-opus-5-5" }, { id: "claude-opus-5-5", name: "Opus 5.5" }]))).toBe("Opus 5.5");
+    expect(defaultRunsName(fixed([{ id: "claude-fable-5-2[1m]", name: "Fable", default: true }]))).toBe("Fable");
+    // a launcher that fixes its own --model, or whose list marks no default: the launcher's model
+    expect(defaultRunsName({ ...claudeList, locked: "--model" }, "claude-haiku-5-5")).toBe("haiku 5.5");
+    expect(defaultRunsName({ ...claudeList, locked: "--model" })).toBe("");
+    expect(defaultRunsName({ agent: "claude", models: [{ id: "opus", name: "Opus 5.5" }] }, "glm-5.3")).toBe("glm-5.3");
+    // Model settings name a model on it: that one, by the list's name, even where the entry resolves to it too; a launcher
+    // that fixes its own --model still runs that
+    expect(defaultRunsName(claudeList, undefined, "haiku")).toBe("Haiku 5.5");
+    expect(defaultRunsName({ agent: "claude", models: [{ ...entry, default: true }, { id: "sonnet", name: "Sonnet 5.5", resolved: "claude-sonnet-5-5" }] }, undefined, "claude-opus-5-5")).toBe("opus 5.5");
+    expect(defaultRunsName({ ...claudeList, locked: "--model" }, "claude-haiku-5-5", "opus")).toBe("haiku 5.5");
   });
 
   it("names ids briefly where no list does, keeping gateway routing prefixes intact", () => {

@@ -431,9 +431,9 @@ func TestStaleTranscriptSideConversationDoesNotBlockOwnerHook(t *testing.T) {
 	if got := askOf(s, todo.ID); got.Chosen != "" || !got.AcceptedAt.IsZero() {
 		t.Fatalf("the stale transcript settled the decision: %+v", got)
 	}
-	if !signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
-		t.Fatal("the owner's hook reply did not hand back to the supervisor")
-	}
+	waitFor(t, "the owner's hook reply to hand back to the supervisor", func() bool {
+		return signalled(s, f, todo.ID, sigDecisionReply, "task_decided")
+	})
 }
 
 // The hook transcript backstop must reject an injected notice with no MessageSource kind the

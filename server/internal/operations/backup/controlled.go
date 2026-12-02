@@ -111,7 +111,7 @@ type controlledDatabase struct {
 }
 
 // Save verifies that every affected database is stopped, then publishes the complete backup with one rename.
-// The caller owns writer admission until the candidate commits or the installer claims rollback.
+// The caller holds the backup-directory lock and owns writer admission until the candidate commits or the installer claims rollback.
 func (a ControlledBackup) Save(ctx context.Context, destination string, previous []string, databases []ControlledDatabase, progress func(percent int)) error {
 	a.destination, a.previous = destination, previous
 	if len(databases) == 0 {
@@ -122,6 +122,9 @@ func (a ControlledBackup) Save(ctx context.Context, destination string, previous
 	}
 	root := filepath.Dir(a.destination)
 	if err := PrepareControlledBackupRoot(root); err != nil {
+		return err
+	}
+	if err := removeAbandonedControlledBackups(root); err != nil {
 		return err
 	}
 	b := newPostgresBackend()
@@ -140,7 +143,7 @@ func (a ControlledBackup) Save(ctx context.Context, destination string, previous
 		}
 		budget += size
 	}
-	if !ControlledBackupSpace(root, budget) {
+	if !controlledBackupSpace(root, budget) {
 		return errors.New("insufficient space or permissions for the controlled backup")
 	}
 	if err := checkControlledWriters(ctx, b, databases); err != nil {
@@ -204,6 +207,13 @@ func PrepareControlledBackupRoot(root string) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
+	if err := checkControlledBackupRoot(root); err != nil {
+		return err
+	}
+	return secretkey.SyncDir(filepath.Dir(root))
+}
+
+func checkControlledBackupRoot(root string) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -211,7 +221,30 @@ func PrepareControlledBackupRoot(root string) error {
 	if !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return errors.New("controlled backup directory must be private (0700)")
 	}
-	return secretkey.SyncDir(filepath.Dir(root))
+	return nil
+}
+
+// Only the process holding the directory lock can stage a backup here. Any staging directory already
+// present when that process starts work was abandoned before publication.
+func removeAbandonedControlledBackups(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	removed := false
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".partial-") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+			return fmt.Errorf("remove abandoned controlled backup: %w", err)
+		}
+		removed = true
+	}
+	if removed {
+		return secretkey.SyncDir(root)
+	}
+	return nil
 }
 
 func checkControlledWriters(ctx context.Context, b *postgresBackend, databases []ControlledDatabase) error {

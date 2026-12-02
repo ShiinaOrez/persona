@@ -102,14 +102,16 @@ class SessionItemsCache(
 
     override suspend fun save(session: SessionKey, snapshot: CachedChat) {
         val ordered = snapshot.items.distinctBy { it.id }.sortedWith(compareBy<Item> { it.seq }.thenBy { part(it) })
-        val turns = chatTurns(ordered.map { it.lineItem() })
+        // One projection for both readers: a long chat is thousands of items, saved after every burst of pushes (#21189).
+        val lines = ordered.map { it.lineItem() }
+        val turns = chatTurns(lines)
         // The last two turns the user started: a turn a background task's wake opened has no message to start from,
         // and goes with the turn before it (iOS `ChatCache.tail` counts the user's questions the same way).
         val first = turns.filter { it.users.isNotEmpty() }.takeLast(2).firstOrNull()?.users?.firstOrNull()?.item
         var start = first?.let { item -> ordered.indexOfFirst { it.id == item.id }.coerceAtLeast(0) } ?: 0
         // A subagent can hand back after several user turns. Its reports cannot survive restart without the
         // launching call: keep that exchange too, including earlier reports, rather than orphaning the result.
-        val taskCalls = persona.core.domain.lines.TaskIndex.build(ordered.map { it.lineItem() }).calls
+        val taskCalls = persona.core.domain.lines.TaskIndex.build(lines).calls
         val launches = ordered.withIndex().filter { it.value.kind == "tool_use" }
             .mapNotNull { (index, item) -> item.toolUseId?.let { it to index } }.toMap()
         var exchange = 0

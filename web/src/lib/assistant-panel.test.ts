@@ -204,11 +204,20 @@ describe("the setup a Persona chat's next message runs on", () => {
     expect(assistantSetup(chat({ session: undefined }), info)).toEqual({ provider: "relay", model: undefined, effort: "max", source: "pick" });
   });
 
-  it("the pill: the provider's name for people, its list's name for the model (none set: the default entry, else the model it is set up with)", () => {
-    const view = (c: AssistantChat) => assistantPillView(c, assistantSetup(c, info), info, listOf(assistantSetup(c, info).provider));
+  it("the pill: the provider's name for people, its list's name for the model (none set: what the default entry runs, else the model it is set up with)", () => {
+    const view = (c: AssistantChat, launchers = info) => assistantPillView(c, assistantSetup(c, launchers), launchers, listOf(assistantSetup(c, launchers).provider));
     expect(view(chat({ isMain: true }))).toMatchObject({ engine: "claude", provider: "Claude Code", model: "Opus 5.5", effort: "high" });
     expect(view(chat({ session: session({ model_pick: { launcher: "team-api" } }) }))).toMatchObject({ provider: "Team API", model: "sonnet 5.5" });
-    expect(view(chat({ session: session({ model_pick: { launcher: "claude" } }) })).model).toBe("Default (recommended)");
+    // a pick of a launcher's default entry (no model): never "Default (recommended)", but what it runs. On the chat's
+    // default launcher, the model Model settings name there (the hub fills it in); elsewhere, the launcher's own default
+    const pickedDefault = chat({ session: session({ model_pick: { launcher: "claude" } }) });
+    expect(view(pickedDefault, { ...info, def: { provider: "claude", model: "haiku" } }).model).toBe("Haiku 5.5");
+    expect(view(pickedDefault, { ...info, def: { provider: "relay", model: "haiku" } }).model).toBe("Opus 5.5");
+    expect(view(pickedDefault, { ...info, def: { provider: "claude" } }).model).toBe("Opus 5.5");
+    // a default that names its launcher's own model (model_source "launcher") is no model of Model settings' own
+    expect(view(pickedDefault, { ...info, def: { provider: "claude", model: "claude-haiku-5-5", model_source: "launcher" } }).model).toBe("Opus 5.5");
+    // the chat's own default (Main chat's) over the one the launcher list gives
+    expect(view(chat({ isMain: true, def: { provider: "claude", model: "haiku" }, session: session({ model_pick: { launcher: "claude" } }) })).model).toBe("Haiku 5.5");
     expect(view(chat({ session: session({ model_pick: { launcher: "codex", model: "gpt-5.5" } }) }))).toMatchObject({ engine: "codex", model: "GPT-5.5" });
     // A side conversation whose session model carries a gateway route prefix keeps the route on the pill while matching the panel row.
     const gwInfo: AssistantLaunchers = { launchers: [{ name: "gw", source: "persona" }], def: { provider: "claude", model: "opus" }, unavailable: [] };
@@ -258,8 +267,27 @@ describe("the setup a Persona chat's next message runs on", () => {
 describe("the panel's providers", () => {
   it("names the configured default launcher exactly as the hub does, with a readable default model", () => {
     const { providers } = assistantPanel(assistantSetup(chat({ isMain: true }), info), info, listOf);
-    expect(providers.find((p) => p.id === "claude")).toMatchObject({ isDefault: true, defaultModel: "opus 5.5" });
+    expect(providers.find((p) => p.id === "claude")).toMatchObject({ isDefault: true, defaultModel: "Opus 5.5" });
     expect(providers.find((p) => p.id === "relay")?.isDefault).toBe(false);
+  });
+
+  it("Claude Code's default entry names the model a pick of it runs: Model settings' on the chat's default launcher", () => {
+    // Model settings name Haiku on claude: a pick of claude's entry sends no model and the hub runs Haiku
+    const haikuDefault: AssistantLaunchers = { ...info, def: { provider: "claude", model: "haiku", effort: "high" } };
+    const entryOf = (providers: ReturnType<typeof assistantPanel>["providers"], id: string) => providers.find((p) => p.id === id)!.models!.find((m) => m.id === "default")!;
+    const { providers } = assistantPanel(assistantSetup(chat({ isMain: true }), haikuDefault), haikuDefault, listOf);
+    expect(entryOf(providers, "claude")).toMatchObject({ name: t("newagent.follow_row"), description: "Haiku 5.5", runs: "Haiku 5.5", providerDefault: true });
+    expect(providers.find((p) => p.id === "claude")!.defaultModel).toBe("Haiku 5.5");
+    // another launcher follows its own default; one that fixes its own --model names that model
+    expect(entryOf(providers, "relay")).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "sonnet", runs: "sonnet" });
+    // the chat's own default (Main chat's, the supervisor's) over the one the launcher list gives
+    const own = assistantPanel(assistantSetup(chat({ isMain: true }), info), info, listOf, { def: { provider: "claude", model: "haiku" } }).providers;
+    expect(entryOf(own, "claude")).toMatchObject({ name: t("newagent.follow_row"), runs: "Haiku 5.5" });
+    // a default that names no model of its own, or the launcher's own one (model_source "launcher"): the launcher's default
+    for (const def of [{ provider: "claude" }, { provider: "claude", model: "claude-haiku-5-5", model_source: "launcher" }]) {
+      const launcherDefault = assistantPanel(assistantSetup(chat({ isMain: true }), { ...info, def }), { ...info, def }, listOf).providers;
+      expect(entryOf(launcherDefault, "claude")).toMatchObject({ name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", runs: "Opus 5.5" });
+    }
   });
 
   it("what can run Persona chats, each with its list; what can't, off with the hub's reason (not hidden)", () => {
@@ -354,9 +382,11 @@ describe("a gateway provider's folded list (#10365)", () => {
     const rows = sections.flatMap((s) => s.rows);
     expect(rows.map((r) => [r.model.id, r.model.name, r.current])).toEqual([
       ["claude-opus-5-5", "Opus 5.5", true],
-      ["default", "Default (recommended)", false],
+      // Claude Code's own default entry reads as New Agent's Default row, the model it runs on its second line
+      ["default", t("lib-new-agent-panel.follow_launcher"), false],
       ["kiro/claude-opus-5-5", "Opus 5.5 (kiro)", false],
     ]);
+    expect(rows[1].model).toMatchObject({ providerDefault: true, description: "Opus 5.5", runs: "Opus 5.5" });
     expect(assistantPickOf({ provider: "gateway-api", model: "kiro/claude-opus-5-5" }, gateway, state.current)).toEqual({ launcher: "gateway-api", model: "kiro/claude-opus-5-5" });
     expect(assistantPickOf({ provider: "gateway-api", model: "claude-opus-5-5", effort: "medium" }, gateway, state.current)).toBeNull();
   });

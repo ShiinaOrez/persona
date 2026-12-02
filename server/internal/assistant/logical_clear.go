@@ -373,7 +373,11 @@ func directionClearContext(ctx context.Context, st logicalConversationStore, c *
 		return ctx, nil
 	}
 	handoff, err := conversationInputHandoff(ctx, switches, c, a.ID)
-	if err != nil || string(handoff) != directionClearHandoff {
+	if err != nil || len(handoff) == 0 {
+		return ctx, err
+	}
+	var h segmentHandoff
+	if err := json.Unmarshal(handoff, &h); err != nil || !h.Clear {
 		return ctx, err
 	}
 	return context.WithValue(ctx, directionClearFirstTurnKey{}, true), nil

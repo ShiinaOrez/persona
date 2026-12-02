@@ -68,10 +68,29 @@ func (s *Service) escalateStaleSupervisorRelays(ctx context.Context, now time.Ti
 	for _, c := range list {
 		listed[c.SessionID] = true
 	}
+	primaryCanon := s.canonical(here.MachineID)
+	unknownMachine := map[string]bool{}
+	for _, mid := range s.assistantMachines(ctx, here) {
+		canon := s.canonical(mid)
+		if canon == "" || canon == primaryCanon {
+			continue
+		}
+		extra, err := s.sessions(ctx, mid)
+		if err != nil {
+			unknownMachine[canon] = true
+			continue
+		}
+		for _, c := range extra {
+			listed[c.SessionID] = true
+		}
+	}
 	changed := false
 	for _, candidate := range stale {
 		if listed[candidate.to] {
 			continue // idle, working, starting and background-work conversations all remain reachable
+		}
+		if m := s.directionMachine(ctx, here, candidate.to); unknownMachine[s.canonical(m)] {
+			continue // unknown inventory on the supervisor's own computer is not proof it disappeared
 		}
 		to := candidate.to
 		_, _, keep := s.recheckQueuedDigestAt(ctx, to, candidate.msg, true, func(g superviseSignal) (superviseSignal, bool) {
@@ -89,7 +108,12 @@ func (s *Service) escalateStaleSupervisorRelays(ctx context.Context, now time.Ti
 		changed = changed || !keep
 	}
 	if changed {
-		// A missing source has no list event of its own. Deliver to main (or a newly assigned recipient) from this list.
-		s.drainRelays(here.MachineID, list)
+		// A missing source has no list event of its own. Deliver to main (or a newly assigned recipient) from its list.
+		mainMachine := here.mainRouteMachine()
+		if s.sameMachine(mainMachine, here.MachineID) {
+			s.drainRelays(here.MachineID, list)
+		} else if mainList, err := s.sessions(ctx, mainMachine); err == nil {
+			s.drainRelays(mainMachine, mainList)
+		}
 	}
 }

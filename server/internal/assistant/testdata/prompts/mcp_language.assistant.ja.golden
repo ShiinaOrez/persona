@@ -2636,7 +2636,7 @@
   },
   {
     "name": "conversations_switch",
-    "description": "Preview switches. `fresh_segment` makes a clean same-execution segment when idle; non-idle refuses `busy`. Ordinary busy chats wait. Returns batch/restore IDs.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Preview switches. `fresh_segment` needs idle (else `busy`); busy chats wait. Returns batch/restore IDs.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2650,6 +2650,9 @@
           "uniqueItems": true
         },
         "machine_id": {
+          "type": "string"
+        },
+        "target_machine_id": {
           "type": "string"
         },
         "runtime": {
@@ -2818,7 +2821,7 @@
   },
   {
     "name": "conversation_new",
-    "description": "Open a chat the owner requested. Returns its ID and preset configuration. It reports via conversation_send; failure or silence leaves one notice. Respect read-only refusals.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Open a requested chat. Returns its ID and preset. It reports via conversation_send; failure or silence leaves one notice. Respect read-only refusals.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -2829,20 +2832,24 @@
           "type": "string",
           "description": "Self-contained first message"
         },
+        "machine_id": {
+          "type": "string",
+          "description": "Target computer"
+        },
         "tags": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Only if asked; up to 10 tags, 32 characters each"
+          "description": "Only if asked; max 10 tags, 32 chars each"
         },
         "tier": {
           "type": "string",
-          "description": "Active profile preset or old name; unknown/assistant-incompatible: refused"
+          "description": "Active preset or old name; unknown/incompatible refused"
         },
         "pin": {
           "type": "boolean",
-          "description": "Ask for approval to pin after the first turn"
+          "description": "Ask to pin after first turn"
         },
         "quote": {
           "type": "string",

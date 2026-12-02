@@ -622,7 +622,7 @@ func TestLogicalPreparationRecoversTheDurablePositiveReceipt(t *testing.T) {
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "recover", json.RawMessage(`{"summary":"saved summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if won, err := d.ClaimConversationPreparation(ctx, "server", "side-chat", "recover"); err != nil || !won {
+	if won, err := d.ClaimConversationPreparation(ctx, "server", "side-chat", "recover", ""); err != nil || !won {
 		t.Fatalf("claim: %v %v", won, err)
 	}
 	if err := d.RecordConversationPreparedCandidate(ctx, db.ConversationPreparedCandidate{MachineID: "server", SessionID: "recovered-target", LogicalMachine: "server", LogicalSession: "side-chat", OperationID: "recover"}); err != nil {

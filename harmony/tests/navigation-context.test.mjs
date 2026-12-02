@@ -343,7 +343,7 @@ test('peer icons retain native selection and independent accessible names withou
  assert.match(title,/CapsuleSegmentButtonV2/);
  for(const peer of ['persona','agents'])assert.ok(title.includes('symbol: Symbols.'+peer+", accessibilityText: tr('"+peer+"')"));
  assert.match(title,/\$selectedIndex: \(index: number\) => this\.selectPeer\(index\)/);
- assert.match(title,/itemMinHeight: LengthMetrics\.vp\(Tokens\.touch\)/);
+ assert.match(title,/itemMinHeight: LengthMetrics\.vp\(38\),\s*buttonMinHeight: LengthMetrics\.vp\(38\)/);
  assert.ok(Tokens.headerPeerIcons>=Tokens.touch*2);
  assert.doesNotMatch(title,/Select\(/);
 });

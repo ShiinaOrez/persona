@@ -113,7 +113,7 @@ trap cleanup EXIT
 ci_run 'Postgres 18 fixture' 180 docker run --detach --name "$container" \
   -e POSTGRES_USER=persona -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=persona_test \
   -p 127.0.0.1::5432 postgres:18-alpine \
-  -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+  -c max_connections=500 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 ci_run 'Postgres readiness' 90 python3 scripts/ci/postgres.py "$container" "$fixture/database.json"
 if [ "$lane" = all ] || [ "$lane" = node ] || [ "$lane" = core-node ]; then
   # The real-browser package has its own hosted runner, without build or other-package contention.

@@ -145,7 +145,7 @@ beforeEach(async () => {
     });
     if (url.endsWith("/sessions")) return json({ session: { machine_id: call.body!.machine_id, session_id: "synthetic-started", title: "Synthetic started", status: "idle" } });
     if (url.includes("/files?")) return json({ path: call.file?.type === "image/gif" ? "/uploads/recording.gif" : "/uploads/submitted.txt" });
-    if (url.endsWith("/workspaces")) return json({ workspaces: catalogRows });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: catalogRows });
     return json({});
   }));
   host = document.createElement("div"); document.body.append(host);

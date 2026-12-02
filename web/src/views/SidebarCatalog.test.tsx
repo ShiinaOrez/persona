@@ -198,7 +198,7 @@ describe("By repo catalog integration", () => {
     const oldRead = new Promise<Response>((done) => { complete = done; });
     const original = request.getMockImplementation()! as (url: string) => Promise<Response>;
     let reads = 0;
-    request.mockImplementation((url: string) => String(url).endsWith("/workspaces") && ++reads === 1 ? oldRead : original(url));
+    request.mockImplementation((url: string) => new URL(String(url), "http://fixture").pathname.endsWith("/workspaces") && ++reads === 1 ? oldRead : original(url));
     await render();
     inventory = [workspace("replacement", { pinned_at: "2026-11-16T10:00:00Z" })];
     act(() => setToken("catalog-fixture-next")); await flush();

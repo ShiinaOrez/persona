@@ -1,3 +1,4 @@
+import { i18n, intl } from '@kit.LocalizationKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   clipMarkdownPreview,
@@ -81,7 +82,8 @@ export struct StarredMessagesSheet {
     const ms = Date.parse(raw);
     if (!Number.isFinite(ms)) return raw;
     try {
-      return new Date(ms).toLocaleString();
+      const locale = this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language;
+      return new intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms));
     } catch (_) {
       return raw;
     }
@@ -230,10 +232,10 @@ export struct StarredMessagesSheet {
         Text(star.title || tr('conversation'))
           .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('cardTitle'))
-          .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+          .maxFontScale(1.80)
           .fontWeight(600)
           .fontColor(Colors.ink)
-          .maxLines(1)
+          .maxLines(this.env.fontScale >= 1.75 ? 2 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         PersonaStatusPill({
@@ -259,7 +261,8 @@ export struct StarredMessagesSheet {
         MarkdownText({
           text: this.displayText(star),
           chatReply: true,
-          compactHeadings: true
+          compactHeadings: true,
+          maxReadingScale: 1.85
         })
       }
       .width('100%')

@@ -12,7 +12,6 @@ import { useExecutionCatalog } from "../execution/hooks";
 import { DiscoveredToolsCard } from "./DiscoveredToolsCard";
 import { ExecutionChannelsCard } from "./ExecutionChannelsCard";
 import { ModelConfiguration } from "./ModelConfiguration";
-import { ModelGroups } from "./ModelGroups";
 import { availableModelsPages, shownModelsPage, type ModelsPage } from "./models-pages";
 import { RuntimesCard } from "./RuntimesCard";
 
@@ -75,8 +74,6 @@ export function ModelsSettings({ requested, onPage, manager, providers, purpose,
         return <>
           <section id="settings-providers" className="scroll-mt-4">{providers}</section>
           <section id="settings-execution-channels" className="scroll-mt-4"><ExecutionChannelsCard /></section>
-          {/* how the model picker groups these providers' models: an advanced item, folded (principle 2) */}
-          <section id="settings-model-groups" className="scroll-mt-4"><ModelGroups /></section>
         </>;
       case "computers":
         return <>

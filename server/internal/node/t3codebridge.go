@@ -40,6 +40,8 @@ import (
 //     ceiling (approval-required), which would refuse sends to threads in the default full-access mode.
 //   - A start with no first message opens a session that waits for one: that message starts the thread, which goes on
 //     under the same session id (t3codebridge_waiting.go).
+//   - A new thread runs with the provider and model the bridge picks from the start's launcher and model and what T3
+//     Code offers, not only its project's default model, which a project may not have (t3codebridge_models.go).
 //   - A message with pictures goes through T3 Code's MCP attachment tools instead, sent with a full-access session the
 //     bridge signs in for that message and revokes after (t3codebridge_pictures.go).
 //
@@ -378,6 +380,9 @@ type t3codeProject struct {
 	ID            string `json:"id"`
 	Title         string `json:"title"`
 	WorkspaceRoot string `json:"workspaceRoot"`
+	// DefaultModelSelection is the model a thread started in it runs with when its start names none; nil when the
+	// project has none (t3codebridge_models.go).
+	DefaultModelSelection *t3codeModelSelection `json:"defaultModelSelection"`
 }
 
 // t3codeThreadListed is a thread as t3_thread_list answers it (OrchestratorMcpThreadListItem, the fields the bridge

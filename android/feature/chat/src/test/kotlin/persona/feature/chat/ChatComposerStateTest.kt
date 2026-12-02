@@ -133,6 +133,21 @@ class ChatComposerStateTest {
         assertEquals(sent, restored.message())
     }
 
+    @Test fun queuedPhotosRestoreRemotePathsAsUploadedAttachments() {
+        val paths = listOf("/tmp/first.jpg", """C:\Temp\second.jpg""", "E:/uploads/third.jpg",
+            """\\server\share\fourth.jpg""", "~/fifth.jpg", """~\sixth.jpg""")
+        val invalid = listOf("photo.jpg", "C:relative.jpg", """\\server""", "C:/bad\rphoto.jpg", "C:/bad\u0000photo.jpg")
+        val body = (paths + "path: ${paths[1]}" + invalid).joinToString("\r\n")
+        val queued = "Please look at the photos\r\n<attached_images>\r\n$body\r\n</attached_images>"
+        val restored = ChatComposerState().apply { restoreQueued(queued) }
+        assertEquals(paths, restored.attachments.map { it.path })
+        assertEquals(listOf("first.jpg", "second.jpg", "third.jpg", "fourth.jpg", "fifth.jpg", "sixth.jpg"),
+            restored.attachments.map { it.name })
+        assertTrue(restored.attachments.all { it.uploadState == DraftUploadState.Uploaded })
+        assertEquals("", restored.value.text)
+        assertEquals(paths.size, composerPhotoCount(queued))
+    }
+
     @Test fun fileTagsRoundTripThroughEditQueuedTakeBackAndStoredDrafts() {
         val file = ComposerAttachment("file", "a & b.txt", "content://example.com/file", false,
             "/up/a & b.txt", size = 86, uploadState = DraftUploadState.Uploaded)

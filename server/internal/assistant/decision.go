@@ -405,9 +405,11 @@ func (s *Service) decisionBackground(ctx context.Context, t Todo) (*askFrom, str
 	here := s.settings(ctx)
 	if t.Origin != "" && t.Origin == here.Main {
 		from.Main = true
-	} else if c, ok := s.session(ctx, here.MachineID, t.Origin); ok && t.Origin != "" {
-		if name := conversationName(c, ""); name != "" && strings.TrimSpace(c.Title) == name {
-			from.Title = clip(oneLine(name), 60)
+	} else if t.Origin != "" {
+		if c, ok := s.session(ctx, s.directionMachine(ctx, here, t.Origin), t.Origin); ok {
+			if name := conversationName(c, ""); name != "" && strings.TrimSpace(c.Title) == name {
+				from.Title = clip(oneLine(name), 60)
+			}
 		}
 	}
 	// The task's brief (task_brief.go) froze the owner's message that led to the work when it was handed out: that is

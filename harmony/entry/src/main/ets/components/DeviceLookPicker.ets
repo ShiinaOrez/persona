@@ -3,7 +3,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { DeviceLook, DeviceLookAvatar } from '../models/DeviceLook';
 import { Colors } from '../design/Colors';
 import { ButtonStyles, SelectStyles } from '../design/Controls';
-import { PhoneStyle } from '../design/PhoneStyle';
+import { PhoneSectionTitle, PhoneStyle } from '../design/PhoneStyle';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -33,12 +33,7 @@ export struct DeviceLookPicker {
     }
   }
   @Builder avatarHeader() {
-    Text(tr('device_look_avatar_heading'))
-      .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-      .minFontScale(Tokens.typeMinScale('secondary'))
-      .maxFontScale(Tokens.typeMaxScale('secondary'))
-      .fontWeight(FontWeight.Medium).fontColor(Colors.secondary)
-      .padding({ left: 6, right: 6, top: 14, bottom: 7 }).width('100%')
+    PhoneSectionTitle({ text: tr('device_look_avatar_heading') })
   }
   @Builder avatarImage(avatar: DeviceLookAvatar) {
     Image(avatar.isBuiltin() ? $r('app.media.foreground') : avatar.imageUri()).sourceSize({ width: 256, height: 256 })
@@ -79,7 +74,7 @@ export struct DeviceLookPicker {
                 .fontColor(Colors.ink).flexShrink(0).constraintSize({ maxWidth: '100%' })
               Select(this.accentChoices()).attributeModifier(SelectStyles.inline).selected(this.accentIndex()).value(this.accentLabel(this.model.accentId)).enabled(this.active && this.model.ready)
                 .onSelect((index: number) => { const id = this.model.accentOptions()[index]; if (this.active && id) { Haptics.selection(); this.onAccentSelected(id); } })
-                .constraintSize({ minHeight: Tokens.touch, maxWidth: '100%' }).id('device-look-accent')
+                .constraintSize({ maxWidth: '100%' }).id('device-look-accent')
             }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.gap, bottom: Tokens.gap })
           }
         }

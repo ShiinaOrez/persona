@@ -1020,7 +1020,10 @@ subscribe loads the agent (`awaitWatch`): the first items event ends the wait, t
 not, and 45 s with neither (the web's read time, past the hub's own limits for a backlog) says the chat could not sync; a
 catch-up the runtime refuses alike meanwhile says nothing. Tests `ChatNotLoadedOpenTest`; shots `PaseoNotLoadedShotsTest`
 (`build/paseo-not-loaded-shots/`). Four other idle chat entries retain warm navigation, keeping the most recently closed;
-active observers remain protected. The continuity reducer reuses its sorted item list until the
+active observers remain protected. An entry no page observes (lingering after its close, awaiting a sent message's
+transcript, or idle) keeps only its newest 500 items (`HubChatRepository` `unobservedItems`, `ContinuityReducer.trimOlder`,
+#21189): the cut never splits a seq or a fold, coverage and history stay, `hasMore` turns true so paging back reads the rest,
+and it waits while an older page or a fold's range is on its way. The continuity reducer reuses its sorted item list until the
 transcript changes; duration metadata and realtime display rows also reuse unchanged inputs instead of rebuilding per
 session-list event. Item aliases and live overlays invalidate the display projection whenever they change.
 

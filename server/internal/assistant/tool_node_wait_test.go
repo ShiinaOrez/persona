@@ -45,18 +45,20 @@ func connectedSilentNode(t *testing.T) *rpc.Peer {
 // agent_read, agent_send and agent_interrupt to a computer whose node stays connected but never answers come back
 // within their bound with an error that names the computer and its last report, instead of holding the turn.
 func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
-	old := toolNodeWait
-	toolNodeWait = map[string]time.Duration{DeviceSessionItems: 200 * time.Millisecond, DeviceSessionSend: 200 * time.Millisecond,
-		"session.interrupt": 200 * time.Millisecond}
-	t.Cleanup(func() { toolNodeWait = old })
-
-	s, f := newQuietService(t)
+	f := newFakeHub()
+	f.sessions["box"] = nil
+	f.settings = &Settings{Timezone: "Asia/Shanghai"}
+	h := &silentNodeHub{fakeHub: f, peer: connectedSilentNode(t),
+		silent: map[string]bool{DeviceSessionItems: true, DeviceSessionSend: true, "session.interrupt": true}}
+	s := newQuietServiceOnHub(t, f, nil, shortSuperviseTimings, Options{Hub: h})
+	s.toolNodeWait = map[string]time.Duration{
+		DeviceSessionItems:  200 * time.Millisecond,
+		DeviceSessionSend:   200 * time.Millisecond,
+		"session.interrupt": 200 * time.Millisecond,
+	}
 	const sid = "ebcd53b3aa"
 	f.setSessions("mini", proto.Session{SessionID: sid, MachineID: "mini", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	h := &silentNodeHub{fakeHub: f, peer: connectedSilentNode(t),
-		silent: map[string]bool{DeviceSessionItems: true, DeviceSessionSend: true, "session.interrupt": true}}
-	s.hub = h
 
 	for _, tc := range []struct {
 		tool string
@@ -93,12 +95,11 @@ func TestToolNodeCallsToASilentNodeEnd(t *testing.T) {
 
 // The error says when the computer's node last reported, as the resource sample has it.
 func TestNodeSilentErrorSaysTheLastReport(t *testing.T) {
-	s, _ := newQuietService(t)
 	d := &resourceDevs{fleetDevs: newFleetDevs(), samples: map[string]*proto.MetricSample{
 		"mini": {T: time.Now().Add(-27 * time.Minute).Unix()},
 	}}
 	d.add("mini", "Mac mini")
-	s.devs = d
+	s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: d})
 	err := s.nodeSilent("mini", DeviceSessionItems, context.DeadlineExceeded)
 	if got := err.Error(); !strings.Contains(got, "the node on Mac mini did not answer within 20s") || !strings.Contains(got, "last report was 27 min ago") {
 		t.Fatalf("error: %q", got)

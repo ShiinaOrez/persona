@@ -56,5 +56,15 @@
   "meeting_document": "資料だけ",
   "meeting_skip": "今週はスキップ",
   "meeting_document_lead": "今週は資料だけにしました。気が変わったら時間を選んでください：",
-  "meeting_skipped_lead": "今週はミーティングなし。気が変わったら時間を選んでください："
+  "meeting_skipped_lead": "今週はミーティングなし。気が変わったら時間を選んでください：",
+  "meeting_call_ringing": "Persona が今、電話をかけています。",
+  "meeting_call_answered": "Persona と通話中です。",
+  "meeting_call_missed": "{time} の Persona からの電話に出られませんでした。今すぐかけてもらうか、別の時間を選べます。",
+  "meeting_call_ended": "ミーティングは {time} に行いました。",
+  "meeting_call_now": "今すぐ電話して",
+  "call_group": "レビューミーティング",
+  "call_label": "ミーティングの時間になったら",
+  "call_ring": "Persona から電話",
+  "call_notify": "通知のみ",
+  "call_hint": "予約した時間に Persona が一度電話します。出られなかったときは通知でお知らせします。おやすみ時間中は通知だけになります。"
 }

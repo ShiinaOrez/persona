@@ -74,7 +74,7 @@ beforeEach(() => {
     const url = String(input);
     asked.push(url);
     if (url.includes("/execution/catalog")) return json(null);
-    if (url.endsWith("/workspaces")) return json({ workspaces: [] });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: [] });
     if (url.includes("/model-config/purposes/")) return json(PURPOSE);
     const list = /\/machines\/[^/]+\/launchers\/([^/?]+)\/models/.exec(url);
     if (list) return json(LISTS[decodeURIComponent(list[1])] ?? { models: [] });

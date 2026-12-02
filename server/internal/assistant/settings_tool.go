@@ -418,6 +418,14 @@ func (s *Service) allOwnSettings() []ownSetting {
 			Value: "guided or model_led"},
 			get: func(ctx context.Context) (string, error) { return orchestrationPolicyOf(s.settings(ctx)), nil },
 			set: s.setOrchestrationPolicy},
+		s.supervisionPromptSetting(leaderAcceptancePromptKey, "Lead acceptance guidance",
+			"how direction leads divide verification work in guided supervision; acceptance and delivery requirements still apply",
+			"assistant-settings_tool.effect_leader_acceptance_prompt", getSet,
+			func(v *Settings) *string { return &v.LeaderAcceptancePrompt }),
+		s.supervisionPromptSetting(autoReviewFocusPromptKey, "Automatic code review focus",
+			"what automatic code reviewers should pay extra attention to when reviewing the task's changes",
+			"assistant-settings_tool.effect_auto_review_focus_prompt", getSet,
+			func(v *Settings) *string { return &v.AutoReviewFocusPrompt }),
 		{Setting: Setting{Key: maxReworkRoundsKey, Title: "Maximum rework rounds", Actions: getSet,
 			About: "how many consecutive stalled or low-ROI rework rounds a task may take before escalating to needs_user, " +
 				"and the round at which model_led begins adding rework ROI reminders. 2 by default; always capped at 10 (the " +
@@ -1189,6 +1197,8 @@ var settingTitles = map[string]string{modulesKey: "title_modules", standingAutho
 	"assistant.idle_release_minutes":      "title_idle_release_minutes",
 	readonlyModeKey:                       "title_readonly_mode",
 	orchestrationPolicyKey:                "title_orchestration_policy",
+	leaderAcceptancePromptKey:             "title_leader_acceptance_prompt",
+	autoReviewFocusPromptKey:              "title_auto_review_focus_prompt",
 	maxReworkRoundsKey:                    "title_max_rework_rounds",
 	"assistant.task_workspace_preference": "title_task_workspace_preference",
 	"assistant.start_requested_tasks":     "title_start_requested_tasks", "assistant.launcher": "title_launcher", "assistant.limit_fallbacks": "title_limit_fallbacks", "assistant.rulebooks": "title_rulebooks",

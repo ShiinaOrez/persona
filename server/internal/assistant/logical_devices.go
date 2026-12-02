@@ -48,7 +48,8 @@ type logicalSwitchStore interface {
 	PutConversationHandoff(context.Context, string, string, string, json.RawMessage) error
 	ConversationPreparation(context.Context, string, string, string) (json.RawMessage, bool, error)
 	ConversationPendingHandoff(context.Context, string, string, string) (json.RawMessage, error)
-	ClaimConversationPreparation(context.Context, string, string, string) (bool, error)
+	ClearConversationPreparedSupervision(context.Context, string, string, string) error
+	ClaimConversationPreparation(context.Context, string, string, string, string) (bool, error)
 	ConversationPreparedSession(context.Context, string, string, string, string, int64) (string, error)
 	ResolveConversationPreparation(context.Context, string, string, string, string, string) error
 	ConversationUnresolvedInput(context.Context, string, string) (*db.ConversationInput, error)

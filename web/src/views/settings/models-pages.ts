@@ -29,7 +29,6 @@ const CORE_PAGE_OF_ANCHOR: Record<string, CoreModelsPage> = {
   "settings-providers": "connections",
   "settings-execution-channels": "connections",
   "execution-channels": "connections",
-  "settings-model-groups": "connections",
   "settings-runtimes": "computers",
   "settings-discovered-tools": "computers",
   "discovered-tools": "computers",

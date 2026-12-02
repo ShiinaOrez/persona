@@ -125,6 +125,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const picked = online.find((m) => m.id === mid);
   const windowsMachine = picked?.os?.toLowerCase() === "windows";
   const [cwd, setCwd] = useState("");
+  const [resolvedFolder, setResolvedFolder] = useState<{ key: string; path: string } | null>(null);
   // The folder was picked in this opening (typed, a row, a card, a page's own), not filled in from the last start: a start
   // in a desktop app with none is a temporary session (lib/desktop-start.ts, #5480), as on iOS.
   const [cwdPicked, setCwdPicked] = useState(false);
@@ -855,6 +856,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const browseStart = desktopStart ? desktopProjects : "";
   const following = browse || desktopScratch ? null : typedFolder(follow.text);
   const listing = browse || following?.path || browseStart;
+  const folderRequestKey = JSON.stringify([mid, listing, manager, credential]);
   // where to look when that is no folder: for a typed path, beside its last part; for one filled in (a folder since
   // removed), where browsing starts
   const near = following && (follow.typed ? following.near : { path: browseStart, prefix: "" });
@@ -910,6 +912,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         if (controller.signal.aborted) return;
         setDirs(dirs);
         setDirsPrefix(prefix);
+        setResolvedFolder(prefix ? null : { key: folderRequestKey, path: dirs.path });
       })
       .catch((error) => {
         if (controller.signal.aborted || isAbort(error)) return;
@@ -1052,8 +1055,18 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     firstMessage.current?.focus({ preventScroll: true });
   };
 
+  // A label or remembered relative string is never a launch directory. Tilde
+  // input is usable only after the matching directory request resolves it.
+  const launchDirectory = directoryKey(cwd.trim()) !== null ? cwd.trim()
+    : !loadingDirs && !dirsPrefix && following?.path === cwd.trim() && listing === cwd.trim()
+      && resolvedFolder?.key === folderRequestKey
+      && directoryKey(resolvedFolder.path) !== null ? resolvedFolder.path : "";
+  const directoryBlocked = !desktopScratch && !launchDirectory;
+  const catalogFailed = catalog.owner === credential && catalog.manager === manager
+    && (catalog.failedMachines === null || catalog.failedMachines?.includes(mid));
+
   const start = () => {
-    if (!open || submitted.current || loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || !workspaceCurrent || !online.some((m) => m.id === mid) || !(cwd.trim() || desktopScratch) || (needsFirst && !prompt.trim() && !projectDocument)) return;
+    if (directoryBlocked || !open || submitted.current || loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || !workspaceCurrent || !online.some((m) => m.id === mid) || !(cwd.trim() || desktopScratch) || (needsFirst && !prompt.trim() && !projectDocument)) return;
     if (documentBlocked || (projectDocument && (projectDocument.owner !== credentialOwner()
       || projectDocument.manager !== (getState().machines.find((m) => m.id === mid)?.manager || defaultManager())))) return;
     // Read ownership at admission too: credential/store changes can precede React's next render.
@@ -1074,7 +1087,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       && getState().machines.some((m) => m.id === mid && m.online)
       && manager === (getState().machines.find((m) => m.id === mid)?.manager || defaultManager());
     // a temporary session keeps the last folder for the next start; its folder is the computer's to pick (#5480)
-    const dir = desktopScratch ? "" : cwd.trim();
+    const dir = desktopScratch ? "" : launchDirectory;
     if (dir) localStorage.setItem(`new.cwd.${mid}`, dir);
     if (launcher && !unified) localStorage.setItem(`new.launcher.${mid}`, launcher);
     // a Codex keeps its own modes; the choice stays for this computer's next Claude Code. A launcher that lists its own
@@ -1147,7 +1160,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       // (lib/compare-runner.ts); the task stays in this tab for a run's retry, so the draft goes now
       if (runCount > 1) {
         const hint = agentNameHint(prompt, cwd);
-        const id = startCompare({ mid, cwd: cwd.trim(), nameHint: hint, branch: wtBranch.trim() || agentBranch(hint), count: runCount, spec: target,
+        const id = startCompare({ mid, cwd: dir, nameHint: hint, branch: wtBranch.trim() || agentBranch(hint), count: runCount, spec: target,
           intoWorkspace: enginePicked, text: snapshot.text, attachments: snapshot.attachments });
         rememberSetup({ ...setup, at: setupTime() });
         releaseAttachments(attachmentsRef.current);
@@ -1161,7 +1174,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       }
       setWtBusy(true);
       setWtError("");
-      void addAgentWorktree(mid, cwd.trim(), agentNameHint(prompt, cwd), wtBranch, { signal: controller.signal, token, tokenOwner: owner }, opensIn)
+      void addAgentWorktree(mid, dir, agentNameHint(prompt, cwd), wtBranch, { signal: controller.signal, token, tokenOwner: owner }, opensIn)
         .then(
           (wt) => launch(wt.path, enginePicked ? wt.workspace_id || undefined : undefined),
           (e) => {
@@ -1178,7 +1191,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         });
       return;
     }
-    launch(workspace ? workspace.cwd : dir, workspace?.workspaceId);
+    launch(dir, workspace?.workspaceId);
   };
 
   if (none)
@@ -1255,7 +1268,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             <Button tone="quiet" onClick={dismiss}>
               {t("common.cancel")}
             </Button>
-            <Button tone="primary" busy={wtBusy} disabled={loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || execBlocked || !workspaceCurrent || !targetOnline || !(cwd.trim() || desktopScratch) || Boolean(documentBlocked) || (needsFirst && !prompt.trim() && !projectDocument)} onClick={start}>
+            <Button tone="primary" busy={wtBusy} disabled={directoryBlocked || loadingModels || presetUnavailable || presetNeedsModels || presetCatalogFailed || startOrchProblem || execBlocked || !workspaceCurrent || !targetOnline || !(cwd.trim() || desktopScratch) || Boolean(documentBlocked) || (needsFirst && !prompt.trim() && !projectDocument)} onClick={start}>
               {runCount > 1 ? t("newagent.start_runs", { count: runCount }) : t("newagent.start")}
             </Button>
           </>
@@ -1466,6 +1479,9 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             </div>
           </Field>
 
+          {catalogFailed && <p role="alert" className="text-submeta text-red">{t("newagent.workspace_load_failed")}</p>}
+          {directoryBlocked && cwd.trim() && <p role="alert" className="text-submeta text-red">{t("newagent.folder_absolute_required")}</p>}
+          {directoryBlocked && cwd.trim() && <Button tone="quiet" onClick={() => { if (advancedOptions.current) advancedOptions.current.open = true; }}>{t("newagent-workspace.choose_folder")}</Button>}
           <details ref={advancedOptions} data-testid="new-agent-advanced" className="group rounded-card bg-inset shadow-hairline">
             <summary aria-controls="new-agent-advanced-content" className="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 pointer-coarse:min-h-11">
               <span className="min-w-0 flex-1">

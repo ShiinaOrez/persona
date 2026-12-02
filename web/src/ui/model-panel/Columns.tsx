@@ -38,7 +38,8 @@ export function LevelColumn({ row, disabled, onLevel, all }: {
     <div role="group" aria-label={t("ui-modelpanel.effort")} data-panel-levels className="flex w-[156px] shrink-0 flex-col gap-px overflow-y-auto overscroll-contain border-l border-line p-1.5">
       <div className="flex min-w-0 items-baseline gap-2 px-2.5 pt-1 pb-1.5 text-submeta text-ink-3">
         <span className="shrink-0">{t("ui-modelpanel.effort")}</span>
-        {model && <span className="ml-auto min-w-0 truncate">{model.name}</span>}
+        {/* a provider's Default row: the model it runs, as the default view's Auto line says it */}
+        {model && <span className="ml-auto min-w-0 truncate">{model.runs || model.name}</span>}
       </div>
       {model && levels.length > 0 &&
         levels.map((e) => {

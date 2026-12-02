@@ -1232,7 +1232,7 @@ func TestReadOnlyRevokeSingleAllAndSwitchCircuitBreaker(t *testing.T) {
 	if rec := doReadOnlyReq(t, mux, http.MethodGet, "/api/v1/machines", ro4.Token, "", "127.0.0.1:44000", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("ro4 before switch-off: %d", rec.Code)
 	}
-	h.cfg.Security.AllowReadOnlySessions = false
+	h.setAllowReadOnlySessions(false)
 	rec = doReadOnlyReq(t, mux, http.MethodGet, "/api/v1/machines", ro4.Token, "", "127.0.0.1:44000", nil, nil)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "readonly_sessions_disabled") {
 		t.Fatalf("ro4 HTTP after switch-off: got %d %s, want 403 readonly_sessions_disabled", rec.Code, rec.Body.String())
@@ -1240,10 +1240,10 @@ func TestReadOnlyRevokeSingleAllAndSwitchCircuitBreaker(t *testing.T) {
 	waitWSClosed(c4, wsCloseReadOnlyExpired)
 
 	// 4. Switch-off also disconnects a live idle readonly WS when an outbound broadcast arrives, even without HTTP traffic.
-	h.cfg.Security.AllowReadOnlySessions = true
+	h.setAllowReadOnlySessions(true)
 	ro5 := mintReadOnlySession(t, mux, h.cfg.Token, `{"label":"ro5"}`)
 	c5 := dialRO(ro5.Token)
-	h.cfg.Security.AllowReadOnlySessions = false
+	h.setAllowReadOnlySessions(false)
 	h.broadcastMachines()
 	waitWSClosed(c5, wsCloseReadOnlyExpired)
 }

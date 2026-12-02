@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -209,7 +210,7 @@ func (s *Service) archiveRoutes() {
 				apierr.Write(w, http.StatusBadRequest, errors.New("invalid conversation id"))
 				return
 			}
-			machine := s.settings(r.Context()).MachineID
+			machine := s.directionMachine(r.Context(), s.settings(r.Context()), id)
 			if _, err := s.setArchived(r.Context(), machine, id, op.on, titleByUser); err != nil {
 				status := http.StatusInternalServerError
 				if errors.Is(err, errArchiveMain) || errors.Is(err, errArchiveBackground) {
@@ -1165,7 +1166,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	if msg.standalonePermission() {
 		cfg := s.settings(ctx)
 		ix, pending := s.pendingStandalonePermission(to, msg, time.Now())
-		if !pending || s.canonical(cfg.MachineID) != s.canonical(machine) || s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+		if !pending || s.canonical(s.directionMachine(ctx, cfg, to)) != s.canonical(machine) || s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
 			return superviseRoundReply{}, false, errStandalonePermissionStale
 		}
 		ctx = context.WithValue(ctx, routedWakeKey{}, routedWake{To: to, Card: msg.Card, At: msg.At, Routed: msg.CardRouted})
@@ -1656,10 +1657,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					// matching askTarget and relayRefused. When the main conversation itself is gone (or unset), drop it.
 					here := s.settings(context.Background())
 					if here.Main != "" && here.Main != id && s.moveRelay(here.Main, msg) {
+						mainMachine := here.mainRouteMachine()
 						then = func(ctx context.Context) {
 							s.publish(ctx)
-							if c, ok := s.session(ctx, here.MachineID, here.Main); ok && c.Status != proto.StatusWorking && !c.Starting {
-								s.drainRelays(here.MachineID, []proto.Session{c})
+							if c, ok := s.session(ctx, mainMachine, here.Main); ok && c.Status != proto.StatusWorking && !c.Starting {
+								s.drainRelays(mainMachine, []proto.Session{c})
 							}
 						}
 					}
@@ -1799,11 +1801,38 @@ func (s *Service) assistantConversation(ctx context.Context, id string) (proto.S
 // spaceConversation is assistantConversation among the conversations of one space only (in == nil: any): a
 // conversation's tools reach only the conversations of its own space (docs/assistant/health.md "How directories and memory are isolated").
 func (s *Service) spaceConversation(ctx context.Context, id string, in *string) (proto.Session, error) {
-	return s.spaceConversationOnMachine(ctx, s.settings(ctx).MachineID, id, in)
+	cfg := s.settings(ctx)
+	machines := []string{cfg.MachineID}
+	if in == nil || *in == "" {
+		seen := map[string]bool{s.canonical(cfg.MachineID): true}
+		addMachine := func(m string) {
+			if m == "" {
+				return
+			}
+			if canon := s.canonical(m); !seen[canon] {
+				seen[canon] = true
+				machines = append(machines, m)
+			}
+		}
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			addMachine(s.directionMachine(ctx, cfg, trimmed))
+		}
+		for _, m := range s.assistantMachines(ctx, cfg) {
+			addMachine(m)
+		}
+	}
+	return s.spaceConversationOnMachines(ctx, machines, id, in)
 }
 
 func (s *Service) spaceConversationOnMachine(ctx context.Context, machine, id string, in *string) (proto.Session, error) {
-	list, err := s.sessions(ctx, machine)
+	return s.spaceConversationOnMachines(ctx, []string{machine}, id, in)
+}
+
+func (s *Service) spaceConversationOnMachines(ctx context.Context, machines []string, id string, in *string) (proto.Session, error) {
+	if len(machines) == 0 {
+		return proto.Session{}, errors.New("the assistant's machine is not configured")
+	}
+	primary, err := s.sessions(ctx, machines[0])
 	if errors.Is(err, ErrNoDevice) {
 		return proto.Session{}, errors.New("the assistant's machine is not configured")
 	}
@@ -1814,16 +1843,39 @@ func (s *Service) spaceConversationOnMachine(ctx context.Context, machine, id st
 	if id == "" {
 		return proto.Session{}, errors.New("id is required")
 	}
+	seen := map[[2]string]bool{}
 	var found []proto.Session
-	for _, c := range list {
-		if !c.Assistant || in != nil && spaceOf(c) != *in {
+	scan := func(machine string, list []proto.Session) (proto.Session, bool) {
+		for _, c := range list {
+			mid := cmp.Or(c.MachineID, machine)
+			key := [2]string{s.canonical(mid), c.SessionID}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if !c.Assistant || in != nil && spaceOf(c) != *in {
+				continue
+			}
+			c.MachineID = mid
+			if c.SessionID == id {
+				return c, true
+			}
+			if len(id) >= 8 && strings.HasPrefix(c.SessionID, id) {
+				found = append(found, c)
+			}
+		}
+		return proto.Session{}, false
+	}
+	if c, ok := scan(machines[0], primary); ok {
+		return c, nil
+	}
+	for _, m := range machines[1:] {
+		extra, err := s.sessions(ctx, m)
+		if err != nil {
 			continue
 		}
-		if c.SessionID == id {
+		if c, ok := scan(m, extra); ok {
 			return c, nil
-		}
-		if len(id) >= 8 && strings.HasPrefix(c.SessionID, id) {
-			found = append(found, c)
 		}
 	}
 	switch len(found) {
@@ -1835,15 +1887,35 @@ func (s *Service) spaceConversationOnMachine(ctx context.Context, machine, id st
 	return proto.Session{}, fmt.Errorf("%q is the start of %d conversations: give more of the id", id, len(found))
 }
 
-// conversations are the assistant's conversations of space ("" its own) on its machine (archived ones too when
-// asked) and the main one.
+// conversations are the assistant's conversations of space ("" its own) across this manager's computers
+// (archived ones too when asked) and the main one.
 func (s *Service) conversations(ctx context.Context, withArchived bool, space string) (list []proto.Session, main string) {
 	here := s.settings(ctx)
-	all, _ := s.sessions(ctx, here.MachineID) // none on no machine
-	for _, c := range all {
-		if c.Assistant && !c.IsDeleted() && spaceOf(c) == space && (withArchived || !c.Archived) {
-			list = append(list, c)
+	seen := map[[2]string]bool{}
+	addFrom := func(machine string) {
+		if machine == "" {
+			return
 		}
+		all, _ := s.sessions(ctx, machine) // none on no machine
+		for _, c := range all {
+			mid := cmp.Or(c.MachineID, machine)
+			key := [2]string{s.canonical(mid), c.SessionID}
+			if seen[key] {
+				continue
+			}
+			if c.Assistant && !c.IsDeleted() && spaceOf(c) == space && (withArchived || !c.Archived) {
+				c.MachineID = mid
+				seen[key] = true
+				list = append(list, c)
+			}
+		}
+	}
+	if space == "" {
+		for _, m := range s.assistantMachines(ctx, here) {
+			addFrom(m)
+		}
+	} else {
+		addFrom(here.MachineID)
 	}
 	return list, here.Main
 }
@@ -2072,17 +2144,26 @@ func (s *Service) toolConversationArchive(ctx context.Context, self string, args
 
 func (s *Service) toolConversationNew(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		Text  string   `json:"text"`
-		Tags  []string `json:"tags"`
-		Quote string   `json:"quote"`
-		Tier  string   `json:"tier"`
-		Pin   bool     `json:"pin"`
+		Text      string   `json:"text"`
+		MachineID string   `json:"machine_id"`
+		Tags      []string `json:"tags"`
+		Quote     string   `json:"quote"`
+		Tier      string   `json:"tier"`
+		Pin       bool     `json:"pin"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(a.Text) == "" {
 		return "", errors.New("text is empty")
+	}
+	targetMachine := strings.TrimSpace(a.MachineID)
+	if targetMachine != "" {
+		d, ok := s.device(ctx, targetMachine)
+		if !ok {
+			return "", fmt.Errorf("no machine %q", targetMachine)
+		}
+		targetMachine = d.ID
 	}
 	// Validate the tags before anything is started: an over-long or over-count call must not leave a conversation
 	// behind it.
@@ -2105,8 +2186,8 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	var tierChoice tierPick
 	a.Tier = strings.TrimSpace(a.Tier)
 	if a.Tier != "" {
-		// the conversation starts on the main chat's computer: the tier's candidate is picked for that one
-		tierChoice, err = s.pickTierCandidate(ctx, a.Tier, tierFacts{Machine: s.settings(ctx).MachineID})
+		// Pick the tier's candidate for the computer where the conversation will start.
+		tierChoice, err = s.pickTierCandidate(ctx, a.Tier, tierFacts{Machine: cmp.Or(targetMachine, s.settings(ctx).MachineID)})
 		if err != nil {
 			return "", err
 		}
@@ -2133,7 +2214,7 @@ func (s *Service) toolConversationNew(ctx context.Context, self string, args jso
 	if err != nil {
 		return "", err
 	}
-	c, err := s.startSignedIn(sctx, StartParams{Text: prompts.MessageSourceText(relayText(msg), msg.source()), Space: space, Origin: OriginSpawned, OriginRef: self,
+	c, err := s.startSignedIn(sctx, StartParams{Text: prompts.MessageSourceText(relayText(msg), msg.source()), MachineID: targetMachine, Space: space, Origin: OriginSpawned, OriginRef: self,
 		Launcher: preset.Launcher, Model: preset.Model, Effort: preset.Effort, RequireLauncher: a.Tier != ""})
 	if err != nil {
 		return "", err
@@ -2384,7 +2465,7 @@ func (s *Service) selfSpace(ctx context.Context, self string) (string, bool) {
 	if self == "" {
 		return "", true
 	}
-	machine := s.settings(ctx).MachineID
+	machine := s.directionMachine(ctx, s.settings(ctx), self)
 	c, ok := s.callerSpaceSession(ctx, machine, self)
 	if !ok {
 		cwd := s.callerCwd(ctx, machine, self)
@@ -2404,7 +2485,25 @@ func (s *Service) knownSpace(ctx context.Context, self string) (string, error) {
 // ownSpaceConversation finds conversation id among those of self's space: the conversations of different spaces (the
 // assistant's own included) don't read, rename, archive or message each other.
 func (s *Service) ownSpaceConversation(ctx context.Context, self, id string) (proto.Session, error) {
-	return s.ownSpaceConversationOnMachine(ctx, s.settings(ctx).MachineID, self, id)
+	space, err := s.knownSpace(ctx, self)
+	if err != nil {
+		return proto.Session{}, err
+	}
+	cfg := s.settings(ctx)
+	machine := s.directionMachine(ctx, cfg, strings.TrimSpace(id))
+	if row, ok, err := s.deletedConversation(ctx, machine, id); err != nil {
+		return proto.Session{}, err
+	} else if ok && row.Space == space {
+		return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
+	}
+	if !s.sameMachine(machine, cfg.MachineID) {
+		if row, ok, err := s.deletedConversation(ctx, cfg.MachineID, id); err != nil {
+			return proto.Session{}, err
+		} else if ok && row.Space == space {
+			return proto.Session{}, s.conversationAvailable(ctx, row.Machine, id)
+		}
+	}
+	return s.spaceConversation(ctx, id, &space)
 }
 
 func (s *Service) ownSpaceConversationOnMachine(ctx context.Context, machine, self, id string) (proto.Session, error) {

@@ -252,7 +252,7 @@ func directionLang(l i18n.Lang) string {
 // leaderPolicy is the policy in effect for a direction's conversation. Notes and the leader/side role move together on
 // a send that finds it idle. A busy send keeps both the role and notes already running, and the same in-flight outcome
 // handling puts back a move the node refused. That covers ending and re-pinning a direction in either order.
-func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool, role supervisionrole.Role) (string, error) {
+func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool, role supervisionrole.Role, cfg Settings) (string, error) {
 	if policy == "" || id == "" {
 		return policy, nil
 	}
@@ -268,7 +268,7 @@ func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool
 		if !ok {
 			return "", fmt.Errorf("unknown supervision role %q", inEffect)
 		}
-		policy = supervisionPolicyFor(held, s.modelLedOrchestration(ctx))
+		policy = cfg.supervisionPolicyFor(held)
 	}
 	if block != "" {
 		policy += "\n\n" + block
@@ -280,7 +280,18 @@ func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool
 // A pre-upgrade process with no recorded baseline stays unknown: assuming its old side/leader role would invent a
 // compact fingerprint it never received, so its working sends correctly retain the complete legacy policy instead.
 func (s *Service) directionRolesChanged(ctx context.Context, before, after []string) {
-	machine := s.settings(ctx).MachineID
+	cfg := s.settings(ctx)
+	machines := map[string]string{}
+	for _, id := range before {
+		if !slices.Contains(after, id) {
+			machines[id] = s.directionMachine(ctx, cfg, id)
+		}
+	}
+	for _, id := range after {
+		if !slices.Contains(before, id) {
+			machines[id] = s.directionMachine(ctx, cfg, id)
+		}
+	}
 	b := &s.directions
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -300,6 +311,7 @@ func (s *Service) directionRolesChanged(ctx context.Context, before, after []str
 			if slices.Contains(transition.other, id) {
 				continue
 			}
+			machine := machines[id]
 			d := b.m[id]
 			if d == nil {
 				now := b.clock()
@@ -308,6 +320,8 @@ func (s *Service) directionRolesChanged(ctx context.Context, before, after []str
 					d.EndedAt = &now
 				}
 				b.m[id] = d
+			} else if d.Outside == nil && d.MachineID == "" && machine != "" {
+				d.MachineID, changed = machine, true
 			}
 			if d.RoleInEffect == "" {
 				s.supRoles.mu.Lock()

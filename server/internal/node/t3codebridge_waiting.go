@@ -21,6 +21,7 @@ import (
 // t3codeWaiting is a session opened with no first message.
 type t3codeWaiting struct {
 	project t3codeProject
+	asked   t3codeAsked // what its start asked the thread to run with (t3codebridge_models.go)
 	since   time.Time
 	thread  t3codeThreadListed // the thread its first message started; ThreadID "" until then
 	listed  bool               // T3 Code has listed that thread
@@ -31,14 +32,18 @@ type t3codeWaiting struct {
 const t3codeWaitingPrefix = "t3code-new-"
 
 // openWaiting opens a waiting session in the T3 project that holds cwd; a folder outside every project is refused as
-// a start with a message is.
-func (b *t3codeBridge) openWaiting(cwd string) (any, error) {
+// a start with a message is, and so is a launcher T3 Code has no usable provider for (modelFor), which would refuse
+// the first message. The provider and model are picked again when that message comes: T3 Code's may change meanwhile.
+func (b *t3codeBridge) openWaiting(ctx context.Context, cwd string, asked t3codeAsked) (any, error) {
 	p, found := b.projectFor(cwd)
 	if !found {
 		return nil, errT3CodeOutsideProjects()
 	}
+	if _, err := b.modelFor(ctx, p, asked); err != nil && isT3CodeRefusal(err) {
+		return nil, err
+	}
 	sid := t3codeWaitingPrefix + newUUID()
-	w := &t3codeWaiting{project: p, since: time.Now().UTC()}
+	w := &t3codeWaiting{project: p, asked: asked, since: time.Now().UTC()}
 	b.mu.Lock()
 	b.waiting[sid] = w
 	row := w.rowLocked(sid)
@@ -83,9 +88,10 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	b.mu.Lock()
 	w := b.waiting[sid]
 	var project t3codeProject
+	var asked t3codeAsked
 	threadID := ""
 	if w != nil {
-		project, threadID = w.project, w.thread.ThreadID
+		project, asked, threadID = w.project, w.asked, w.thread.ThreadID
 	}
 	b.mu.Unlock()
 	switch {
@@ -94,7 +100,7 @@ func (b *t3codeBridge) firstMessage(ctx context.Context, sid, text string, pics 
 	case threadID != "":
 		return b.send(ctx, threadID, text, pics)
 	}
-	th, err := b.launch(ctx, project, text, pics)
+	th, err := b.launch(ctx, project, text, pics, asked)
 	if err != nil {
 		return err
 	}

@@ -172,7 +172,7 @@ func (s *Service) spawnedTurnSettled(ctx context.Context, sess proto.Session, fa
 
 // relayOrQueue puts msg into assistant conversation to: now, or queued behind its turn (drainRelays sends it then).
 func (s *Service) relayOrQueue(ctx context.Context, to string, msg relayMsg) {
-	machine := s.settings(ctx).MachineID
+	machine := s.directionMachine(ctx, s.settings(ctx), to)
 	c, ok := s.session(ctx, machine, to)
 	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
 		if s.queueRelay(to, msg) > 0 {

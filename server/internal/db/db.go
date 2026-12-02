@@ -410,13 +410,16 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
+	fresh := ledger.fresh()
+	var initialReceipts []MigrationReceipt
 	for _, part := range parts {
 		track := MigrationTrack{part}
-		gen := ledger.Generation(track)
+		policy := CurrentCompatibility(track)
 		if d.compatibility.Track == track {
+			policy = d.compatibility
 			// Compatibility recognizes historical aliases before they are rewritten below.
 			candidate := ledger
-			if len(d.compatibility.RequiredMigrations) != 0 {
+			if len(policy.RequiredMigrations) != 0 && !fresh {
 				// Keep the original names for the actual renumbering step.
 				candidate.records = make(schemaRecords, len(ledger.records))
 				for version, records := range ledger.records {
@@ -424,15 +427,31 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 				}
 				candidate.normalizeRenumbered()
 			}
-			if err := candidate.requireWritable(d.compatibility); err != nil {
+			if err := candidate.requireWritable(policy); err != nil {
 				return err
 			}
-		} else if !CurrentCompatibility(track).Write.includes(gen) {
+		} else if gen := ledger.Generation(track); !fresh && !policy.Write.includes(gen) {
 			return fmt.Errorf("%w: %s generation %d", ErrUnsupportedGeneration, track, gen)
 		}
+		if fresh && policy.Write.Min > BaselineGeneration {
+			initialReceipts = append(initialReceipts, MigrationReceipt{track, freshInstallReceiptID, policy.Write.Min})
+		}
 	}
+	// Publish a high-generation layout and its receipts atomically. If startup is interrupted,
+	// a retry must still see an empty database instead of a partially initialized baseline.
+	var writer migrationConn = conn
+	var bootstrapTx pgx.Tx
+	if len(initialReceipts) != 0 {
+		bootstrapTx, err = conn.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer bootstrapTx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+		writer = bootstrapTx
+	}
+	relation := layout.relation()
 	if !layout.split {
-		if err := splitSchemaMigrations(ctx, conn); err != nil {
+		if err := splitSchemaMigrations(ctx, writer, relation); err != nil {
 			return err
 		}
 	}
@@ -440,19 +459,34 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 		if !ledger.records.named(r.from) {
 			continue // renumberMigration would change no row
 		}
-		if err := renumberMigration(ctx, conn, r.from, r.to); err != nil {
+		if err := renumberMigration(ctx, writer, relation, r.from, r.to); err != nil {
 			return fmt.Errorf("renumber migration %s: %w", r.from, err)
 		}
-		if ledger, err = readSchemaRecords(ctx, conn, true); err != nil {
+		if ledger, err = readSchemaRecords(ctx, writer, true, relation); err != nil {
 			return err
 		}
 	}
 	for _, part := range parts {
-		if err := migrateSet(ctx, conn, fsys, part, plan[part], ledger.records); err != nil {
+		if err := migrateSet(ctx, writer, relation, fsys, part, plan[part], ledger.records); err != nil {
 			return err
 		}
 	}
+	if bootstrapTx != nil {
+		for _, receipt := range initialReceipts {
+			if err := recordMigration(ctx, bootstrapTx, relation, upgradePrefix+receipt.Track.part,
+				migrationFile{upgradePrefix + receipt.UnitID, -receipt.Generation}); err != nil {
+				return fmt.Errorf("record fresh database generation for %s: %w", receipt.Track, err)
+			}
+		}
+		return bootstrapTx.Commit(ctx)
+	}
 	return nil
+}
+
+type migrationConn interface {
+	execer
+	schemaQuerier
+	Begin(context.Context) (pgx.Tx, error)
 }
 
 // splitSchemaMigrations makes schema_migrations, or gives one from before the split its part column: the rows it has
@@ -462,14 +496,14 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 // migrations done: v0.8.2 itself was run against such databases (#10618; TestOlderBuildAfterTimestampedMigrations
 // replays only its catalog check and its read). A table that is so already is left alone: an ALTER TABLE
 // that changes nothing still takes an ACCESS EXCLUSIVE lock and a transaction id, on every start.
-func splitSchemaMigrations(ctx context.Context, conn *pgxpool.Conn) error {
+func splitSchemaMigrations(ctx context.Context, conn execer, relation string) error {
 	for _, q := range []string{
-		`CREATE TABLE IF NOT EXISTS schema_migrations (
+		`CREATE TABLE IF NOT EXISTS ` + relation + ` (
 			version bigint NOT NULL, name text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now(), part text)`,
-		`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS part text`,
-		`ALTER TABLE schema_migrations DROP CONSTRAINT IF EXISTS schema_migrations_pkey`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS schema_migrations_version_part ON schema_migrations (version, (coalesce(part, '')))`,
-		`ALTER TABLE schema_migrations ALTER COLUMN version TYPE bigint`,
+		`ALTER TABLE ` + relation + ` ADD COLUMN IF NOT EXISTS part text`,
+		`ALTER TABLE ` + relation + ` DROP CONSTRAINT IF EXISTS schema_migrations_pkey`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS schema_migrations_version_part ON ` + relation + ` (version, (coalesce(part, '')))`,
+		`ALTER TABLE ` + relation + ` ALTER COLUMN version TYPE bigint`,
 	} {
 		if _, err := conn.Exec(ctx, q); err != nil {
 			return fmt.Errorf("schema_migrations: %w", err)
@@ -555,7 +589,7 @@ func planMigrations(fsys fs.FS, parts []string) (map[string][]migrationFile, err
 
 // migrateSet applies part's migrations (planMigrations) that part has not (recs), adding each to recs as it records
 // it.
-func migrateSet(ctx context.Context, conn *pgxpool.Conn, fsys fs.FS, part string, files []migrationFile, recs schemaRecords) error {
+func migrateSet(ctx context.Context, conn migrationConn, relation string, fsys fs.FS, part string, files []migrationFile, recs schemaRecords) error {
 	for _, f := range files {
 		if recs.done(f.version, f.name, part) {
 			continue
@@ -565,7 +599,7 @@ func migrateSet(ctx context.Context, conn *pgxpool.Conn, fsys fs.FS, part string
 			return err
 		}
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			return applyMigration(ctx, tx, part, f, func() error {
+			return applyMigration(ctx, tx, relation, part, f, func() error {
 				_, err := tx.Exec(ctx, string(sql))
 				return err
 			})
@@ -579,14 +613,18 @@ func migrateSet(ctx context.Context, conn *pgxpool.Conn, fsys fs.FS, part string
 }
 
 // applyMigration records a migration in the same transaction as its changes and assertions.
-func applyMigration(ctx context.Context, tx pgx.Tx, part string, f migrationFile, change func() error) error {
+func applyMigration(ctx context.Context, tx pgx.Tx, relation, part string, f migrationFile, change func() error) error {
 	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '0'; SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
 		return err
 	}
 	if err := change(); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, name, part) VALUES ($1, $2, $3)`, f.version, f.name, part)
+	return recordMigration(ctx, tx, relation, part, f)
+}
+
+func recordMigration(ctx context.Context, tx pgx.Tx, relation, part string, f migrationFile) error {
+	_, err := tx.Exec(ctx, `INSERT INTO `+relation+` (version, name, part) VALUES ($1, $2, $3)`, f.version, f.name, part)
 	return err
 }
 
@@ -619,17 +657,17 @@ func migrationVersion(name string) (int64, error) {
 
 // renumberMigration moves a database's record of migration from (applied under its old number) to to's name and
 // number; when to is recorded already, the old record only goes away.
-func renumberMigration(ctx context.Context, conn *pgxpool.Conn, from, to string) error {
+func renumberMigration(ctx context.Context, conn migrationConn, relation, from, to string) error {
 	version, err := migrationVersion(to)
 	if err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM schema_migrations WHERE name = $1
-			AND EXISTS (SELECT 1 FROM schema_migrations WHERE version = $2)`, from, version); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+relation+` WHERE name = $1
+			AND EXISTS (SELECT 1 FROM `+relation+` WHERE version = $2)`, from, version); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE schema_migrations SET version = $2, name = $3 WHERE name = $1`, from, version, to)
+		_, err := tx.Exec(ctx, `UPDATE `+relation+` SET version = $2, name = $3 WHERE name = $1`, from, version, to)
 		return err
 	})
 }

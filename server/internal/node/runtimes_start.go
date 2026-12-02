@@ -98,8 +98,10 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, nil, readonlyStartUnsupported()
 		}
 	}
-	if p.AgentType != "" && !sameKind(h) {
-		p.AgentType = "" // only a runtime that runs a launcher it lacks by its kind is told the kind
+	if p.AgentType != "" && !sameKind(h) && h.id() != t3codeRuntimeID {
+		// only a runtime that runs a launcher it lacks by its kind is told the kind, and T3 Code's bridge, which picks
+		// its provider by it
+		p.AgentType = ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()

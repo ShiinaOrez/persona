@@ -69,8 +69,9 @@ func (s *Service) conclusionQuestion(ctx context.Context, ev *botcard.MessageEve
 		supervisor = s.ownSupervisor(cfg)
 	}
 	if supervisor != "" && supervisor != cfg.Main {
-		if c, present := s.session(ctx, cfg.MachineID, supervisor); present && c.Assistant {
-			target.Kind, target.SessionID = targetPersona, supervisor
+		supMachine := s.directionMachine(ctx, cfg, supervisor)
+		if c, present := s.session(ctx, supMachine, supervisor); present && c.Assistant {
+			target.Kind, target.MachineID, target.SessionID = targetPersona, cmp.Or(c.MachineID, supMachine), supervisor
 		}
 	}
 	l := s.botLang(ctx)

@@ -60,5 +60,15 @@
   "meeting_document": "Just the document",
   "meeting_skip": "Skip this week",
   "meeting_document_lead": "Just the document this week. Changed your mind? Pick a time:",
-  "meeting_skipped_lead": "No meeting this week. Changed your mind? Pick a time:"
+  "meeting_skipped_lead": "No meeting this week. Changed your mind? Pick a time:",
+  "meeting_call_ringing": "Persona is calling you now.",
+  "meeting_call_answered": "You're on the call with Persona.",
+  "meeting_call_missed": "You missed Persona's call at {time}. Have Persona call now, or pick another time.",
+  "meeting_call_ended": "Meeting held {time}.",
+  "meeting_call_now": "Call Me Now",
+  "call_group": "Review Meeting",
+  "call_label": "At the Meeting Time",
+  "call_ring": "Persona Calls You",
+  "call_notify": "Notification Only",
+  "call_hint": "At the booked time Persona calls once; if you miss it, a notification says so. During quiet hours you get a notification instead."
 }

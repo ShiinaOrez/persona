@@ -335,7 +335,7 @@ func (s *Service) applyBackgroundBreaker(ctx context.Context, here Settings, to 
 	hasActive := r.breaker.active != nil
 	r.mu.Unlock()
 	if hasActive {
-		if c, ok := s.session(ctx, here.MachineID, to); ok && !c.Starting && c.Status != proto.StatusWorking {
+		if c, ok := s.session(ctx, s.directionMachine(ctx, here, to), to); ok && !c.Starting && c.Status != proto.StatusWorking {
 			r.mu.Lock()
 			s.finalizeBackgroundRoundLocked(ctx, now)
 			r.mu.Unlock()

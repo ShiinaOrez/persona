@@ -1,6 +1,7 @@
 package persona.core.domain
 
 import java.util.Collections
+import persona.core.contracts.isRemoteAttachmentPath
 
 /**
  * A message split into what its row shows (docs/protocol/protocol.md "Tags in messages", iOS `UserRowText`): [text] without the
@@ -42,13 +43,14 @@ fun messageText(raw: String, files: Boolean = true): MessageText {
     return MessageText(shown, images, paths)
 }
 
-/** The photo paths the first image note in [text] lists: the absolute (`/…`) and home (`~/…`) ones. */
+/** The absolute and home-relative photo paths the first image note in [text] lists. */
 fun imagePaths(text: String): List<String> {
     for (note in imageNotes) {
         val match = note.find(text) ?: continue
-        var body = match.value
+        var body = match.value.replace("\r\n", "\n")
         for (word in noteWords) body = body.replace(word, "\n")
-        return body.split('\n', '、').map { it.trim() }.filter { it.startsWith("/") || it.startsWith("~") }
+        return body.split('\n', '、').filter { '\r' !in it }
+            .map { it.trim() }.filter { isRemoteAttachmentPath(it, allowHome = true) }
     }
     return emptyList()
 }
