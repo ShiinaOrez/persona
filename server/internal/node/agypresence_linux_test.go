@@ -129,3 +129,47 @@ func TestAgyPresenceLockStatesLinux(t *testing.T) {
 		t.Fatalf("with /proc/locks unreadable: %v", got)
 	}
 }
+
+// The sweep stats every lock file before it reads /proc/locks, as the single probe does for its one: a lock file an
+// agy CLI creates while the table is read reads as missing, never as free. Here /proc/locks is a pipe, and the second
+// lock file appears once the sweep opens it.
+func TestAgyPresenceLockStatesStatsBeforeReading(t *testing.T) {
+	dir := t.TempDir()
+	agyPresenceLockFile(t, dir, agyTestID)() // a CLI had it and left
+	late := filepath.Join(dir, "presence", agyOtherTestID+".lock")
+	table := filepath.Join(dir, "locks")
+	if err := syscall.Mkfifo(table, 0o600); err != nil {
+		t.Skipf("no named pipe here: %v", err)
+	}
+	old := agyProcLocksPath
+	agyProcLocksPath = table
+	t.Cleanup(func() { agyProcLocksPath = old })
+	wrote := make(chan error, 1)
+	go func() {
+		w, err := os.OpenFile(table, os.O_WRONLY, 0) // waits for the sweep to open the table
+		if err != nil {
+			wrote <- err
+			return
+		}
+		err = os.WriteFile(late, nil, 0o600) // a CLI starts on the second conversation meanwhile
+		_ = w.Close()                        // an empty table: nobody holds a lock
+		wrote <- err
+	}()
+	t.Cleanup(func() { // release the writer if the sweep never opened the table
+		if r, err := os.OpenFile(table, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = r.Close()
+		}
+	})
+	got := agyPresenceLockStates([]string{filepath.Join(dir, "presence", agyTestID+".lock"), late})
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the sweep never read the table: %v", got)
+	}
+	if want := []agyLockState{agyLockFree, agyLockMissing}; !slices.Equal(got, want) {
+		t.Fatalf("swept %v, want %v: the second file was stat-ed after the table was read", got, want)
+	}
+}

@@ -52,11 +52,12 @@ func agyPresenceLockState(path string) agyLockState {
 }
 
 // agyPresenceLockStates is agyPresenceLockState for each of paths, with /proc/locks read once for all of them, and
-// only when one of the lock files exists.
+// only when one of the lock files exists. Every file is stat-ed before the read, as agyPresenceLockState does for its
+// one: a lock file an agy CLI creates and takes after the read is then missing, never free.
 func agyPresenceLockStates(paths []string) []agyLockState {
 	states := make([]agyLockState, len(paths))
-	var held map[lockedFile]bool
-	read, readable := false, false
+	files := make([]lockedFile, len(paths))
+	exist := false
 	for i, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil || info.IsDir() {
@@ -68,19 +69,26 @@ func agyPresenceLockStates(paths []string) []agyLockState {
 			states[i] = agyLockUnknown
 			continue
 		}
-		if !read {
-			read = true
-			if data, err := os.ReadFile(agyProcLocksPath); err == nil {
-				held, readable = procLocksHeld(data), true
-			}
+		files[i], exist = lockedFile{unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev)), uint64(st.Ino)}, true
+		states[i] = agyLockFree // until /proc/locks says otherwise
+	}
+	if !exist {
+		return states
+	}
+	data, err := os.ReadFile(agyProcLocksPath)
+	var held map[lockedFile]bool
+	if err == nil {
+		held = procLocksHeld(data)
+	}
+	for i := range paths {
+		if states[i] != agyLockFree {
+			continue
 		}
 		switch {
-		case !readable:
+		case err != nil:
 			states[i] = agyLockUnknown
-		case held[lockedFile{unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev)), uint64(st.Ino)}]:
+		case held[files[i]]:
 			states[i] = agyLockHeld
-		default:
-			states[i] = agyLockFree
 		}
 	}
 	return states

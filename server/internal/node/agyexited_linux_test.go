@@ -9,14 +9,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // One push from the Antigravity companion, read through the session list with the node's own lock probe (/proc/locks,
 // #21257). A conversation it marks agy_native whose agy CLI exited (its presence lock file there, held by nobody) is
-// offline, and so is one with no lock file whose folder is gone. One a CLI holds, one with no lock file in a folder
-// that is still there, and the ones Persona started or continued keep what the companion says.
+// offline, and so is one with no lock file whose folder is gone, both with an unknown stop cause. One a CLI holds, one
+// with no lock file in a folder that is still there, and the ones Persona started or continued keep what the companion
+// says. One the user closed from Persona stays stopped by the user (#14564).
 func TestAgyExitedConversationsListOffline(t *testing.T) {
 	if _, err := os.ReadFile(agyProcLocksPath); err != nil {
 		t.Skipf("/proc/locks unreadable in this environment: %v", err)
@@ -41,7 +43,11 @@ func TestAgyExitedConversationsListOffline(t *testing.T) {
 		{"aaaaaaaa-0000-4000-8000-000000000004", removed, `"agy_native":true`, "", proto.StatusOffline},
 		{"aaaaaaaa-0000-4000-8000-000000000005", project, "", "left", proto.StatusDone},                          // Persona continued it
 		{"aaaaaaaa-0000-4000-8000-000000000006", project, `"started_by_persona":true`, "left", proto.StatusDone}, // Persona started it
+		{"aaaaaaaa-0000-4000-8000-000000000007", project, `"agy_native":true`, "left", proto.StatusOffline},      // the user closed it
 	}
+	// The user closed the seventh from Persona: its pane's row went, and its own row is the companion's now (agystopped.go).
+	n.agyStopped = map[string]agyStop{convs[6].id: {row: "agy-w1-p7", at: time.Now()}}
+	causes := map[string]proto.StopCause{convs[6].id: proto.StopUser} // the others offline: unknown
 	rows := make([]string, 0, len(convs))
 	for _, c := range convs {
 		agyTestFile(t, root, c.id, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Look at the logs"}`+"\n")
@@ -71,8 +77,15 @@ func TestAgyExitedConversationsListOffline(t *testing.T) {
 		if got.Status != c.want {
 			t.Errorf("agy-%s (%s, lock %q, %s): %s, want %s", c.id, c.fields, c.lock, filepath.Base(c.cwd), got.Status, c.want)
 		}
-		if got.Status == proto.StatusOffline && got.Capabilities != nil && got.Capabilities.StopCause != proto.StopUnknown {
-			t.Errorf("agy-%s: stop cause %q, want unknown", c.id, got.Capabilities.StopCause)
+		if got.Status != proto.StatusOffline {
+			continue
+		}
+		cause := proto.StopUnknown
+		if got.Capabilities != nil {
+			cause = got.Capabilities.StopCause
+		}
+		if want := causes[c.id]; cause != want {
+			t.Errorf("agy-%s: stop cause %q, want %q", c.id, cause, want)
 		}
 	}
 }
