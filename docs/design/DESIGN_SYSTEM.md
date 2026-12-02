@@ -3367,6 +3367,7 @@ Current gaps against this contract are listed in `docs/design/HIG_AUDIT.md`. No 
 | Gated command review | Compatibility summary | Risk, tool references and full command on request | Compatibility summary | Native card parity tracked in #20160 |
 | Assistant update status | Outside scope of #15687 | Live update and idle-restart notice in Assistant | Outside scope of #15687 | web change |
 | Main chat idle auto-rotation | Manager policy applies | Settings and archive link (#20711) | Manager policy applies | Web controls |
+| Direction chat clearing | Tracked in #20862 | Clear context with turn confirmation and earlier history on demand | Outside scope of #20862 | Existing chat controls |
 | Orca terminal at the phone's size | Follow-up in #17056 | Read at the computer's size | Fitted while the phone controls it: "Controlling", the phone's grid under the title (#19324) | Android first |
 | Tokens source | hand-written | hand-written | generated from `spec/tokens` | Apple and Android drift fails a test; the web is unchecked |
 

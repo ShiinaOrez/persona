@@ -1013,6 +1013,7 @@ export interface Injected {
 
 export interface ItemsPage {
   items: Item[];
+  clear_floor_seq?: number;
   has_more?: boolean;
   more_after?: boolean;
   more?: boolean;

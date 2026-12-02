@@ -31,13 +31,13 @@ function sameUserInputIndex(a: UserInputIndex, b: UserInputIndex): boolean {
 }
 
 /** Separate lightweight metadata from transcript loading; never fetch older bodies for a hover or a scroll frame. */
-export function useUserInputs(mid: string, sid: string, history: string | undefined, newestInput: string | undefined, enabled: boolean, reload?: () => void, replaceEpoch?: number, highlights = false) {
+export function useUserInputs(mid: string, sid: string, history: string | undefined, newestInput: string | undefined, enabled: boolean, reload?: () => void, replaceEpoch?: number, highlights = false, includeBeforeClear = false) {
   // Hard scope resets clear stale indexes/previews on conversation or history rewrites.
   // Soft refreshes (timeline_highlights, assistant_starred, pending-card resolution) keep scope and
   // current index intact while revalidating so NavRail never unmounts or flashes.
   const [resetEpoch, resetScope] = useReducer((n: number) => n + 1, 0);
   const [refreshSeq, refresh] = useReducer((n: number) => n + 1, 0);
-  const scope = JSON.stringify([mid, sid, history, replaceEpoch, resetEpoch, highlights]);
+  const scope = JSON.stringify([mid, sid, history, replaceEpoch, resetEpoch, highlights, includeBeforeClear]);
   const scopeNow = useRef(scope);
   scopeNow.current = scope;
   const reloadNow = useRef(reload);
@@ -80,7 +80,7 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
       const url = highlights
         ? `${sessionPath(mid, sid)}/items?user_inputs=1&meta_only=1&highlights=1`
         : `${sessionPath(mid, sid)}/items?user_inputs=1&meta_only=1`;
-      void api<unknown>(url, { signal: ctl.signal }).then((index) => {
+      void api<unknown>(url + (includeBeforeClear ? "&include_before_clear=1" : ""), { signal: ctl.signal }).then((index) => {
         if (!alive) return;
         if (!validUserInputIndex(index)) throw new Error("incomplete user input index");
         finish("ok");
@@ -107,7 +107,7 @@ export function useUserInputs(mid: string, sid: string, history: string | undefi
     };
     load();
     return () => { alive = false; finish("aborted"); ctl.abort(); window.clearTimeout(timer); };
-  }, [mid, sid, history, newestInput, enabled, scope, highlights, refreshSeq]);
+  }, [mid, sid, history, newestInput, enabled, scope, highlights, includeBeforeClear, refreshSeq]);
   return {
     scope,
     index: enabled && state?.scope === scope ? state.index : null,

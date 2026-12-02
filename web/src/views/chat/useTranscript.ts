@@ -153,6 +153,9 @@ export interface Transcript {
   items: Item[];
   /** Identity of the currently loaded history, independent of how many earlier pages are visible. */
   history?: string;
+  clearFloorSeq?: number;
+  beforeClear?: boolean;
+  applyClear?: (history: string, floor: number) => void;
   /** Monotonic counter bumped whenever a full-page replacement commits (e.g. history rewrite or gap-fill fallback). */
   replaceEpoch?: number;
   /** Monotonic counter bumped when a history token rotates via non-destructive tail reconciliation. */
@@ -174,7 +177,7 @@ export interface Transcript {
   /** Identifies the last older page applied to items. */
   earlierPage?: symbol;
   /** Returns the page's identity if older items were queued. Navigation may wait out a failed read's backoff. */
-  loadEarlier: (options?: { waitForRetry: boolean }) => Promise<symbol | undefined>;
+  loadEarlier: (options?: { waitForRetry?: boolean; beforeClear?: boolean }) => Promise<symbol | undefined>;
   expandFold: (fold: Item) => Promise<boolean | void>;
   /** The reply as it is written, before the transcript has it: the headless assistant's, or an agent's as Claude shows it
    *  (a Claude session Persona started; docs/integrations/claude-integration.md "Live replies"). "" for none. */
@@ -265,6 +268,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
   const covered = useRef(0); // the last transcript line we have without a gap
   const committedWatermark = useRef<number | undefined>(undefined);
   const history = useRef("");
+  const clearFloor = useRef(initial?.clearFloorSeq);
+  const [beforeClear, setBeforeClear] = useState(false);
+  const expandedClear = useRef(false);
+  const beforeClearCursor = useRef<number | undefined>(undefined);
+  const acceptClear = useRef<(history: string, floor: number) => void>(() => {});
+  const applyClear = useCallback((history: string, floor: number) => acceptClear.current(history, floor), []);
   const itemsRef = useRef<Item[]>([]);
   itemsRef.current = items;
   const gapTimer = useRef<number | undefined>(undefined);
@@ -397,6 +406,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     covered.current = 0;
     committedWatermark.current = undefined;
     history.current = cached?.history ?? "";
+    clearFloor.current = cached?.clearFloorSeq;
+    expandedClear.current = false;
+    beforeClearCursor.current = undefined;
+    setBeforeClear(false);
     setNotLive(false);
     setReloading(false);
     let tally: StaleTally = FRESH_TALLY;
@@ -462,7 +475,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     const skipsCached = (page: Item[]) => page.length > 0 && page[0].seq > (cached?.items.at(-1)?.seq ?? Infinity);
     const save = () => {
       if (!cacheScope) {
-        writeMemoryPage(memoryScope, { machineID: mid, sessionID: sid, items: latest, hasMore: latestMore, history: history.current || undefined });
+        writeMemoryPage(memoryScope, { machineID: mid, sessionID: sid, items: latest, hasMore: latestMore, history: history.current || undefined, clearFloorSeq: clearFloor.current });
         return;
       }
       if ((chosenManager() ?? "") !== cacheManager) return;
@@ -739,6 +752,13 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       if (dead) return;
       let e = event;
       const known = replacing.current ? pendingHistory : history.current;
+      if (clearFloor.current !== undefined && (e.clear_floor_seq ?? -1) < clearFloor.current && e.history !== known) return;
+      if (e.clear_floor_seq !== undefined && (e.clear_floor_seq !== clearFloor.current || (e.history && known && e.history !== known))) {
+        if (e.has_more === undefined || e.fallback || e.more_after) {
+          if (e.history) acceptClear.current(e.history, e.clear_floor_seq);
+          return;
+        }
+      }
       if (e.history && known && e.history !== known) {
         if (e.fallback && itemsRef.current.length > 0) { markPartial(true); return; }
         if (!replacing.current && e.has_more !== undefined && !e.fallback && !e.more_after && !(e.from_seq === 0 && e.has_more)) {
@@ -918,7 +938,16 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const isFallback = Boolean(p.fallback);
       const batch = p.items ?? [];
       const changed = Boolean(p.history && history.current && p.history !== history.current);
-      if (isFallback && itemsRef.current.length > 0 && (
+      if (clearFloor.current !== undefined && (p.clear_floor_seq ?? -1) < clearFloor.current && p.history !== history.current) return;
+      const clearChanged = p.clear_floor_seq !== undefined && (p.clear_floor_seq !== clearFloor.current || !isFallback && changed);
+      if (clearChanged) {
+        clearFloor.current = p.clear_floor_seq;
+        expandedClear.current = false;
+        beforeClearCursor.current = undefined;
+        setBeforeClear(false);
+        discardMemoryPage(memoryScope, mid, sid);
+      }
+      if (!clearChanged && isFallback && itemsRef.current.length > 0 && (
         changed ||
         (p.history && pendingHistory && p.history !== pendingHistory) ||
         (!replacing.current && batch.length > 0 && batch[batch.length - 1].seq < itemsRef.current[0].seq)
@@ -930,9 +959,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         return;
       }
       const hadAuthoritativeHistory = authoritative || everAuthoritative;
-      const active = authoritative && !replacing.current && !changed;
+      const active = authoritative && !replacing.current && !changed && !clearChanged;
       const skips = !hadAuthoritativeHistory && !active && (skipsCached(batch) || (Boolean(p.has_more) && batch.length > 0 && latest.length > 0 && batch[0].seq > latest[latest.length - 1].seq));
-      const replace = replacing.current || changed || (!batch.length && !isFallback) || skips;
+      const replace = replacing.current || changed || clearChanged || (!batch.length && !isFallback && !expandedClear.current) || skips;
       const nextHasMore = replace || !active ? Boolean(p.has_more) : hasMoreRef.current;
       const pageFirstSeq = batch[0]?.seq;
       let windowFirstSeq = pageFirstSeq;
@@ -943,7 +972,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
         }
       }
       const pageTo = p.to_seq ?? Math.max(0, ...batch.map((i) => i.seq));
-      const keepPushes = !(changed && !replacing.current && pendingHistory !== p.history);
+      const keepPushes = !(clearChanged || (changed && !replacing.current && pendingHistory !== p.history));
       let pushes: Item[] = [];
       const spans: Omit<PendingFrame, "items">[] = [];
       let pendingReplayNext: number | undefined;
@@ -1017,7 +1046,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
 
       if (
         (replacing.current || changed) &&
-        !isFallback &&
+        !isFallback && !clearChanged &&
         !skips &&
         hadAuthoritativeHistory &&
         batch.length > 0 &&
@@ -1090,7 +1119,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const buffered = replace ? (itemCoalescer.cancel(), []) : itemCoalescer.drain();
       const gap = active && !replace && batch.length > 0 && batch[0].seq > covered.current + 1;
       if (replace) disownReads();
-      if (replacing.current || changed || skips || (!batch.length && !isFallback && itemsRef.current.length > 0)) {
+      if (replacing.current || changed || clearChanged || skips || (replace && !batch.length && !isFallback && itemsRef.current.length > 0)) {
         setReplaceEpoch((n) => n + 1);
       }
       const refreshed = (have: Item[], page: Item[]) => mergeItems(mergeItems(replace ? [] : withoutFolded(have, page), page), withoutFolded(pushes, page));
@@ -1106,7 +1135,7 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       history.current = nextHistory;
       if (incomingCommitted !== undefined) committedWatermark.current = incomingCommitted;
       else if ((replace || rotated) && !isFallback && (fromWs || p.history?.includes(":projected:"))) committedWatermark.current = undefined;
-      if (replacing.current || changed) endLive();
+      if (replacing.current || changed || clearChanged) endLive();
       setReplacing(false);
       partialPage = isFallback;
       setPartial(isFallback);
@@ -1156,6 +1185,12 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       }
     }
 
+    acceptClear.current = (nextHistory, floor) => {
+      if (dead || (clearFloor.current !== undefined && floor < clearFloor.current) || history.current === nextHistory) return;
+      // The receipt is authoritative for the boundary. Read the live tail again in case another device has sent since.
+      commitPage({ items: [], history: nextHistory, clear_floor_seq: floor, from_seq: floor, to_seq: floor, has_more: false });
+      void readPage(true);
+    };
     const [pageHub, offPageReads] = listenPageReads(pageReadKey, (p) => {
       if (dead) return;
       if (!p.fallback && pendingHistory && p.history && pendingHistory !== p.history) {
@@ -1315,7 +1350,10 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     if (replacing.current || conversationDeleted(mid, sid)) return Promise.resolve(undefined);
     if (earlierInFlight.current) return earlierInFlight.current.promise;
     const delay = earlierRetryAt.current - Date.now();
-    if (!itemsRef.current.length || !hasMoreRef.current || historyMissing.current || (delay > 0 && !options?.waitForRetry)) return Promise.resolve(undefined);
+    const floor = clearFloor.current;
+    const crossingClear = options?.beforeClear === true && floor !== undefined && !expandedClear.current && !hasMoreRef.current;
+    const before = crossingClear ? floor + 1 : expandedClear.current ? beforeClearCursor.current : itemsRef.current[0]?.seq;
+    if (before === undefined || (!crossingClear && !hasMoreRef.current) || historyMissing.current || (delay > 0 && !options?.waitForRetry)) return Promise.resolve(undefined);
     const read: EarlierRead = { controller: new AbortController(), promise: Promise.resolve(undefined) };
     earlierInFlight.current = read;
     setLoadingEarlier(true);
@@ -1324,10 +1362,9 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const current = () => earlierInFlight.current === read && !signal.aborted && !historyMissing.current;
       try {
         if (delay > 0) await waitForEarlierRetry(delay, signal);
-        if (!current() || !hasMoreRef.current) return;
-        const first = itemsRef.current[0];
-        if (!first) return;
-        const p = await api<ItemsPage>(`${sessionPath(mid, sid)}/items?${PAGE}&before_seq=${first.seq}`, { signal });
+        if (!current() || (!crossingClear && !hasMoreRef.current)) return;
+        const include = crossingClear || expandedClear.current ? "include_before_clear=1&" : "";
+        const p = await api<ItemsPage>(`${sessionPath(mid, sid)}/items?${PAGE}&${include}before_seq=${before}`, { signal });
         if (!current()) return;
         if (p.history && history.current && p.history !== history.current) {
           if (p.fallback) {
@@ -1339,7 +1376,16 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
           return;
         }
         const older = p.items ?? [];
-        const prepended = older.some((item) => item.seq < first.seq);
+        if (include) {
+          const next = p.from_seq !== undefined ? p.from_seq + 1 : older[0]?.seq;
+          if (p.has_more && (next === undefined || next >= before)) throw new Error("Transcript page did not move back");
+          beforeClearCursor.current = p.has_more ? next : undefined;
+        }
+        if (crossingClear) {
+          expandedClear.current = true;
+          setBeforeClear(true);
+        }
+        const prepended = older.some((item) => item.seq < before);
         if (prepended) read.page = Symbol();
         const commitEarlierPage = () => {
           if (read.page) setEarlierPage(read.page);
@@ -1380,7 +1426,8 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
       const out: Item[] = [];
       let complete = false;
       for (let n = 0; n < 20; n++) {
-        const p = await api<ItemsPage>(`${sessionPath(mid, sid)}/items?from_seq=${from}&through_seq=${fold.fold.through_seq}&lazy_images=1`);
+        const include = clearFloor.current !== undefined && fold.seq <= clearFloor.current ? "&include_before_clear=1" : "";
+        const p = await api<ItemsPage>(`${sessionPath(mid, sid)}/items?from_seq=${from}&through_seq=${fold.fold.through_seq}&lazy_images=1${include}`);
         if (gen !== generation.current) return false;
         const batch = p.items ?? [];
         out.push(...batch);
@@ -1404,6 +1451,6 @@ export function useTranscript(mid: string, sid: string, opts: { starting?: boole
     [mid, sid, apply],
   );
 
-  return { items, history: history.current, replaceEpoch, reconcileEpoch, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, partial, error, hasMore, loadingEarlier, earlierPage,
+  return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, partial, error, hasMore, loadingEarlier, earlierPage,
     loadEarlier, expandFold, streaming, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, reload: () => { void reread.current(false); }, refresh: () => reread.current(true) };
 }
