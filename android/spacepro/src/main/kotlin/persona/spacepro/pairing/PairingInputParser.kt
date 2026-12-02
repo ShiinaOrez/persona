@@ -82,9 +82,20 @@ object PairingInputParser {
         return false
     }
 
+    /** Four decimal octets 0..255 without leading zeros (`010.0.0.1` is octal in Chromium/WHATWG URL). */
     internal fun parseIpv4Bytes(raw: String): ByteArray? {
         val labels = raw.split('.')
-        if (labels.size != 4 || labels.any { it.isEmpty() || it.length > 3 || !it.all(Char::isDigit) }) return null
+        if (
+            labels.size != 4 ||
+            labels.any { label ->
+                label.isEmpty() ||
+                    label.length > 3 ||
+                    (label.length > 1 && label[0] == '0') ||
+                    !label.all { ch -> ch in '0'..'9' }
+            }
+        ) {
+            return null
+        }
         val out = ByteArray(4)
         for (i in 0 until 4) {
             val v = labels[i].toIntOrNull() ?: return null

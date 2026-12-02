@@ -19,6 +19,8 @@ import persona.spacepro.state.OptimisticStatus
 import persona.spacepro.state.RemoteScreenTarget
 import persona.spacepro.state.SpatialAppController
 import persona.spacepro.state.SpatialUiState
+import persona.spacepro.state.SubwindowMode
+import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.TranscriptRow
 import persona.spacepro.state.projectTranscriptRows
 import persona.spacepro.ui.SpatialTokens
@@ -74,6 +76,16 @@ class SpaceProCoreLogicTest {
         assertNull(PairingInputParser.parse("http://public.example.com:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://$lanHost.attacker.com:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://127.0.0.1.nip.io:18660", "manual-tok"))
+        // Leading-zero IPv4 octets are parsed as octal by Chromium/WHATWG URL and must be rejected.
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val octalRfc1918 = listOf("172", "016", "0", "1").joinToString(".")
+        val octalCgnat = listOf("100", "077", "0", "1").joinToString(".")
+        val octalLan = listOf("192", "168", "01", "50").joinToString(".")
+        assertNull(PairingInputParser.parse("http://$octalTen:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalRfc1918:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalCgnat:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$octalLan:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[::ffff:$octalTen]:18660", "manual-tok"))
         assertNotNull(PairingInputParser.parse("http://[fd00::1]:18660", "manual-tok"))
         assertNotNull(PairingInputParser.parse("http://[fe80::1]:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("http://[2001:db8::1]:18660", "manual-tok"))
@@ -110,6 +122,13 @@ class SpaceProCoreLogicTest {
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://public.example.com:18660"))
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$lanHost.attacker.com:18660"))
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://127.0.0.1.nip.io:18660"))
+        val octalTen = listOf("010", "0", "0", "1").joinToString(".")
+        val octalRfc1918 = listOf("172", "016", "0", "1").joinToString(".")
+        val octalCgnat = listOf("100", "077", "0", "1").joinToString(".")
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$octalTen:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$octalRfc1918:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$octalCgnat:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://[::ffff:$octalTen]:18660"))
         assertTrue(RfbProtocol.isSameHubOrigin("https://hub.example.com/screen/m1", "https://hub.example.com:443"))
         assertTrue(
             RfbProtocol.isSameHubOrigin(
@@ -255,5 +274,59 @@ class SpaceProCoreLogicTest {
         assertEquals("mac-b", state.remoteScreenTarget?.machineId)
         assertEquals(true, state.remoteScreenTargets["mac-a"]?.viewOnly)
         assertEquals(false, state.remoteScreenTargets["mac-b"]?.viewOnly)
+    }
+
+    @Test
+    fun needsYouTransitionsAndResolutionUnsubscribeTerminalsAndDepartedSessions() {
+        val controller = SpatialAppController()
+        val sessionA = SessionKey("mac-1", "agent-a")
+        val sessionB = SessionKey("mac-1", "agent-b")
+        val interactionA = Interaction(
+            id = "int-a",
+            machineId = sessionA.machineId,
+            sessionId = sessionA.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:00:00Z",
+        )
+        val interactionB = Interaction(
+            id = "int-b",
+            machineId = sessionB.machineId,
+            sessionId = sessionB.sessionId,
+            kind = "permission",
+            createdAt = "2026-12-03T02:05:00Z",
+        )
+        controller.seedTestStateForTest(
+            state = SpatialUiState(
+                selectedAgentSessionKey = sessionA,
+                subwindowMode = SubwindowMode.AgentInspector(sessionA, SubwindowTab.Terminal),
+                pendingInteractions = listOf(interactionA, interactionB),
+            ),
+            subscribed = setOf(sessionA),
+            activeTerminals = setOf(sessionA),
+        )
+
+        // Switching AgentInspector(sessionA) -> NeedsYouReviewer on the same sessionA must drop the terminal stream.
+        controller.reviewNextNeedsYou()
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-a"), controller.state.value.subwindowMode)
+        assertFalse(sessionA in controller.activeTerminalSessionsSnapshot())
+        assertTrue(sessionA in controller.subscribedSessionsSnapshot())
+
+        // Resolving int-a advances reviewer to int-b on sessionB and unsubscribes departed sessionA.
+        controller.applyInteractionResolvedForTest("int-a")
+        assertEquals(SubwindowMode.NeedsYouReviewer("int-b"), controller.state.value.subwindowMode)
+        assertFalse(sessionA in controller.subscribedSessionsSnapshot())
+        assertFalse(sessionA in controller.activeTerminalSessionsSnapshot())
+        assertTrue(sessionB in controller.subscribedSessionsSnapshot())
+
+        // Resolving the final interaction clears reviewer to null and unsubscribes sessionB cleanly.
+        controller.applyInteractionResolvedForTest("int-b")
+        assertEquals(SubwindowMode.NeedsYouReviewer(null), controller.state.value.subwindowMode)
+        assertTrue(controller.subscribedSessionsSnapshot().isEmpty())
+        assertTrue(controller.activeTerminalSessionsSnapshot().isEmpty())
+
+        // Teardown via exitDemo bumps lifecycleGen monotonically.
+        val beforeGen = controller.currentLifecycleGenForTest()
+        controller.exitDemo()
+        assertTrue(controller.currentLifecycleGenForTest() > beforeGen)
     }
 }
