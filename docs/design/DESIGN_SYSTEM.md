@@ -3858,15 +3858,20 @@ card, "Hidden" under its name. The greeting and its summary are not part of it a
 
 ## Arranging conversations in place (#12017)
 
-The Assistant's ordinary conversations use the same progressive-disclosure pattern in the sidebar's Recent and in All
-chats. **Arrange chats** lives in an existing row/display menu, so an untouched list has no extra handles or buttons.
-While arranging, each row keeps its own content, made `inert`; a grip starts an HTML drag onto another row, and named
-**Move up / Move down** `IconButton`s provide the same action to keyboard and touch users. The edit heading explains
-that the order is shared, with **Use activity time** (Reset with Undo) and **Done**. The main conversation and the
-Directions group stay fixed; a new or not-yet-loaded conversation remains visible in a deterministic place rather than
-being discarded. Android uses the same edit state and actions with its native long-press drag pattern. With no saved
+The Assistant's ordinary conversations are moved in place in the sidebar's Recent and in All chats, with no mode and
+no handles on an untouched list (the owner, 2026-12-02; an **Arrange chats** mode reached from the row menu came
+before). With a mouse or a pen, press a row and hold it still for 300 ms: it lifts (half faded, the pointer a closed
+hand), a 2 px accent line on the row under the pointer shows where it lands (above that row when it moves up, below
+when it moves down), and the release saves the whole order; Escape or a release away from the rows puts it back, a
+press that moves sooner is an ordinary click or drag, and the click that ends a move never opens the row
+(`web/src/views/assistant/hold-arrange.ts`, loaded on the first pointer over the list). A finger's long press keeps
+opening the row's menu, where **Move up / Move down** (with "Or press and hold a row, then drag it" as their tooltip)
+do the same for touch and keyboard users, and **Use activity time** (Reset with Undo) appears once the order is the
+user's own: in the row menu in Recent, in the display options in All chats. The main conversation, the built-in
+supervisor and the Directions group stay fixed; a new or not-yet-loaded conversation remains visible in a deterministic place rather than
+being discarded. Android uses its native long-press drag pattern. With no saved
 choice, the existing activity-time groups and rows are exactly as before. This is presentation only: it neither pins a
-conversation nor changes supervision. The shared row and edit heading add no color, spacing or elevation tokens.
+conversation nor changes supervision. The lifted row and the drop line add no color, spacing or elevation tokens.
 
 ## Choosing conversation tag filters (#12018)
 

@@ -34,8 +34,7 @@ import { saveRecentTaskChats } from "../../lib/recent-task-chats";
 import { RECENT_COUNTS, setRecentCount, useRecentCount } from "../../lib/sidebar-recent";
 import { composing } from "../../lib/send-history";
 import { useConversationArrange } from "../../lib/use-conversation-arrange";
-import { ConversationArrangeBar } from "./ConversationArrangeBar";
-import { ConversationOrderRow } from "./ConversationOrderRow";
+import { holdArrangeDown, preloadHoldArrange } from "./hold-arrange-trigger";
 import { ConversationTagFilterBar } from "./ConversationTagFilterBar";
 import { tagFilterEntries } from "../../lib/conversation-tag-filters";
 import { saveConversationTagFilters } from "../../lib/conversation-tag-filters-save";
@@ -178,7 +177,12 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   const tagFiltersSupported = assistant?.conversation_tag_filters !== undefined;
   const visible = useMemo(() => withTag(hits, activeTag), [hits, activeTag]);
   const orderRows = useMemo(() => visible.filter((s) => !s.archived && s.session_id !== assistant?.main), [visible, assistant?.main]);
-  const { saved: conversationOrder, arranging, start: startArranging, done: doneArranging, move, step, reset } = useConversationArrange(orderRows);
+  // a press and hold on a row moves it (hold-arrange-trigger.ts); a row's menu has Move up / Move down
+  const { saved: conversationOrder, step, reset } = useConversationArrange(orderRows);
+  const orderAt = (s: Conversation) => {
+    const index = orderRows.findIndex((x) => x.session_id === s.session_id);
+    return index < 0 ? undefined : { first: index === 0, last: index === orderRows.length - 1, step: (by: -1 | 1) => step(s.session_id, by) };
+  };
   const { main, days, archived } = useMemo(() => arrange(visible, assistant?.main, new Date(nowMs), conversationOrder), [visible, assistant?.main, nowMs, conversationOrder]);
   const total = all.filter((s) => !s.archived).length;
   const searching = query.trim() !== "";
@@ -241,7 +245,7 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   // that has it) and how many it lists (this browser's), the same settings as Settings has.
   const recentTaskChats = assistant?.recent_task_chats;
   const optionItems: MenuItem[] = [
-    ...(orderRows.length ? [{ key: "arrange", label: t("conversation-menu.arrange_chats"), icon: "menu" as const, onSelect: startArranging }] : []),
+    ...(conversationOrder?.length ? [{ key: "order-reset", label: t("conversation-order.order_reset"), icon: "clock" as const, onSelect: reset }] : []),
     ...(tagFiltersSupported ? [{ key: "tag-filters", label: t("conversation-tag-filters.customize"), icon: "tag" as const, onSelect: () => setEditingTagFilters(true) }] : []),
     ...(typeof recentTaskChats === "boolean"
       ? [{
@@ -311,8 +315,6 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
             onDone={() => setEditingTagFilters(false)}
           />
 
-          {arranging && <ConversationArrangeBar custom={!!conversationOrder?.length} onReset={reset} onDone={doneArranging} />}
-
           {loading && (
             <div className="flex justify-center py-16">
               <Loading />
@@ -355,22 +357,18 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
             </section>
           )}
 
+          <div onPointerDown={(e) => holdArrangeDown(e, () => orderRows)} onPointerEnter={preloadHoldArrange}>
           {days.map((d) => (
             <section key={d.title} className="mb-5">
               <SectionTitle>{d.title}</SectionTitle>
               <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
-                {d.items.map((s) => {
-                  const row = <ConvRow key={s.session_id} s={s} now={nowMs} said={searching ? saidBy.get(s.session_id) : undefined} fit={fit} onRename={setRenaming} onArchive={archive} onEditTags={setTagging} />;
-                  if (!arranging) return row;
-                  return (
-                    <ConversationOrderRow key={s.session_id} id={s.session_id} title={conversationTitle(s)} index={orderRows.findIndex((x) => x.session_id === s.session_id)} count={orderRows.length} onMove={move} onStep={step}>
-                      {row}
-                    </ConversationOrderRow>
-                  );
-                })}
+                {d.items.map((s) => (
+                  <ConvRow key={s.session_id} s={s} now={nowMs} said={searching ? saidBy.get(s.session_id) : undefined} fit={fit} order={orderAt(s)} onRename={setRenaming} onArchive={archive} onEditTags={setTagging} />
+                ))}
               </div>
             </section>
           ))}
+          </div>
 
           {archived.length > 0 && (
             <section className="mb-5">
@@ -445,8 +443,10 @@ function ConvChannel({ ids }: { ids?: string[] }) {
   );
 }
 
-function ConvRow({ s, main, now, said, fit, onRename, onArchive, onEditTags }: {
+function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTags }: {
   s: Conversation; main?: boolean; now: number; said?: AssistantSearchHit; fit?: "phone" | "wide";
+  /** Its place among the ordinary conversations: a press and hold moves it, the menu steps it (#12017) */
+  order?: { first: boolean; last: boolean; step: (by: -1 | 1) => void };
   onRename: (s: Conversation) => void; onArchive: (s: Conversation, on: boolean) => void;
   onEditTags: (s: Conversation) => void;
 }) {
@@ -480,10 +480,14 @@ function ConvRow({ s, main, now, said, fit, onRename, onArchive, onEditTags }: {
           ? { key: "unarchive", label: t("assistant-history.unarchive"), icon: "archive" as const, onSelect: () => onArchive(s, false) }
           : { key: "archive", label: t("assistant-history.archive"), icon: "archive" as const, onSelect: () => onArchive(s, true) }]
       : []),
+    ...(order && own ? [
+      { key: "move-up", label: t("conversation-order.menu_move_up"), icon: "up" as const, tip: t("conversation-order.hold_hint"), disabled: order.first, divider: true, onSelect: () => order.step(-1) },
+      { key: "move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown" as const, tip: t("conversation-order.hold_hint"), disabled: order.last, onSelect: () => order.step(1) },
+    ] : []),
     ...(canDelete ? [{ key: "delete", label: t("conversation-menu.delete"), icon: "trash" as const, danger: true, divider: true, onSelect: () => setDeleting(true) }] : []),
   ];
   return (
-    <div className={cx("group relative flex items-center gap-1 pr-2 transition-colors hover:bg-hover", menu.anchor && "bg-hover")}>
+    <div data-arrange-row={order && own ? s.session_id : undefined} className={cx("group relative flex items-center gap-1 pr-2 transition-colors hover:bg-hover", menu.anchor && "bg-hover")}>
       <a
         href={href(route)}
         onClick={(e) => {

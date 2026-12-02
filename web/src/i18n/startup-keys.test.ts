@@ -240,7 +240,7 @@ describe("startupMatcher", () => {
     for (const key of ["actions", "archive", "archived", "unarchived", "undo"]) {
       expect(configured(`conversation-menu.${key}`), key).toBe(true);
     }
-    for (const key of ["rename", "delete", "end", "make_leader", "copy_id", "arrange_chats"]) {
+    for (const key of ["rename", "delete", "end", "make_leader", "copy_id"]) {
       expect(configured(`conversation-menu.${key}`), key).toBe(false);
     }
 

@@ -7,6 +7,7 @@ import { navigate, routeAt, type Route } from "../lib/router";
 import { sameValue } from "../lib/stable-lines";
 import { getState, hubHas, useStore } from "../lib/store";
 import type { Session } from "../lib/types";
+import { useConversationArrange } from "../lib/use-conversation-arrange";
 import { Dialog, Loading, Menu, type MenuItem, type ToastAction } from "../ui/atoms";
 import type { MenuAt } from "../ui/menu-model";
 import { t } from "../i18n";
@@ -121,7 +122,9 @@ export interface ConversationRowMenuProps {
   anchor: HTMLElement;
   at?: MenuAt;
   onClose: () => void;
-  onArrange?: () => void;
+  /** The ordinary conversations this one is ordered among (the sidebar's Recent): Move up / Move down / Use activity
+   *  time, the keyboard's and a finger's way to what a press and hold does (hold-arrange.ts). */
+  order?: readonly Session[];
   onEditTagGroups?: () => void;
   onNavigate?: () => void;
   deps?: ConversationRowMenuDeps;
@@ -378,7 +381,7 @@ interface ConversationRowMenuBodyProps {
   startingNewMain: boolean;
   hasCustomItems: boolean;
   controlledItems?: readonly MenuItem[];
-  hasArrange: boolean;
+  orderItems: MenuItem[];
   hasEditTagGroups: boolean;
   effectiveEpoch: number;
   deletingGen: number;
@@ -386,7 +389,6 @@ interface ConversationRowMenuBodyProps {
   deps?: ConversationRowMenuDeps;
   depsRef: { current?: ConversationRowMenuDeps };
   onCloseRef: { current: () => void };
-  onArrangeRef: { current?: () => void };
   onEditTagGroupsRef: { current?: () => void };
   onNavigateRef: { current?: () => void };
   canDeleteRef: { current: boolean };
@@ -413,7 +415,7 @@ function ConversationRowMenuBody({
   startingNewMain,
   hasCustomItems,
   controlledItems,
-  hasArrange,
+  orderItems,
   hasEditTagGroups,
   effectiveEpoch,
   deletingGen,
@@ -421,7 +423,6 @@ function ConversationRowMenuBody({
   deps,
   depsRef,
   onCloseRef,
-  onArrangeRef,
   onEditTagGroupsRef,
   onNavigateRef,
   canDeleteRef,
@@ -548,16 +549,11 @@ function ConversationRowMenuBody({
       },
     });
   }
-  if (hasArrange && !builtIn) {
-    baseItems.unshift({
-      key: "arrange",
-      label: t("conversation-menu.arrange_chats"),
-      icon: "menu",
-      onSelect: () => {
-        if (!isMenuCurrent()) return;
-        onArrangeRef.current?.();
-      },
-    });
+  if (orderItems.length && !builtIn) {
+    // before the destructive end, set off by a hairline
+    const at = baseItems.findIndex((it) => it.danger);
+    const moves = orderItems.map((it, i) => ({ ...it, divider: i === 0, onSelect: () => (isMenuCurrent() ? it.onSelect() : undefined) }));
+    baseItems.splice(at < 0 ? baseItems.length : at, 0, ...moves);
   }
 
   const items = fenceMenuItems(baseItems, effectiveEpoch, pendingActionsRef.current, isMenuCurrent, isOpCurrent);
@@ -591,7 +587,7 @@ function ConversationRowMenuBody({
 }
 
 /** The menu of a row (`at`: where a right click opened it; without it, beside `anchor`). */
-export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onClose, onArrange, onEditTagGroups, onNavigate, deps }: ConversationRowMenuProps) {
+export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onClose, order, onEditTagGroups, onNavigate, deps }: ConversationRowMenuProps) {
   const trackedScope = useTrackedScope(deps?.scopeKey, deps?.subscribeScopeKey);
   const rowScope = JSON.stringify([trackedScope.token, s.machine_id, s.session_id, s.manager ?? "", main, Boolean(builtIn)]);
   const [scope, setScope] = useState<{ key: string; epoch: number }>(() => ({ key: rowScope, epoch: 1 }));
@@ -676,7 +672,6 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
   const activeNewMainGenRef = useRef(newMainGen);
   const depsRef = useRef(deps);
   const onCloseRef = useRef(onClose);
-  const onArrangeRef = useRef(onArrange);
   const onEditTagGroupsRef = useRef(onEditTagGroups);
   const onNavigateRef = useRef(onNavigate);
   const canDeleteRef = useRef(controlledCanDelete ?? false);
@@ -691,7 +686,6 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
   useLayoutEffect(() => {
     depsRef.current = deps;
     onCloseRef.current = onClose;
-    onArrangeRef.current = onArrange;
     onEditTagGroupsRef.current = onEditTagGroups;
     onNavigateRef.current = onNavigate;
     sRef.current = s;
@@ -771,7 +765,7 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
 
   const p = at ?? { anchor };
   const hasCustomItems = deps?.items !== undefined;
-  const hasArrange = Boolean(onArrange);
+  const orderItems = useOrderItems(s, order);
   const hasEditTagGroups = Boolean(onEditTagGroups);
   const renderBody = (canDelete: boolean, mainCaps: MainCapabilities) => (
     <ConversationRowMenuBody
@@ -786,7 +780,7 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
       startingNewMain={startingNewMain}
       hasCustomItems={hasCustomItems}
       controlledItems={controlledItems}
-      hasArrange={hasArrange}
+      orderItems={orderItems}
       hasEditTagGroups={hasEditTagGroups}
       effectiveEpoch={effectiveEpoch}
       deletingGen={capturedGen}
@@ -794,7 +788,6 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
       deps={deps}
       depsRef={depsRef}
       onCloseRef={onCloseRef}
-      onArrangeRef={onArrangeRef}
       onEditTagGroupsRef={onEditTagGroupsRef}
       onNavigateRef={onNavigateRef}
       canDeleteRef={canDeleteRef}
@@ -824,3 +817,20 @@ export function ConversationRowMenu({ s, main, leader, builtIn, anchor, at, onCl
 }
 
 export default ConversationRowMenu;
+
+/** Move up / Move down among `order` and, once the order is the user's own, Use activity time (#12017): what a press and
+ *  hold on a row does (hold-arrange.ts), for the keyboard and a finger. */
+function useOrderItems(s: Session, order: readonly Session[] | undefined): MenuItem[] {
+  const rows = order ?? NO_ROWS;
+  const { saved, step, reset } = useConversationArrange(rows);
+  const index = rows.findIndex((row) => row.session_id === s.session_id);
+  if (index < 0) return [];
+  const tip = t("conversation-order.hold_hint");
+  return [
+    { key: "move-up", label: t("conversation-order.menu_move_up"), icon: "up", tip, disabled: index === 0, onSelect: () => step(s.session_id, -1) },
+    { key: "move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown", tip, disabled: index === rows.length - 1, onSelect: () => step(s.session_id, 1) },
+    ...(saved?.length ? [{ key: "order-reset", label: t("conversation-order.order_reset"), icon: "clock" as const, onSelect: reset }] : []),
+  ];
+}
+
+const NO_ROWS: readonly Session[] = [];
