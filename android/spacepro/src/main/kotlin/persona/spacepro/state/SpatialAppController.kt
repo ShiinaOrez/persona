@@ -3,6 +3,7 @@ package persona.spacepro.state
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +89,7 @@ class SpatialAppController(
     private var noticeCollectorJob: Job? = null
     private var connectionStateJob: Job? = null
     private val terminalGridsLock = Any()
+    private val hubStorageLock = Any()
     private val terminalGrids = mutableMapOf<SessionKey, ScrollbackGrid>()
     private val subscribedSessions = mutableSetOf<SessionKey>()
     private val activeTerminalSessions = mutableSetOf<SessionKey>()
@@ -179,8 +181,16 @@ class SpatialAppController(
         _state.update { it.copy(reviewedPlanIds = it.reviewedPlanIds + interactionId) }
     }
 
+    private fun subwindowSessionKey(state: SpatialUiState): SessionKey? = when (val mode = state.subwindowMode) {
+        is SubwindowMode.AgentInspector -> mode.sessionKey
+        is SubwindowMode.NeedsYouReviewer -> mode.interactionId?.let { id ->
+            state.pendingInteractions.firstOrNull { it.id == id }?.sessionKey
+        }
+        SubwindowMode.None, SubwindowMode.PicoHooks -> null
+    }
+
     fun openAgentInSubwindow(sessionKey: SessionKey, tab: SubwindowTab = SubwindowTab.Terminal) {
-        val previous = (_state.value.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey
+        val previous = subwindowSessionKey(_state.value)
         _state.update {
             it.copy(
                 selectedAgentSessionKey = sessionKey,
@@ -205,7 +215,7 @@ class SpatialAppController(
     }
 
     fun closeSubwindow() {
-        val closingKey = (_state.value.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey
+        val closingKey = subwindowSessionKey(_state.value)
         _state.update { it.copy(subwindowMode = SubwindowMode.None) }
         if (closingKey != null) {
             unsubscribeTerminalIfUnused(closingKey)
@@ -214,7 +224,7 @@ class SpatialAppController(
     }
 
     fun openPicoHooksSubwindow() {
-        val closingKey = (_state.value.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey
+        val closingKey = subwindowSessionKey(_state.value)
         _state.update { it.copy(subwindowMode = SubwindowMode.PicoHooks) }
         if (closingKey != null) {
             unsubscribeTerminalIfUnused(closingKey)
@@ -224,7 +234,7 @@ class SpatialAppController(
 
     /** Matches visionOS Needs You behavior: jumps to oldest pending interaction, or cycles to the next one. */
     fun reviewNextNeedsYou() {
-        val closingKey = (_state.value.subwindowMode as? SubwindowMode.AgentInspector)?.sessionKey
+        val closingKey = subwindowSessionKey(_state.value)
         val pending = _state.value.actionableInteractions
         if (pending.isEmpty()) {
             _state.update { it.copy(subwindowMode = SubwindowMode.NeedsYouReviewer(null)) }
@@ -247,7 +257,7 @@ class SpatialAppController(
                 subwindowMode = SubwindowMode.NeedsYouReviewer(next.id),
             )
         }
-        if (closingKey != null) {
+        if (closingKey != null && closingKey != next.sessionKey) {
             unsubscribeTerminalIfUnused(closingKey)
             unsubscribeSessionIfUnused(closingKey)
         }
@@ -440,8 +450,8 @@ class SpatialAppController(
             return
         }
         pairingJob?.cancel()
-        lateinit var launchedJob: Job
-        launchedJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val thisJob = coroutineContext[Job]
             _state.update {
                 it.copy(
                     pairingStatus = PairingStatus.Connecting("probe"),
@@ -462,29 +472,31 @@ class SpatialAppController(
                     token = parsed.token,
                     deviceName = "PICO Space Pro",
                 ) { progress ->
-                    if (isActive && pairingJob === launchedJob) {
+                    if (isActive && pairingJob === thisJob) {
                         _state.update { it.copy(pairingStatus = PairingStatus.Connecting(progress.stage.name)) }
                     }
                 }
-                // Fence completion if user switched to Demo, disconnected, or started a newer pairing attempt.
-                if (!isActive || pairingJob !== launchedJob) return@launch
-                val persisted = persistPairedHub(
-                    context = context,
-                    hubId = paired.hubId,
-                    address = paired.address,
-                    token = paired.token,
-                    fingerprint = paired.fingerprint,
-                    deviceId = paired.deviceId,
-                    candidates = paired.candidates,
-                    systemOrigins = paired.systemOrigins,
-                )
+                // Fence persistence against concurrent disconnectHub / enterDemo / newer pairing.
+                val persisted = synchronized(hubStorageLock) {
+                    if (!isActive || pairingJob !== thisJob) return@synchronized null
+                    persistPairedHub(
+                        context = context,
+                        hubId = paired.hubId,
+                        address = paired.address,
+                        token = paired.token,
+                        fingerprint = paired.fingerprint,
+                        deviceId = paired.deviceId,
+                        candidates = paired.candidates,
+                        systemOrigins = paired.systemOrigins,
+                    )
+                } ?: return@launch
                 if (!persisted) {
                     _state.update {
                         it.copy(pairingStatus = PairingStatus.Failed("secure_storage_unavailable"))
                     }
                     return@launch
                 }
-                if (!isActive || pairingJob !== launchedJob) return@launch
+                if (!isActive || pairingJob !== thisJob) return@launch
                 connectLiveHub(
                     hubId = paired.hubId,
                     address = paired.address,
@@ -497,25 +509,28 @@ class SpatialAppController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (isActive && pairingJob === launchedJob) {
+                if (isActive && pairingJob === thisJob) {
                     _state.update {
                         it.copy(pairingStatus = PairingStatus.Failed(error.message ?: error.javaClass.simpleName))
                     }
                 }
             } finally {
                 client?.close()
-                if (pairingJob === launchedJob) {
+                if (pairingJob === thisJob) {
                     pairingJob = null
                 }
             }
         }
-        pairingJob = launchedJob
+        pairingJob = job
+        job.start()
     }
 
     fun disconnectHub(context: Context) {
-        pairingJob?.cancel()
-        pairingJob = null
-        clearPersistedHub(context)
+        synchronized(hubStorageLock) {
+            pairingJob?.cancel()
+            pairingJob = null
+            clearPersistedHub(context)
+        }
         teardownActiveHub()
         _state.update {
             SpatialUiState(
@@ -1032,7 +1047,12 @@ class SpatialAppController(
         if (activeLiveConnection !== connection) return
         (activeMessageTransport as? HttpMessageTransport)?.onReady()
         val initialAssistant = sessions.firstOrNull { it.assistant }
+        var newlySelectedAssistant: SessionKey? = null
         _state.update { current ->
+            if (activeLiveConnection !== connection) return@update current
+            if (current.selectedAssistantSessionKey == null && initialAssistant != null) {
+                newlySelectedAssistant = initialAssistant.key
+            }
             current.copy(
                 machines = machines,
                 sessions = sessions,
@@ -1040,18 +1060,21 @@ class SpatialAppController(
                 pendingInteractions = interactions,
             )
         }
-        if (activeLiveConnection !== connection) return
-        initialAssistant?.key?.let { key ->
-            synchronized(terminalGridsLock) { subscribedSessions += key }
-            loadSessionItems(key)
+        val sessionsToSubscribe = synchronized(terminalGridsLock) {
+            if (activeLiveConnection !== connection) return
+            newlySelectedAssistant?.let { subscribedSessions += it }
+            subscribedSessions.toList()
         }
-        // Re-subscribe all opened Assistant/Agent sessions and active terminals across reconnects.
-        val sessionsToSubscribe = synchronized(terminalGridsLock) { subscribedSessions.toList() }
+        newlySelectedAssistant?.let(::loadSessionItems)
+        // Re-subscribe all active Assistant/Agent sessions and open terminals across reconnects.
         sessionsToSubscribe.forEach { key ->
             if (activeLiveConnection !== connection) return
             sendSessionSubscribe(connection, key)
         }
-        val terminalsToResubscribe = synchronized(terminalGridsLock) { activeTerminalSessions.toList() }
+        val terminalsToResubscribe = synchronized(terminalGridsLock) {
+            if (activeLiveConnection !== connection) return
+            activeTerminalSessions.toList()
+        }
         val liveTerminal = activeTerminalTransport
         if (liveTerminal != null && activeLiveConnection === connection) {
             terminalsToResubscribe.forEach { key ->

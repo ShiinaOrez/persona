@@ -141,33 +141,38 @@ fun RemoteScreenWindow(
             if (!target.demoMode && !hubUrl.isNullOrBlank() && !bearer.isNullOrBlank()) {
                 val allowedUrl = RfbProtocol.isAllowedHubScreenUrl(hubUrl)
                 val expectedPin = target.hubFingerprint?.takeIf(String::isNotBlank)
-                val requiresSpkiPreflight = allowedUrl &&
+                val pinForPreflight = if (
+                    allowedUrl &&
                     !target.systemTrusted &&
-                    expectedPin != null &&
                     hubUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    expectedPin
+                } else {
+                    null
+                }
 
-                var pinState by remember(hubUrl, expectedPin, target.systemTrusted, reloadNonce) {
+                var pinState by remember(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
                     mutableStateOf(
                         when {
                             !allowedUrl -> PinPreflightState.Failed
-                            requiresSpkiPreflight -> PinPreflightState.Checking
+                            pinForPreflight != null -> PinPreflightState.Checking
                             else -> PinPreflightState.Verified
                         },
                     )
                 }
 
-                LaunchedEffect(hubUrl, expectedPin, target.systemTrusted, reloadNonce) {
+                LaunchedEffect(hubUrl, pinForPreflight, allowedUrl, reloadNonce) {
                     if (!allowedUrl) {
                         pinState = PinPreflightState.Failed
                         return@LaunchedEffect
                     }
-                    if (!requiresSpkiPreflight || expectedPin == null) {
+                    if (pinForPreflight == null) {
                         pinState = PinPreflightState.Verified
                         return@LaunchedEffect
                     }
                     pinState = PinPreflightState.Checking
                     val ok = withContext(Dispatchers.IO) {
-                        RfbProtocol.verifyPinnedHubTls(hubUrl, expectedPin)
+                        RfbProtocol.verifyPinnedHubTls(hubUrl, pinForPreflight)
                     }
                     pinState = if (ok) PinPreflightState.Verified else PinPreflightState.Failed
                 }

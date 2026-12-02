@@ -72,6 +72,11 @@ class SpaceProCoreLogicTest {
         assertEquals("http://$lanHost:18660", lan!!.url)
 
         assertNull(PairingInputParser.parse("http://public.example.com:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://$lanHost.attacker.com:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://127.0.0.1.nip.io:18660", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("http://[fd00::1]:18660", "manual-tok"))
+        assertNotNull(PairingInputParser.parse("http://[fe80::1]:18660", "manual-tok"))
+        assertNull(PairingInputParser.parse("http://[2001:db8::1]:18660", "manual-tok"))
         assertNull(PairingInputParser.parse("https://hub.example.com", ""))
     }
 
@@ -101,8 +106,17 @@ class SpaceProCoreLogicTest {
         assertTrue(RfbProtocol.isAllowedHubScreenUrl("https://hub.example.com"))
         assertTrue(RfbProtocol.isAllowedHubScreenUrl("http://$lanHost:18660"))
         assertTrue(RfbProtocol.isAllowedHubScreenUrl("http://127.0.0.1:18660"))
+        assertTrue(RfbProtocol.isAllowedHubScreenUrl("http://[fd00::1]:18660"))
         assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://public.example.com:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://$lanHost.attacker.com:18660"))
+        assertFalse(RfbProtocol.isAllowedHubScreenUrl("http://127.0.0.1.nip.io:18660"))
         assertTrue(RfbProtocol.isSameHubOrigin("https://hub.example.com/screen/m1", "https://hub.example.com:443"))
+        assertTrue(
+            RfbProtocol.isSameHubOrigin(
+                "https://[2001:0db8:0000:0000:0000:0000:0000:0001]:443/screen/m1",
+                "https://[2001:db8::1]",
+            ),
+        )
         assertFalse(RfbProtocol.isSameHubOrigin("https://evil.example.com/screen/m1", "https://hub.example.com"))
         assertFalse(RfbProtocol.isSameHubOrigin("http://hub.example.com/screen/m1", "https://hub.example.com"))
 
