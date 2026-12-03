@@ -672,7 +672,7 @@ func TestRecallExtensionMemoryProjectFilteringAndBoost(t *testing.T) {
 }
 
 // End-to-end verification: proto.AssistantEntriesParams JSON omitempty, decisions_query MCP tool schema/description,
-// toolEntries, and NodeRequest("mcp.call") forward project cleanly into recallExtensionMemory without weakening
+// toolEntries, and mcpCall forward project cleanly into recallExtensionMemory without weakening
 // visibility isolation or ledger_filters handling.
 func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 	ctx := context.Background()
@@ -748,26 +748,13 @@ func TestDecisionsQueryProjectEndToEnd(t *testing.T) {
 		t.Fatalf("toolEntries(tag+project) = %v omitted=%q (raw=%s)", ids, omitted, raw)
 	}
 
-	// Full MCP call dispatch via NodeRequest("mcp.call") forwards project end-to-end.
-	mcpReq, err := json.Marshal(map[string]any{
-		"name":       "decisions_query",
-		"args":       json.RawMessage(`{"tag":"deploy","project":"alpha"}`),
-		"session_id": "qa-main",
-		"assistant":  true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resAny, handled, err := s.NodeRequest(ctx, "qa-machine", "mcp.call", mcpReq)
-	if err != nil || !handled {
-		t.Fatalf("NodeRequest(mcp.call): handled=%v err=%v", handled, err)
-	}
-	res, ok := resAny.(proto.ToolResult)
-	if !ok || res.IsError || len(res.Content) == 0 {
-		t.Fatalf("unexpected mcp.call result: %+v", resAny)
+	// Full MCP call dispatch via mcpCall -> Tool -> runTool -> toolEntries forwards project end-to-end.
+	res := s.mcpCall(ctx, "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"deploy","project":"alpha"}`), true)
+	if res.IsError || len(res.Content) == 0 {
+		t.Fatalf("unexpected mcpCall result: %+v", res)
 	}
 	if ids, omitted := parseMemoryIDs(res.Content[0].Text); !slices.Equal(ids, []string{"qa-alpha", "qa-global"}) || omitted != "" {
-		t.Fatalf("mcp.call(decisions_query) = %v omitted=%q (raw=%s)", ids, omitted, res.Content[0].Text)
+		t.Fatalf("mcpCall(decisions_query) = %v omitted=%q (raw=%s)", ids, omitted, res.Content[0].Text)
 	}
 
 	// Project alone (no tag) through decisions_query still filters beta and boosts alpha above global.
