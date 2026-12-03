@@ -3898,7 +3898,8 @@ final class AppModel {
     }
 
     /// Keep an open/subscribed row only when this landing filtered by `manager` and the row's own manager is a
-    /// different nonempty id. An unfiltered landing, or one for the row's manager, leaves removals as they are.
+    /// different nonempty id, with its space's other tabs of that manager (`keepSpaceMates`). An unfiltered landing, or
+    /// one for the row's manager, leaves removals as they are.
     /// Keys kept here are remembered so `sessions_list` can refresh them on a complete hub (#8748).
     private func retainHeldSessionRows(_ updates: inout [MachineRef: [Session]], group: String, manager: String?) {
         let held = heldSessionKeys(group: group)
@@ -3921,6 +3922,19 @@ final class AppModel {
             }
             updates[key.machineRef] = Self.replacing(row, in: updates[key.machineRef] ?? [])
             retainedSessionKeys.insert(key)
+            keepSpaceMates(of: row, on: key.machineRef, manager: rowManager, in: &updates)
+        }
+    }
+
+    /// The rows the app has of a kept chat's space that are its manager's too: the chat's tab strip lists them
+    /// (`siblings(of:)`), and this landing left them out for the same reason it left out the chat. Without them a chat of
+    /// another manager opened from outside (a launch onto it, a notification) showed only its own tab once the current
+    /// assistant's list landed (#21412). They go with the chat: the next filtered landing after it is closed drops them.
+    private func keepSpaceMates(of row: Session, on ref: MachineRef, manager: String, in updates: inout [MachineRef: [Session]]) {
+        guard let space = row.spaceKey else { return }
+        for mate in sessionsByMachine[ref] ?? [] where mate.sessionID != row.sessionID && mate.spaceKey == space && mate.manager == manager {
+            guard updates[ref]?.contains(where: { $0.sessionID == mate.sessionID }) != true else { continue }
+            updates[ref] = Self.replacing(mate, in: updates[ref] ?? [])
         }
     }
 

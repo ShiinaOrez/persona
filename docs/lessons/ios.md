@@ -3473,3 +3473,15 @@ stack offers the less flexible bar only part of the height first; with the keybo
 text was cut to one line with an ellipsis (the Liquid Glass start error, then the privacy line). Give the bar
 `.layoutPriority(1)`, so the list, which scrolls, gives up the height, and keep a reason that must be read whole with
 `.fixedSize(horizontal: false, vertical: true)`, as the BeautifulUI note already did.
+
+## A filtered list landing keeps a held chat, and must keep what that chat shows (2026-12-03, #21412)
+
+On a hub with several assistants the Agents list is the current assistant's (`RuntimeSessionLists.managed`), and its
+complete landing (`landCompleteSessionList`) clears every row it does not list. `retainHeldSessionRows` (#8766) kept an
+open chat of another manager, but only its own row: a launch onto such a chat, a notification or `-openSession`, lost
+its space's other tabs as soon as the current assistant's list landed, and the strip showed one tab. It went unnoticed
+because the order hid it. While the Agents list was built at launch its own load came before the hub's roster, so it
+was unfiltered. #8581 left the list unbuilt until seen, and the filtered landing came after the socket's lists.
+A filtered landing now keeps the held chat's space-mates of its manager too (`keepSpaceMates`). When something is kept
+across a filtered landing for a view, keep everything that view reads around it, and test the landing itself
+(`SessionListTests.aFilteredCompleteLandingKeepsTheOpenChatsSpaceMates`), not only the order it happened to come in.

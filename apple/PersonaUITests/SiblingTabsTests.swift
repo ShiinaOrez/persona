@@ -128,7 +128,7 @@ final class SiblingTabsTests: XCTestCase {
         }
         closeMenu("release")
         XCTAssertTrue(tab("release").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["1 个标签页"].exists)
+        XCTAssertTrue(app.staticTexts["1 个 Agent"].exists) // the list's heading counts its Agents since #2668
         closeMenu("review")
         XCTAssertTrue(app.buttons["空间 weather 的所有 Agent"].waitForNonExistence(timeout: 5))
         let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "同一空间的")).firstMatch
