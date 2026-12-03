@@ -30,6 +30,8 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    /api/v1/machines/{mid}/browser/
 -                    /api/v1/machines/{mid}/cloud
 -                    /api/v1/machines/{mid}/cloud/
+-                    /api/v1/machines/{mid}/code-intel
+-                    /api/v1/machines/{mid}/code-intel/
 -                    /api/v1/machines/{mid}/computer
 -                    /api/v1/machines/{mid}/computer/
 -                    /api/v1/machines/{mid}/desktop
@@ -388,6 +390,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/cloud
 -                    GET /api/v1/machines/{mid}/cloud/audit
 -                    GET /api/v1/machines/{mid}/cloud/snapshots
+-                    GET /api/v1/machines/{mid}/code-intel/status
 -                    GET /api/v1/machines/{mid}/codex-settings
 -                    GET /api/v1/machines/{mid}/codex/{sid}/takeover
 -                    GET /api/v1/machines/{mid}/computer
@@ -815,6 +818,11 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/claude/{sid}/takeover
 -                    POST /api/v1/machines/{mid}/cleanup
 -                    POST /api/v1/machines/{mid}/cloud/actions
+-                    POST /api/v1/machines/{mid}/code-intel/definition
+-                    POST /api/v1/machines/{mid}/code-intel/hover
+-                    POST /api/v1/machines/{mid}/code-intel/implementation
+-                    POST /api/v1/machines/{mid}/code-intel/references
+-                    POST /api/v1/machines/{mid}/code-intel/symbols
 -                    POST /api/v1/machines/{mid}/codex/{sid}/takeover
 -                    POST /api/v1/machines/{mid}/computer/clipboard
 -                    POST /api/v1/machines/{mid}/computer/phone-screen

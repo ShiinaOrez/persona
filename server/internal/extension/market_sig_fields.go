@@ -158,6 +158,7 @@ var catalogItemTypes = map[string]reflect.Type{
 	"web_shells":           reflect.TypeFor[WebShellItem](),
 	"cloud_hosts":          reflect.TypeFor[CloudHostItem](),
 	"text_lookup":          reflect.TypeFor[TextLookupItem](),
+	"code_intelligence":    reflect.TypeFor[CodeIntelligenceItem](),
 }
 
 // Bind the active release, its parsed projection, and the other releases to the proof.

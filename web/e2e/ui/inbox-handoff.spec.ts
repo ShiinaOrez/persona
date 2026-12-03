@@ -8,6 +8,10 @@ const item: MockInboxItem = {
   count: 1, updated_at: AT, tier: "action", version: "v-mail-1",
 };
 
+const conversations = ["Release planning", "Design review", "Community ideas", "Newsletter planning", "Event schedule"].map((title, i) => ({
+  machine_id: MACHINE.id, session_id: `conversation-${i + 1}`, title, active_at: `2026-11-${28 - i}T08:00:00Z`,
+}));
+
 for (const { size, width, mobile } of [
   { size: "desktop", width: 1280, mobile: false },
   { size: "mobile", width: 360, mobile: true },
@@ -17,6 +21,74 @@ for (const { size, width, mobile } of [
 
     for (const theme of ["light", "dark"] as const) {
       for (const textSize of ["standard", "large"] as const) {
+        test(`${theme}, ${textSize} text, existing Persona conversations`, async ({ openApp, page }) => {
+          if (textSize === "large") await page.addInitScript(() => localStorage.setItem("persona.text-size", "large"));
+          const shots = process.env.PERSONA_INBOX_HANDOFF_CONVERSATION_SHOTS;
+          const shotGroup = textSize === "large" ? `${size}-${theme}-large` : `${size}-${theme}`;
+          const shot = async (state: string) => {
+            if (shots) await page.screenshot({ path: join(shots, `${shotGroup}-${state}.png`) });
+          };
+          const writes: { path: string; body: Record<string, unknown> }[] = [];
+          let overflowReads = 0;
+          await openApp({ theme, viewport: { width, height: 800 }, path: "/inbox", inboxItems: [item] });
+          await page.route((url) => url.pathname.endsWith(`/api/v1/inbox/${item.id}`), (route) => {
+            const all = new URL(route.request().url()).searchParams.get("handoff_conversations") === "all";
+            if (all) overflowReads++;
+            return route.fulfill({ json: { ...item, handoff: {
+              presets: [{ id: "background", title: "Look into it", ask: "Check the event dates." }], targets: [], more: 0,
+              conversations: all ? conversations : conversations.slice(0, 3), more_conversations: all ? 0 : 2,
+            } } });
+          });
+          await page.route(/\/api\/v1\/(?:sessions\/[^/]+\/conversation-[^/]+\/messages|inbox\/mail-1\/handoff)$/, (route) => {
+            if (route.request().method() === "POST") writes.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+            return route.fulfill({ json: {} });
+          });
+          await page.locator(`[data-item="${item.id}"] a`).click();
+          if (textSize === "large") await expect(page.locator("html")).toHaveAttribute("data-text-size", "large");
+          const target = page.locator("[data-handoff-target]");
+          await expect(target).toHaveAccessibleName("Hand to: Main chat");
+          await target.click();
+          const topChoice = page.getByRole("menuitemradio", { name: "Release planning", exact: true });
+          await expect(topChoice).toBeVisible();
+          await expect(page.getByRole("menuitemradio", { name: "Design review", exact: true })).toBeVisible();
+          await expect(page.getByRole("menuitemradio", { name: "Community ideas", exact: true })).toHaveCount(0);
+          expect(overflowReads).toBe(0);
+          if (mobile) expect((await topChoice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          await shot("menu");
+
+          await page.getByRole("menuitem", { name: "More conversations…", exact: true }).click();
+          const extra = page.getByRole("menuitemradio", { name: "Event schedule", exact: true });
+          await expect(extra).toBeVisible();
+          await expectInsideViewport(extra);
+          expect(overflowReads).toBe(1);
+          await shot("overflow");
+          await extra.click();
+          await expect(target).toHaveAccessibleName("Hand to: Event schedule");
+
+          await page.getByRole("button", { name: "More", exact: true }).last().click();
+          await page.getByRole("menuitem", { name: "Hand to AI…", exact: true }).click();
+          const dialog = page.getByRole("dialog", { name: "Hand to AI" });
+          await expect(dialog).toBeVisible();
+          await dialog.getByRole("button", { name: "More conversations…", exact: true }).click();
+          const newsletter = dialog.getByRole("radio", { name: "Newsletter planning", exact: true });
+          await newsletter.click();
+          await expect(newsletter).toHaveAttribute("aria-checked", "true");
+          await expectInsideViewport(newsletter);
+          await expectNoHorizontalOverflow(page, '[role="dialog"]');
+          await shot("dialog");
+
+          await dialog.getByRole("button", { name: "Send", exact: true }).click();
+          const result = page.locator('[data-handoff-toast="sent"]');
+          await expect(result).toContainText("Handed to Newsletter planning");
+          expect(writes.map((r) => r.path)).toEqual([`/api/v1/sessions/${MACHINE.id}/conversation-4/messages`, "/api/v1/inbox/mail-1/handoff"]);
+          expect(writes[0].body.text).toContain("Check the event dates.");
+          expect(writes[1].body).toMatchObject({ kind: "conversation", title: "Newsletter planning", session: { machine_id: MACHINE.id, session_id: "conversation-4" } });
+          await expectInsideViewport(result);
+          await shot("sent");
+          await result.getByRole("button", { name: "View", exact: true }).click();
+          await expect(page).toHaveURL(/\/persona\/conversation-4\?machine=demo$/);
+        });
+
         test(`${theme}, ${textSize} text`, async ({ openApp, page }) => {
           if (textSize === "large") await page.addInitScript(() => localStorage.setItem("persona.text-size", "large"));
           const shots = process.env.PERSONA_INBOX_HANDOFF_SHOTS;

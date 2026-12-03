@@ -440,8 +440,7 @@ var Routes = []string{
 	"POST /api/v1/decisions",
 	"GET /api/v1/decisions/{id}",
 	"POST /api/v1/decisions/{id}/withdraw",
-	"GET /api/v1/todos/{id}/deliverables", // task-bound read-only product fallback
-	"GET /api/v1/todos/{id}/timeline",     // its conversation's rounds (todo_timeline.go, #10465)
+	"GET /api/v1/todos/{id}/timeline", // its conversation's rounds (todo_timeline.go, #10465)
 	"POST /api/v1/todos/{id}/decisions",
 	"PATCH /api/v1/todos/{id}/decisions/{did}",
 	"PUT /api/v1/todos/{id}/thread",

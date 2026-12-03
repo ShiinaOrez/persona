@@ -432,6 +432,7 @@ export interface Contributes {
   disk_offload?: DiskOffloadItem[];
   web_shells?: WebShellItem[];
   cloud_hosts?: CloudHostItem[];
+  code_intelligence?: CodeIntelligenceItem[];
   messaging?: MessagingItem[];
   /** Extra keys are opaque JSON; declared properties keep their own types. */
   [key: string]: unknown;
@@ -730,6 +731,58 @@ export interface TextLookupItem {
   /** What the dictionary is called, in a few words. */
   name?: string;
   /** The languages it looks up. Only "en" is accepted for now; omitted means ["en"]. */
+  languages?: string[];
+}
+
+/**
+ * Identifies one code_intelligence provider within its extension.
+ */
+export type CodeIntelligenceContributionID = string & { readonly __brand: "CodeIntelligenceContributionID" };
+/** A CodeIntelligenceContributionID from its raw string. */
+export function codeIntelligenceContributionID(raw: string): CodeIntelligenceContributionID {
+  return raw as CodeIntelligenceContributionID;
+}
+
+/**
+ * A question a code_intelligence provider answers about a file the built-in file viewer shows: definition,
+ * implementation, references, hover, symbols (the file's outline). workspace_symbols and call_hierarchy are reserved:
+ * a manifest may name them, the manager does not ask for them yet.
+ */
+export type CodeIntelCapability = "definition" | "implementation" | "references" | "hover" | "symbols" | "workspace_symbols" | "call_hierarchy";
+export const CODE_INTEL_CAPABILITIES: readonly CodeIntelCapability[] = ["definition", "implementation", "references", "hover", "symbols", "workspace_symbols", "call_hierarchy"];
+
+/** A CodeIntelCapability this app does not know, kept as it came. */
+export interface UnknownCodeIntelCapability {
+  unknown: string;
+}
+
+/** A raw CodeIntelCapability: one this app knows, or UnknownCodeIntelCapability with the raw value. */
+export function parseCodeIntelCapability(raw: string): CodeIntelCapability | UnknownCodeIntelCapability {
+  const known = CODE_INTEL_CAPABILITIES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCodeIntelCapability = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A provider of code intelligence for the built-in file viewer (docs/extensions/extensions.md "Code intelligence for
+ * the file viewer"): where a name is defined or implemented, where it is used, what it is, and a file's outline, on a
+ * computer's files. The manager asks the program (code_intel.status, code_intel.definition,
+ * code_intel.implementation, code_intel.references, code_intel.hover, code_intel.symbols;
+ * code_intelligence.schema.json). Needs the program to speak the protocol.
+ */
+export interface CodeIntelligenceItem {
+  id: CodeIntelligenceContributionID;
+  /** What the provider is called, in a few words. */
+  name?: string;
+  /** The questions it answers, each once. */
+  capabilities: CodeIntelCapability[];
+  /**
+   * The language ids it knows (go, typescript, python, rust…), as the Language Server Protocol names them. Omitted
+   * says nothing.
+   */
   languages?: string[];
 }
 
@@ -5463,4 +5516,284 @@ export interface CloudError {
   safety?: CloudSafety;
   detail?: string;
   machine_id?: CloudMachineID;
+}
+
+/**
+ * A computer's id at the hub.
+ */
+export type CodeIntelMachineID = string & { readonly __brand: "CodeIntelMachineID" };
+/** A CodeIntelMachineID from its raw string. */
+export function codeIntelMachineID(raw: string): CodeIntelMachineID {
+  return raw as CodeIntelMachineID;
+}
+
+/**
+ * What a symbol is, in the provider's own word (function, method, struct, class, interface, variable, constant,
+ * field…): a label to show and pick an icon by, not a closed set. Free text, not a closed set.
+ */
+export type CodeIntelSymbolKind = string;
+
+/**
+ * Whether a language's server is there on the computer: ok, missing (its program is not installed: binary names it)
+ * or disabled (the user switched it off).
+ */
+export type CodeIntelLanguageStatus = "ok" | "missing" | "disabled";
+export const CODE_INTEL_LANGUAGE_STATUSES: readonly CodeIntelLanguageStatus[] = ["ok", "missing", "disabled"];
+
+/** A CodeIntelLanguageStatus this app does not know, kept as it came. */
+export interface UnknownCodeIntelLanguageStatus {
+  unknown: string;
+}
+
+/** A raw CodeIntelLanguageStatus: one this app knows, or UnknownCodeIntelLanguageStatus with the raw value. */
+export function parseCodeIntelLanguageStatus(raw: string): CodeIntelLanguageStatus | UnknownCodeIntelLanguageStatus {
+  const known = CODE_INTEL_LANGUAGE_STATUSES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCodeIntelLanguageStatus = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * Why a provider did not answer, as its program returns it in the error's code: invalid (the question is malformed,
+ * or a file outside every repository came without repo), not_found (no such file), forbidden (the provider does not
+ * read this path: outside the repositories it was set up with, or a secret), unsupported (no language it knows has
+ * this file), stale (the file changed since the viewer read it: data is CodeIntelStaleData), machine_offline (the
+ * computer is not connected), unavailable (anything else that may pass).
+ */
+export type CodeIntelErrorCode = "invalid" | "not_found" | "forbidden" | "unsupported" | "stale" | "machine_offline" | "unavailable";
+export const CODE_INTEL_ERROR_CODES: readonly CodeIntelErrorCode[] = ["invalid", "not_found", "forbidden", "unsupported", "stale", "machine_offline", "unavailable"];
+
+/** A CodeIntelErrorCode this app does not know, kept as it came. */
+export interface UnknownCodeIntelErrorCode {
+  unknown: string;
+}
+
+/** A raw CodeIntelErrorCode: one this app knows, or UnknownCodeIntelErrorCode with the raw value. */
+export function parseCodeIntelErrorCode(raw: string): CodeIntelErrorCode | UnknownCodeIntelErrorCode {
+  const known = CODE_INTEL_ERROR_CODES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCodeIntelErrorCode = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A stale error's data: the file's revision now, for the viewer to read it again.
+ */
+export interface CodeIntelStaleData {
+  revision: string;
+}
+
+/**
+ * One language a provider knows on a computer, and whether its server is there.
+ */
+export interface CodeIntelLanguage {
+  lang: string;
+  status: CodeIntelLanguageStatus;
+  /** The server program it runs, or would run once installed. */
+  binary?: string;
+}
+
+/**
+ * code_intel.status's parameters: whether the provider works on this computer.
+ */
+export interface CodeIntelStatusParams {
+  contribution: CodeIntelligenceContributionID;
+  machine: CodeIntelMachineID;
+  ui_lang?: string;
+}
+
+/**
+ * code_intel.status's answer: available false says the provider does not work on this computer now; languages are the
+ * ones it knows there, roots the folders it reads.
+ */
+export interface CodeIntelStatusResult {
+  available: boolean;
+  languages?: CodeIntelLanguage[];
+  roots?: string[];
+}
+
+/**
+ * The parameters of code_intel.definition, implementation, references and hover: a place in a file. path is absolute;
+ * repo is the repository it belongs to when the provider cannot tell from path (a file of a toolchain reached by an
+ * earlier answer: send that answer's repo back); revision the viewer's FileContent.revision.
+ */
+export interface CodeIntelPositionParams {
+  contribution: CodeIntelligenceContributionID;
+  machine: CodeIntelMachineID;
+  path: string;
+  repo?: string;
+  line: number;
+  col: number;
+  revision?: string;
+  ui_lang?: string;
+}
+
+/**
+ * code_intel.symbols's parameters: a whole file, with repo and revision as in CodeIntelPositionParams.
+ */
+export interface CodeIntelFileParams {
+  contribution: CodeIntelligenceContributionID;
+  machine: CodeIntelMachineID;
+  path: string;
+  repo?: string;
+  revision?: string;
+  ui_lang?: string;
+}
+
+/**
+ * A place an answer points at: path absolute; repo the repository it is in (empty outside every repository, such as a
+ * toolchain's sources); rel the path within repo; preview the line's text, at most 300 characters.
+ */
+export interface CodeIntelLocation {
+  path: string;
+  repo?: string;
+  rel?: string;
+  line: number;
+  col: number;
+  preview?: string;
+}
+
+/**
+ * The answer of code_intel.definition, implementation and references: at most 200 places; word the name asked about;
+ * no_server the language whose server is not installed (not an error: the viewer offers to install it); warming true
+ * when the language's server just started and may not know the answer yet (the viewer asks once more a moment later).
+ */
+export interface CodeIntelLocationsResult {
+  locations: CodeIntelLocation[];
+  word?: string;
+  no_server?: string;
+  warming?: boolean;
+}
+
+/**
+ * code_intel.hover's answer: text says what the name is (at most 16 000 characters), Markdown when markdown is true;
+ * word, no_server and warming as in CodeIntelLocationsResult. An empty text says nothing is known.
+ */
+export interface CodeIntelHoverResult {
+  text: string;
+  markdown?: boolean;
+  word?: string;
+  no_server?: string;
+  warming?: boolean;
+}
+
+/**
+ * One entry of a file's outline: depth 0 is top level, 1 inside it and so on; container the enclosing symbol's name.
+ */
+export interface CodeIntelSymbol {
+  name: string;
+  kind: CodeIntelSymbolKind;
+  detail?: string;
+  container?: string;
+  line: number;
+  col: number;
+  depth: number;
+}
+
+/**
+ * code_intel.symbols's answer: at most 500 symbols in the file's order; no_server and warming as in
+ * CodeIntelLocationsResult.
+ */
+export interface CodeIntelSymbolsResult {
+  symbols: CodeIntelSymbol[];
+  no_server?: string;
+  warming?: boolean;
+}
+
+/**
+ * Why GET /api/v1/machines/{mid}/code-intel/status answered available false: no_provider (no code_intelligence
+ * provider is on), not_on_machine (the provider's program does not run on this computer), offline (the computer is
+ * not connected), failed (the provider did not answer).
+ */
+export type CodeIntelUnavailableReason = "no_provider" | "not_on_machine" | "offline" | "failed";
+export const CODE_INTEL_UNAVAILABLE_REASONS: readonly CodeIntelUnavailableReason[] = ["no_provider", "not_on_machine", "offline", "failed"];
+
+/** A CodeIntelUnavailableReason this app does not know, kept as it came. */
+export interface UnknownCodeIntelUnavailableReason {
+  unknown: string;
+}
+
+/** A raw CodeIntelUnavailableReason: one this app knows, or UnknownCodeIntelUnavailableReason with the raw value. */
+export function parseCodeIntelUnavailableReason(raw: string): CodeIntelUnavailableReason | UnknownCodeIntelUnavailableReason {
+  const known = CODE_INTEL_UNAVAILABLE_REASONS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCodeIntelUnavailableReason = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * What GET /api/v1/machines/{mid}/code-intel/status answers, always with 200: whether the file viewer offers code
+ * intelligence for this computer's files, from which provider, what it answers (capabilities), the languages it knows
+ * there and the folders it reads. available false carries reason.
+ */
+export interface CodeIntelState {
+  available: boolean;
+  reason?: CodeIntelUnavailableReason;
+  extension?: string;
+  contribution?: CodeIntelligenceContributionID;
+  name?: string;
+  capabilities?: CodeIntelCapability[];
+  languages?: CodeIntelLanguage[];
+  roots?: string[];
+}
+
+/**
+ * The body of POST /api/v1/machines/{mid}/code-intel/definition, implementation, references and hover: a place in a
+ * file, as in CodeIntelPositionParams.
+ */
+export interface CodeIntelQuery {
+  path: string;
+  repo?: string;
+  line: number;
+  col: number;
+  revision?: string;
+}
+
+/**
+ * The body of POST /api/v1/machines/{mid}/code-intel/symbols: a whole file, as in CodeIntelFileParams.
+ */
+export interface CodeIntelFileQuery {
+  path: string;
+  repo?: string;
+  revision?: string;
+}
+
+/**
+ * The code of a code-intel route's error: invalid (400), code_intel_unavailable (404: no provider is on or ready),
+ * code_intel_not_on_machine (404), code_intel_machine_offline (409), code_intel_forbidden (403: the provider does not
+ * read this path; the viewer quietly offers nothing), code_intel_not_found (404), code_intel_unsupported (422),
+ * code_intel_stale (409: revision is the file's now), code_intel_timeout (504), code_intel_failed (502).
+ */
+export type CodeIntelRouteErrorCode = "invalid" | "code_intel_unavailable" | "code_intel_not_on_machine" | "code_intel_machine_offline" | "code_intel_forbidden" | "code_intel_not_found" | "code_intel_unsupported" | "code_intel_stale" | "code_intel_timeout" | "code_intel_failed";
+export const CODE_INTEL_ROUTE_ERROR_CODES: readonly CodeIntelRouteErrorCode[] = ["invalid", "code_intel_unavailable", "code_intel_not_on_machine", "code_intel_machine_offline", "code_intel_forbidden", "code_intel_not_found", "code_intel_unsupported", "code_intel_stale", "code_intel_timeout", "code_intel_failed"];
+
+/** A CodeIntelRouteErrorCode this app does not know, kept as it came. */
+export interface UnknownCodeIntelRouteErrorCode {
+  unknown: string;
+}
+
+/** A raw CodeIntelRouteErrorCode: one this app knows, or UnknownCodeIntelRouteErrorCode with the raw value. */
+export function parseCodeIntelRouteErrorCode(raw: string): CodeIntelRouteErrorCode | UnknownCodeIntelRouteErrorCode {
+  const known = CODE_INTEL_ROUTE_ERROR_CODES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownCodeIntelRouteErrorCode = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * A code-intel route's error body: message is one line for people, code what the app acts on, revision the file's
+ * current revision with code_intel_stale.
+ */
+export interface CodeIntelError {
+  message: string;
+  code: CodeIntelRouteErrorCode;
+  revision?: string;
 }

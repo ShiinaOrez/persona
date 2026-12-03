@@ -55,6 +55,8 @@ var Routes = []string{
 	"/api/v1/machines/{mid}/iphone/",
 	"/api/v1/machines/{mid}/cloud",
 	"/api/v1/machines/{mid}/cloud/",
+	"/api/v1/machines/{mid}/code-intel",
+	"/api/v1/machines/{mid}/code-intel/",
 	"/api/v1/machines/{mid}/desktop", // a Linux desktop's VNC (#18142)
 	"/api/v1/iphone",
 	"/api/v1/iphone/",

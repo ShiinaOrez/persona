@@ -488,6 +488,9 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
 			return
 		}
+		if p.Full != nil && len(p.Full.Items(codeIntelPoint)) > 0 {
+			h.codeIntelChanged() // the computers it runs on may have changed
+		}
 		d := ps().detail(r.Context(), p)
 		if len(cleared) > 0 {
 			d.SecretsCleared = cleared

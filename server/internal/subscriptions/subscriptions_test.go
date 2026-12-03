@@ -1090,3 +1090,28 @@ func TestSourceSyncSubscriptionReconnectAndRecovery(t *testing.T) {
 		t.Fatalf("complete pull did not recover: %+v, %+v", got, health)
 	}
 }
+
+func TestSourceSyncDailyGraceUsesNextScheduledRead(t *testing.T) {
+	e := newEnv(t)
+	sub := e.turnOn(e.create(itemsRecipe()))
+	now := e.clock.Now()
+	due := now.Add(4 * time.Hour)
+	stored, err := e.store.GetSubscription(e.ctx, sub.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("get source: %v", err)
+	}
+	stored.DailyAt, stored.NextRunAt = "09:00", &due
+	if ok, err := e.store.UpdateSubscription(e.ctx, *stored, stored.Revision); !ok || err != nil {
+		t.Fatalf("store schedule: %v, %v", ok, err)
+	}
+	e.conns.setStatus("example", connector.StateStarting)
+	if _, err := e.svc.RunNow(e.ctx, sub.ID, Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.RunDue(e.ctx)
+	e.svc = e.service()
+	health := e.get(sub.ID).SyncHealth()
+	if health == nil || !health.FailureSince.Equal(due) || !health.Sustained {
+		t.Fatalf("manual failed read before the daily slot started the window early or lost it: %+v, due %s", health, due)
+	}
+}

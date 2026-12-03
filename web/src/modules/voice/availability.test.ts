@@ -178,5 +178,7 @@ describe("the words around a call", () => {
     });
     expect(endNote({ kind: "modelUnavailable", why: "读不到插件模型列表" }, "voice")).toMatchObject({ settings: "/settings?tab=model-config&purpose=plugin.voice" });
     expect(endNote({ kind: "failed", message: "" }, "voice")).toEqual({ text: "语音服务出现异常", again: "retry", details: undefined });
+    // ended from another of the owner's devices (#21320): said so, nothing to retry
+    expect(endNote({ kind: "failed", code: "ended_elsewhere", message: "x" }, "voice")).toMatchObject({ text: "这通电话已在你的另一台设备上结束。", again: null });
   });
 });

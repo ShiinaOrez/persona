@@ -31,6 +31,21 @@ func (s *Service) ownerCancellationDecision(ctx context.Context, t Todo, id stri
 		if d.Source == db.DecisionCard && d.SourceMessage != "" && d.SourceMachine != "" && d.SourceSession != "" {
 			return d, nil
 		}
+		if d.Source == db.DecisionManual && d.SourceMachine != "" && d.SourceSession != "" {
+			// Only an owner decision can replace owner intent; Agent notes
+			// cannot manufacture consent or revoke the owner's recorded choice.
+			latest := ""
+			for i := len(rows) - 1; i >= 0; i-- {
+				if rows[i].Source == db.DecisionManual || rows[i].Source == db.DecisionCard || rows[i].Source == db.DecisionThread {
+					latest = rows[i].ID
+					break
+				}
+			}
+			if latest == d.ID && s.verifiedChatCancellation(ctx, t, d) {
+				return d, nil
+			}
+			continue
+		}
 		if d.Source != db.DecisionManual || d.SourceMachine != "" || d.SourceSession != "" {
 			continue
 		}
@@ -60,7 +75,22 @@ func (s *Service) ownerAbandonedFollowUp(ctx context.Context, target Todo, f rec
 		return false
 	}
 	rows, err := s.todoDB().ListTodoDecisions(ctx, target.ID, false)
-	return err == nil && slices.ContainsFunc(rows, func(current db.TodoDecisionRow) bool {
+	if err != nil {
+		return false
+	}
+	if d.Source == db.DecisionManual && d.SourceMachine != "" && d.SourceSession != "" {
+		latest := ""
+		for i := len(rows) - 1; i >= 0; i-- {
+			if rows[i].Source == db.DecisionManual || rows[i].Source == db.DecisionCard || rows[i].Source == db.DecisionThread {
+				latest = rows[i].ID
+				break
+			}
+		}
+		if latest != d.ID {
+			return false
+		}
+	}
+	return slices.ContainsFunc(rows, func(current db.TodoDecisionRow) bool {
 		current.CreatedAt = current.CreatedAt.UTC()
 		return current == d && current.SupersededBy == ""
 	})

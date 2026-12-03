@@ -80,6 +80,7 @@ DOMAINS = [
     "meeting_finishing_mock",  # a meeting's final pass in progress for shots of the minutes line (#13461), MOCK_MEETING_FINISHING
     "recordings_now_mock",  # meetings recorded now (GET /api/v1/recordings?now=1, #21156), MOCK_RECORDING_NOW
     "weekly_review_mock",  # a ready weekly review with its meeting booked and its call (#19127), MOCK_WEEKLY_REVIEW
+    "live_calls_mock",  # the calls going on now on the owner's devices (#21320), MOCK_LIVE_CALLS
     "extension_scene_mock",  # UI version 11's scene on a made-up Home page (#12544), MOCK_EXTENSION_SCENE
     "space_folders_mock",  # two of the MacBook's spaces with one name, in two folders (#13522), MOCK_SPACE_FOLDERS
     "extension_map_mock",  # UI version 12's map page, overview card, and tool_views (#14730), MOCK_EXTENSION_MAP

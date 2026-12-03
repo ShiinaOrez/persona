@@ -256,6 +256,7 @@ func loopbackHub(hub string) bool {
 // Run keeps the connection to the hub up and serves it with svc, and runs svc's own work (its schedule) from when it
 // first connected (it needs the hub's hello: where it runs, the user's time zone), until ctx ends.
 func (b *BusHub) Run(ctx context.Context, svc *Service) error {
+	go svc.sourceSyncLoop(ctx)
 	go func() {
 		if b.client.Wait(ctx) == nil {
 			svc.Run(ctx)
@@ -328,13 +329,14 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 	b.mu.Lock()
 	svc, ctx := b.svc, b.ctx
 	b.mu.Unlock()
-	keep := func() { h = b.setHello(h) }
+	keep := func() { h = b.storeHello(h) }
 	keepHello := func() {
 		if svc == nil {
 			keep()
 		} else {
 			svc.refreshToolVisibility(ctx, func() bool { return true }, keep)
 		}
+		b.markHelloed()
 	}
 	keepHello()
 	// The outbox waits until what follows has reported the manager's state on this connection (its extensions, its
@@ -421,6 +423,16 @@ func (b *BusHub) Client() *bus.Client { return b.client }
 // hand edit is taken up at the next hello) and returns what it kept. A manager.json that no longer reads keeps the
 // sections it last read (the manager started with them), not the hello's bare defaults.
 func (b *BusHub) setHello(h Hello) Hello {
+	out := b.storeHello(h)
+	b.markHelloed()
+	return out
+}
+
+func (b *BusHub) markHelloed() {
+	b.helloOnce.Do(func() { close(b.helloed) })
+}
+
+func (b *BusHub) storeHello(h Hello) Hello {
 	b.legacyMu.Lock()
 	if len(h.LegacyConfig) > 0 && b.opts.ConfigFile != "" {
 		b.legacy, b.legacySaid = h.LegacyConfig, false // kept until it is taken over (manager.updated does not carry it)
@@ -457,7 +469,6 @@ func (b *BusHub) setHello(h Hello) Hello {
 	b.mu.Lock()
 	b.hello = h
 	b.mu.Unlock()
-	b.helloOnce.Do(func() { close(b.helloed) })
 	return h
 }
 
@@ -1249,10 +1260,11 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		var before []string
 		if !s.refreshToolVisibility(ctx, func() bool { return ev.conn == 0 || ev.conn == b.conns.Load() }, func() {
 			before = b.helloNow().Assistant.Machines
-			h = b.setHello(h)
+			h = b.storeHello(h)
 		}) {
 			return nil // a later connection's hello supersedes this update
 		}
+		b.markHelloed()
 		if e := b.opts.Extensions; e != nil { // the extensions go by the same sections (kb off, the owner's name)
 			if mine, err := json.Marshal(h); err == nil {
 				e.Hello(mine)

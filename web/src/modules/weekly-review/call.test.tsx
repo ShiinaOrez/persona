@@ -19,6 +19,15 @@ vi.mock("../../lib/api", async (orig) => ({
   }),
 }));
 vi.mock("../../lib/router", async (orig) => ({ ...(await orig<typeof import("../../lib/router")>()), navigate: (p: string) => void hub.nav.push(p) }));
+const told = vi.hoisted(() => new Map<string, Set<(m: Record<string, unknown>) => void>>());
+vi.mock("../../lib/store", async (orig) => ({
+  ...(await orig<typeof import("../../lib/store")>()),
+  onHubEvent: (type: string, l: (m: Record<string, unknown>) => void) => {
+    if (!told.has(type)) told.set(type, new Set());
+    told.get(type)!.add(l);
+    return () => void told.get(type)?.delete(l);
+  },
+}));
 vi.mock("./call-voice", async (orig) => ({
   ...(await orig<typeof import("./call-voice")>()),
   browserVoice: () => ({
@@ -87,6 +96,22 @@ describe("a review meeting call answered here", () => {
     const ended = hub.posts.find((p) => p.path === "/assistant/calls/call_9/state");
     expect(ended?.body).toMatchObject({ state: "ended", seconds: 65 });
     expect((ended?.body as { transcript: string }).transcript.split("\n")[1]).toBe("Persona: Twelve to-dos got done.");
+    expect(voice.closed).toBe(1);
+    expect(hub.nav.at(-1)).toBe("/reviews/2026-W49");
+  });
+
+  it("hangs up when another of the owner's devices ends it (#21320), not for another call", async () => {
+    const call = { id: "call_9", review: "2026-W49", machineId: "m1", conversationId: "c1", maxSeconds: 600, answeredAt: Date.now() - 30_000 };
+    act(() => root.render(<ReviewCall review={review} call={call} />));
+    await flush();
+    const tell = (m: Record<string, unknown>) => act(() => told.get("live_calls")?.forEach((l) => l({ type: "live_calls", ...m })));
+    tell({ end: ["voice-elsewhere"] });
+    tell({});
+    await flush();
+    expect(hub.posts.some((p) => p.path === "/assistant/calls/call_9/state")).toBe(false);
+    tell({ end: ["call_9"] });
+    await flush();
+    expect(hub.posts.find((p) => p.path === "/assistant/calls/call_9/state")?.body).toMatchObject({ state: "ended", seconds: 30 });
     expect(voice.closed).toBe(1);
     expect(hub.nav.at(-1)).toBe("/reviews/2026-W49");
   });

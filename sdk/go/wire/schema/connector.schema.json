@@ -939,6 +939,7 @@
         "label": {"type": "string"},
         "title": {"type": "string"},
         "sender": {"type": "string"},
+        "preview_media": {"type": "array", "items": {"$ref": "#/$defs/ConnectorThreadMedia"}},
         "preview": {"type": "string"},
         "context": {"type": "string", "description": "The thread as text, for triage, drafting and the AI twin."},
         "at": {"type": "string", "format": "date-time"},

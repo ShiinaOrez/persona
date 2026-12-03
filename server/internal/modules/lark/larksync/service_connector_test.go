@@ -193,3 +193,42 @@ func TestSourceSyncLarkBindingOutage(t *testing.T) {
 	}
 	check("\"state\":\"disabled\"")
 }
+
+func TestSourceSyncLarkPausedIMIsExcluded(t *testing.T) {
+	w := newServiceWorld(t)
+	ctx := t.Context()
+	key, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_binding", "acc", "ref", time.Hour)
+	set := func(enabled bool, tier string) {
+		t.Helper()
+		if _, err := w.svc.change(ctx, func(st *syncState) error {
+			st.prefs.IMPoll = &enabled
+			b := st.binding(key)
+			b.Tier = tier
+			b.IncrementalSync = connectorwire.SyncHealth{State: connectorwire.SyncPartial, FailureSince: time.Now().Add(-2 * time.Hour), Failures: 3, Sustained: true}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(want bool) {
+		t.Helper()
+		c := w.svc.Connector().(syncConnector)
+		health, err := c.SourceSyncIncidents(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seen bool
+		for _, h := range health {
+			seen = seen || h.Health.Stage == connectorwire.SyncIncremental && h.Health.Alertable()
+		}
+		if seen != want {
+			t.Fatalf("incremental alertable=%v, want %v, records=%v", seen, want, health)
+		}
+	}
+	set(true, larksyncwire.TierFull)
+	read(true)
+	set(false, larksyncwire.TierFull)
+	read(false)
+	set(true, larksyncwire.TierDocs)
+	read(false)
+}

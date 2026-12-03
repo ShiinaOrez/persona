@@ -1,6 +1,6 @@
 package conformance_test
 
-// The plugin protocol's schemas (schema/extension/connector.schema.json, channel.schema.json, kb.schema.json, todos.schema.json, leaders.schema.json, models.schema.json, repository.schema.json, offload.schema.json, cloud.schema.json) describe what the server's
+// The plugin protocol's schemas (schema/extension/connector.schema.json, channel.schema.json, kb.schema.json, todos.schema.json, leaders.schema.json, models.schema.json, repository.schema.json, offload.schema.json, cloud.schema.json, code_intelligence.schema.json) describe what the server's
 // own code sends and reads: every call and event they list is held to the Go types the hub and connector/serve put on
 // the wire, field by field, and every connector method the server knows is in them. The schema is what an extension
 // is written from; this keeps it from drifting from the code.
@@ -219,6 +219,16 @@ var goTypes = map[string]any{
 	"CloudSnapshotsParams": wire.CloudSnapshotsParams{},
 	"CloudSnapshotList":    wire.CloudSnapshotList{},
 
+	// The manager asks a code_intelligence provider with the generated wire params and reads its answers into the
+	// generated results (extmgr/code_intelligence.go), trimming each before the file viewer gets it.
+	"CodeIntelStatusParams":    wire.CodeIntelStatusParams{},
+	"CodeIntelStatusResult":    wire.CodeIntelStatusResult{},
+	"CodeIntelPositionParams":  wire.CodeIntelPositionParams{},
+	"CodeIntelFileParams":      wire.CodeIntelFileParams{},
+	"CodeIntelLocationsResult": wire.CodeIntelLocationsResult{},
+	"CodeIntelHoverResult":     wire.CodeIntelHoverResult{},
+	"CodeIntelSymbolsResult":   wire.CodeIntelSymbolsResult{},
+
 	// The manager asks a routine_facts contribution with the generated wire params and reads its answer into the
 	// generated result (extmgr/routine_contributions.go), re-checking it before the routine uses it.
 	"RoutineFactsParams": wire.RoutineFactsParams{},
@@ -340,6 +350,11 @@ var offloadCalls = []string{ext.OffloadNamespace + ".inventory", ext.OffloadName
 var cloudCalls = []string{ext.CloudNamespace + ".instances", ext.CloudNamespace + ".instance", ext.CloudNamespace + ".action",
 	ext.CloudNamespace + ".snapshots"}
 
+// The calls the manager makes to a code_intelligence contribution's program (code_intelligence.schema.json).
+var codeIntelCalls = []string{ext.CodeIntelNamespace + ".status", ext.CodeIntelNamespace + ".definition",
+	ext.CodeIntelNamespace + ".implementation", ext.CodeIntelNamespace + ".references", ext.CodeIntelNamespace + ".hover",
+	ext.CodeIntelNamespace + ".symbols"}
+
 var storageCalls = []string{"storage.request", "storage.get", "storage.list", "storage.transaction",
 	"storage.queue.list", "storage.queue.enqueue", "storage.queue.claim", "storage.queue.renew", "storage.queue.ack", "storage.queue.forget", "storage.queue.retry",
 	"storage.blob.create", "storage.blob.write", "storage.blob.finish", "storage.blob.delete", "storage.blob.read"}
@@ -363,6 +378,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	want = append(want, repoCalls...)
 	want = append(want, offloadCalls...)
 	want = append(want, cloudCalls...)
+	want = append(want, codeIntelCalls...)
 	want = append(want, routineCalls...)
 	want = append(want, modelChannelCalls...)
 	for _, name := range want {
@@ -372,7 +388,7 @@ func TestPluginSchemasListTheServersCalls(t *testing.T) {
 	}
 	for name := range wire.Calls {
 		if (strings.HasPrefix(name, serve.Namespace+".") || strings.HasPrefix(name, channel.Namespace+".") ||
-			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, "routine_facts.")) &&
+			strings.HasPrefix(name, "kb.") || strings.HasPrefix(name, "event.kb.") || strings.HasPrefix(name, "event.todo.") || strings.HasPrefix(name, "event.leader.") || strings.HasPrefix(name, "sent.") || strings.HasPrefix(name, "model.") || strings.HasPrefix(name, "model_channel.") || strings.HasPrefix(name, "transcription.") || strings.HasPrefix(name, "assistant.") || strings.HasPrefix(name, "storage.") || strings.HasPrefix(name, ext.RepositoryNamespace+".") || strings.HasPrefix(name, ext.OffloadNamespace+".") || strings.HasPrefix(name, ext.CloudNamespace+".") || strings.HasPrefix(name, ext.CodeIntelNamespace+".") || strings.HasPrefix(name, "routine_facts.")) &&
 			!slices.Contains(want, name) {
 			t.Errorf("%s: schema/extension lists it, the server has no such call", name)
 		}

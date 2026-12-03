@@ -123,8 +123,14 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 		return &Supervision{State: state, Reviews: r, UpdatedAt: *ago(2)}
 	}
 	parked, accepted, needsUser, pending := base("parked"), base("accepted"), base("needs_user"), base("pending")
-	parked.Supervision = ledger(reviewParked, TaskReview{At: *ago(2), Verdict: reviewParked})
-	parked.Supervision.Parked = &Parked{Reason: "The venue answers by mail", Until: now.Add(time.Hour), WaitingOn: parkSomeoneElse}
+	parked.Supervision = ledger(reviewParked, TaskReview{
+		At:        *ago(2),
+		Verdict:   reviewParked,
+		Reason:    "The venue answers by mail",
+		Until:     now.Add(time.Hour),
+		WaitingOn: parkSomeoneElse,
+	})
+	parked.Supervision.Parked = parked.Supervision.parked()
 	accepted.Supervision = ledger(reviewAccepted, TaskReview{At: *ago(2), Verdict: reviewAccepted})
 	needsUser.Supervision = ledger(reviewNeedsUser, TaskReview{At: *ago(2), Verdict: reviewNeedsUser, Reason: "Which one?"})
 	pending.Supervision = ledger(reviewPending)

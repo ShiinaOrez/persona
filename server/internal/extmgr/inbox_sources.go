@@ -240,6 +240,9 @@ func (b builtinSources) mail(ctx context.Context, src *subscriptionsui.Builtin) 
 			out.Read = syncInboxRead(health[connectorwire.SyncInboxAccount][connectorwire.SyncSubject(a.ID)])
 			if out.Read == nil {
 				out.Read = h.inboxReads.get("mail:" + a.ID.String())
+				if out.Read != nil && out.Read.Error != "" {
+					out.Read = nil
+				}
 			}
 		}
 		src.Accounts = append(src.Accounts, out)
@@ -250,7 +253,10 @@ func syncInboxRead(h connectorwire.SyncHealth) *subscriptionsui.Read {
 	if h.LastAttemptAt.IsZero() {
 		return nil
 	}
-	r := &subscriptionsui.Read{At: h.LastAttemptAt, Error: string(h.Code)}
+	r := &subscriptionsui.Read{At: h.LastAttemptAt}
+	if h.Alertable() {
+		r.Error = string(h.Code)
+	}
 	if !h.LastSuccessAt.IsZero() {
 		r.OK = &h.LastSuccessAt
 	}

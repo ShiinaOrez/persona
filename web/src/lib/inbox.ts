@@ -239,6 +239,7 @@ export function itemRoute(it: { id: string; manager?: string }): Extract<Route, 
 }
 
 export interface InboxConnector {
+  preview_media?: import("./connectors").ThreadMedia[];
   thread: string;
   /** The row's tag: "review requested". */
   label?: string;

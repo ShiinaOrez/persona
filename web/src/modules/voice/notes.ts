@@ -102,6 +102,8 @@ export function endNote(end: VoiceEnd, extensionID: string): VoiceEndNote | null
           return note(t("voice.end_model"), "retry", { settings: modelSettings(extensionID), details: end.message });
         case "machine_offline":
           return note(t("voice.end_machine_offline"), "retry", { details: end.message });
+        case "ended_elsewhere": // another of the owner's devices ended it (#21320): nothing to retry or fix here
+          return note(t("voice.end_elsewhere"), null);
         default:
           return note(t("voice.end_failed"), "retry", { details: end.message });
       }

@@ -5,17 +5,23 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../../i18n";
+import type { LiveCall as LiveCallWire } from "../../../lib/live-calls-wire";
 import type { DetachedCall } from "../calls";
 import { liveClock } from "../live-clock";
 import { LiveCall } from "./LiveCall";
 
-const state = vi.hoisted(() => ({ detached: null as DetachedCall | null, muted: false }));
+const state = vi.hoisted(() => ({ detached: null as DetachedCall | null, muted: false, elsewhere: [] as LiveCallWire[] }));
 const calls = vi.hoisted(() => ({ end: vi.fn(), dismiss: vi.fn() }));
 const nav = vi.hoisted(() => ({ to: [] as unknown[] }));
 vi.mock("../calls", () => ({
   useDetachedCall: () => state.detached,
   useVoiceSnapshot: () => ({ muted: state.muted }),
   voiceCalls: calls,
+}));
+vi.mock("../elsewhere", () => ({
+  useCallsElsewhere: () => state.elsewhere,
+  deviceLabel: (c: LiveCallWire) => c.device.name ?? "your phone",
 }));
 vi.mock("../../../lib/router", async (orig) => ({ ...(await orig<typeof import("../../../lib/router")>()), navigate: (r: unknown) => void nav.to.push(r) }));
 
@@ -42,6 +48,7 @@ beforeEach(() => {
   root = createRoot(host);
   state.detached = null;
   state.muted = false;
+  state.elsewhere = [];
   nav.to = [];
   calls.end.mockReset();
   calls.dismiss.mockReset();
@@ -91,6 +98,32 @@ describe("the live strip", () => {
     expect(host.querySelector('[data-testid="voice-live-mute"]')).toBeNull();
     click('[data-testid="voice-live-dismiss"]');
     expect(calls.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a call on another device (#21320) under this browser's own, opening its conversation; quieter once ending", () => {
+    const onPhone = (ending = false) => ({ id: "voice-1", kind: "voice", device: { id: "dev_phone", name: "iPhone", kind: "phone" },
+      machine_id: "server", session_id: "main1", started_at: new Date(Date.now() - 192_000).toISOString(), ...(ending ? { ending } : {}) }) as unknown as LiveCallWire;
+    state.elsewhere = [onPhone()];
+    state.detached = detached();
+    draw("sidebar");
+    const rows = [...host.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")).filter((id) => id === "voice-live" || id === "voice-elsewhere");
+    expect(rows).toEqual(["voice-live", "voice-elsewhere"]);
+    const row = host.querySelector('[data-testid="voice-elsewhere"]')!;
+    expect(row.textContent).toMatch(new RegExp("^" + t("voice.elsewhere_on_call", { device: "iPhone", time: "03:1" }) + "\\d$"));
+    expect(row.getAttribute("data-voice-elsewhere")).toBe("live");
+    click('[data-testid="voice-elsewhere"]');
+    expect(nav.to.at(-1)).toEqual({ name: "session", mid: "server", sid: "main1" });
+
+    state.detached = null;
+    draw("top");
+    expect(host.querySelector('[data-testid="voice-elsewhere"]')!.textContent).toMatch(/iPhone.* · 03:1\d/);
+    draw("rail");
+    expect(host.querySelector('[data-testid="voice-elsewhere"]')!.getAttribute("aria-label")).toMatch(/iPhone.* · 03:1\d/);
+
+    state.elsewhere = [onPhone(true)];
+    draw("sidebar");
+    expect(host.querySelector('[data-testid="voice-elsewhere"]')!.textContent).toBe(t("voice.elsewhere_ending", { device: "iPhone" }));
+    expect(host.querySelector('[data-testid="voice-elsewhere"]')!.getAttribute("data-voice-elsewhere")).toBe("ending");
   });
 
   it("counts minutes and seconds, then hours", () => {

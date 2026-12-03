@@ -194,12 +194,18 @@ func exerciseSourceSyncMail(t *testing.T, open func() connectorSettingsStore) {
 		t.Errorf("restart lost the preceding reads or surfaced a transient failure: %s", got)
 	}
 	now = first.Add(9 * time.Minute)
-	restarted.readInbox(ctx, roundFull)
+	short := restarted.readInbox(ctx, roundFull)
+	if short.Mail == nil || len(short.Mail.Failed) != 1 || short.Mail.Failed[0].Notice != assistantwire.MailReadPending {
+		t.Errorf("three short attempts must stay pending: %+v", short.Mail)
+	}
 	if got := projection(restarted); !strings.Contains(got, "\"failures\":3") || strings.Contains(got, "\"sustained\":true") {
 		t.Errorf("three quick failures must still observe the time threshold: %s", got)
 	}
 	now = first.Add(10 * time.Minute)
-	restarted.readInbox(ctx, roundFull)
+	long := restarted.readInbox(ctx, roundFull)
+	if long.Mail == nil || len(long.Mail.Failed) != 1 || long.Mail.Failed[0].Notice != assistantwire.MailReadVisible {
+		t.Errorf("a sustained failure must surface in the source hint: %+v", long.Mail)
+	}
 	if got := projection(restarted); !strings.Contains(got, "\"sustained\":true") || strings.Contains(got, providerErr.Error()) {
 		t.Errorf("durable sustained outage was lost or included raw details: %s", got)
 	}

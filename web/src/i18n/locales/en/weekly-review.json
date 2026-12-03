@@ -83,5 +83,6 @@
   "call_time_up": "That's our time, so I'll stop here. Goodbye.",
   "call_mute": "Mute",
   "call_unmute": "Unmute",
-  "call_hang_up": "Hang Up"
+  "call_hang_up": "Hang Up",
+  "call_ended_elsewhere": "This call was ended from another of your devices."
 }

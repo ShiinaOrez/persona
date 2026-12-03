@@ -94,12 +94,12 @@ nonisolated struct WatchIntakeStore: Sendable {
     }
 
     func intakeRecord(group: String, generation: UUID) -> WatchIntakeRecord? {
-        let record = try? transaction(write: false) { $0[group] }
+        let record = try? withIntakeFile(write: false) { $0[group] }
         return record?.generation == generation ? record : nil
     }
 
     func storeIntake(_ record: WatchIntakeRecord, group: String, current: [String: ExtensionSurfaceGroup]) throws {
-        try transaction { values in
+        try withIntakeFile { values in
             values = values.filter { current[$0.key]?.generation == $0.value.generation }
             guard current[group]?.generation == record.generation else { return }
             if let old = values[group], old.requestedAt > record.requestedAt { return }
@@ -110,8 +110,9 @@ nonisolated struct WatchIntakeStore: Sendable {
         }
     }
 
-    /// Holds `lease` strictly around the App Group file lock; exposed internally for tests.
-    func transaction<T>(write: Bool = true, _ body: (inout [String: WatchIntakeRecord]) throws -> T) throws -> T {
+    /// Holds `lease` strictly around the App Group file lock; exposed internally for tests. Not `transaction`: by that
+    /// name the isolation lint matches SwiftUI's `.transaction { … }` modifier on a view it cannot type (#21371).
+    func withIntakeFile<T>(write: Bool = true, _ body: (inout [String: WatchIntakeRecord]) throws -> T) throws -> T {
         guard let root else { throw CocoaError(.fileNoSuchFile) }
         // Held strictly around the shared-container flock so suspension cannot terminate the process (`0xdead10cc`, #11360).
         var end: ExtensionSurfaceLockLease.End?

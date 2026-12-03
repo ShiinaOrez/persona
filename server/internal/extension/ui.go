@@ -256,6 +256,11 @@ type RepositoryProviderItem = wire.RepositoryProviderItem
 // (docs/extensions/extensions.md "Looking up a word").
 type TextLookupItem = wire.TextLookupItem
 
+// CodeIntelligenceItem is a contribution to code_intelligence: a provider the built-in file viewer asks where a name
+// is defined, implemented and used, what it is and what a file holds (docs/extensions/extensions.md "Code
+// intelligence for the file viewer").
+type CodeIntelligenceItem = wire.CodeIntelligenceItem
+
 // RepositoryLinkLabel is what a repository provider calls one kind of its links (wire.RepositoryLinkKinds), "MR" for a
 // pull_request: it only relabels.
 type RepositoryLinkLabel = wire.RepositoryLinkLabel

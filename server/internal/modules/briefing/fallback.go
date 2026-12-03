@@ -86,6 +86,7 @@ func (r *runner) fallbackRun(ctx context.Context, scheduled modapi.BriefSchedule
 		} else {
 			r.supervisionBriefed(fctx, run.Facts)
 		}
+		r.writeSourceSync(fctx, scheduled, run.Facts)
 		cancel()
 	}
 

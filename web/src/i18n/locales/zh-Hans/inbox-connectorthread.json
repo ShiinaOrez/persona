@@ -41,5 +41,8 @@
   "reply_unknown": "暂无法预览该消息",
   "unknown_sender": "未知发送者",
   "message_unavailable": "消息暂不可用",
-  "no_collected_content": "暂无已收集的内容。"
+  "no_collected_content": "暂无已收集的内容。",
+  "image_failed": "图片暂时无法显示",
+  "retry_image": "重试图片",
+  "image_loading": "正在加载图片…"
 }

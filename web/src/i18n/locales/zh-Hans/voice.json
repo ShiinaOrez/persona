@@ -108,5 +108,14 @@
   "end_machine_offline": "这台电脑已离线",
   "end_failed": "语音服务出现异常",
   "speaker_interrupt_hint": "扬声器模式下，轻点按钮即可打断。",
-  "text_not_sent": "语音连接中断，消息没有发出去。"
+  "text_not_sent": "语音连接中断，消息没有发出去。",
+  "elsewhere_on_call": "{device} 上通话中 · {time}",
+  "elsewhere_ending": "正在结束 {device} 上的通话…",
+  "elsewhere_open": "打开这通电话的对话",
+  "elsewhere_question": "结束 {device} 上的通话，在这里打？",
+  "end_elsewhere": "这通电话已在你的另一台设备上结束。",
+  "device_phone": "手机",
+  "device_web": "另一个浏览器",
+  "device_watch": "手表",
+  "device_other": "另一台设备"
 }

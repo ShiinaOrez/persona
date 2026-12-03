@@ -72,7 +72,7 @@ def features():
                  ["look_uploads"] if os.environ.get("MOCK_LOOK_UPLOADS") == "basic" else
                  ["look_uploads", "look_uploads_states"])) + (
                 [] if os.environ.get("MOCK_TODO_IMAGES") == "off" else ["todo_images"])
-    return text_lookup_mock.features(base)
+    return code_intel_mock.features(text_lookup_mock.features(base))
 
 
 def identity():
@@ -502,6 +502,7 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:  # python3 -I lea
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import machine_alerts  # noqa: E402
 import text_lookup_mock  # noqa: E402  the dictionary a tapped word asks (#10977)
+import code_intel_mock  # noqa: E402  the file viewer's semantic navigation (code_intelligence)
 import add_computer_mock  # noqa: E402
 import feishu_chat_mock  # noqa: E402
 MACHINE_ALERT_METRICS = machine_alerts.install_machines(MACHINES, SYSTEMS) if machine_alerts.ON else {}
@@ -27978,6 +27979,7 @@ class H(BaseHTTPRequestHandler):
         if doctor_route(self, p, "GET"): return
         if machine_alerts.route(self, "GET", MACHINES, SYSTEMS, metric_latest, broadcast): return
         if text_lookup_mock.route(self, "GET", p, q, b"", broadcast): return
+        if code_intel_mock.route(self, "GET", p, q, b"", broadcast): return
         if p.startswith("/api/v1/machines/") and p.endswith("/launchers"):
             mid = p.split("/")[4]
             # The ?host=paseo answer with its MOCK_HOST_LAUNCHERS_SECONDS wait moved to
@@ -28336,6 +28338,7 @@ class H(BaseHTTPRequestHandler):
         if machine_alerts.handoff_route(self, self.command, p, MACHINES, SESSIONS, ASSISTANT_CONFIG["main"], TASK_FEED, broadcast): return
         if self.command == "POST" and machine_alerts.route(self, "POST", MACHINES, SYSTEMS, metric_latest, broadcast): return
         if text_lookup_mock.route(self, self.command, p, {}, self.last_body, broadcast): return
+        if code_intel_mock.route(self, self.command, p, {}, self.last_body, broadcast): return
         if history_route(self, p, parse_qs(urlparse(self.path).query)): return
         if plugins_route(self, p, self.last_body): return
         if os.environ.get("MOCK_TERMINAL_PANES") and re.fullmatch(r"/api/v1/machines/[^/]+/(panes/(close|close_finished|split|agent|git)|tabs/(close|rename))", p):
@@ -33645,6 +33648,12 @@ if text_lookup_mock.ENABLED:
 MOCK_HELP.append("MOCK_TEXT_LOOKUP=1|off  Word lookup (#10977): features carry text_lookup; 1: Relingo answers GET/POST "
                  "/api/v1/text-lookup… from a made-up dictionary (context, deploy, latency…); off: available false. "
                  "MOCK_TEXT_LOOKUP_UNDERLINE=1, MOCK_TEXT_LOOKUP_LATENCY=S; GET /mock/text-lookup?available=&underline=&fail=&latency=")
+
+
+MOCK_HELP.append("MOCK_CODE_INTEL=1|off  File viewer code intelligence: features carry code_intelligence; 1: a provider "
+                 "answers GET /api/v1/machines/{mid}/code-intel/status and POST …/definition|implementation|references|hover|symbols "
+                 "from a made-up Go repository under /src/demo; off: available false. MOCK_CODE_INTEL_LATENCY=S; "
+                 "GET /mock/code-intel?available=&warming=&stale=&no_server=&latency=")
 
 
 if __name__ == "__main__":

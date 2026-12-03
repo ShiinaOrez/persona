@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -140,11 +142,26 @@ func (b *BusHub) keep(ctx context.Context, id, kind string, body []byte) bool {
 		return false
 	}
 	o.waiting.Add(1)
+	b.wakeOutbox()
+	return true
+}
+
+func (b *BusHub) wakeOutbox() {
+	o := b.out
 	select {
 	case o.kick <- struct{}{}:
 	default:
 	}
-	return true
+}
+
+// refreshOutboxCount includes pushes committed with their source settings.
+// Ordinary concurrent enqueues increment waiting separately.
+func (b *BusHub) refreshOutboxCount(ctx context.Context) {
+	o := b.out
+	seen := o.waiting.Load()
+	if n, err := o.store.OutboxCount(ctx); err == nil {
+		o.waiting.CompareAndSwap(seen, int64(n))
+	}
 }
 
 // queued: new items go behind kept ones (or the hub is away).
@@ -195,9 +212,7 @@ func (b *BusHub) runOutbox(ctx context.Context) {
 	if o == nil {
 		return
 	}
-	if n, err := o.store.OutboxCount(ctx); err == nil { // left by an earlier run of this manager
-		o.waiting.Add(int64(n))
-	}
+	b.refreshOutboxCount(ctx) // include items left by an earlier manager
 	for {
 		if b.client.Wait(ctx) != nil {
 			return
@@ -256,16 +271,39 @@ func (b *BusHub) handOver(ctx context.Context) error {
 		now := time.Now()
 		var send []assistantwire.OutboxItem
 		var stale []string
+		var validSync map[string]bool
+		var syncErr error
+		skipped := 0
 		size := 0
 		for _, it := range items {
-			w := assistantwire.OutboxItem{ID: it.ID, At: it.CreatedAt}
 			keepFor := pushKeep
+			if it.Kind == outboxBroadcast {
+				keepFor = broadcastKeep
+			}
+			if now.Sub(it.CreatedAt) > keepFor {
+				stale = append(stale, it.ID)
+				continue
+			}
+			w := assistantwire.OutboxItem{ID: it.ID, At: it.CreatedAt}
 			switch it.Kind {
 			case outboxPush:
 				var n Notification
 				if json.Unmarshal(it.Body, &n) != nil {
 					stale = append(stale, it.ID)
 					continue
+				}
+				if strings.HasPrefix(it.ID, connectorwire.SyncNoticePrefix) {
+					if validSync == nil && syncErr == nil {
+						validSync, syncErr = b.activeSourceSyncNotices(ctx, now)
+					}
+					if syncErr != nil {
+						skipped++
+						continue
+					}
+					if !validSync[it.ID] {
+						stale = append(stale, it.ID)
+						continue
+					}
 				}
 				w.Notification = &n
 			default:
@@ -275,11 +313,7 @@ func (b *BusHub) handOver(ctx context.Context) error {
 					stale = append(stale, it.ID)
 					continue
 				}
-				w.Message, keepFor = json.RawMessage(it.Body), broadcastKeep
-			}
-			if now.Sub(it.CreatedAt) > keepFor {
-				stale = append(stale, it.ID)
-				continue
+				w.Message = json.RawMessage(it.Body)
 			}
 			if size += len(it.Body); size > outboxBatchBytes && len(send) > 0 {
 				break // the rest in the next batch
@@ -290,12 +324,16 @@ func (b *BusHub) handOver(ctx context.Context) error {
 		if err := o.store.OutboxDone(ctx, append(stale, done...)); err != nil {
 			return err
 		}
-		o.waiting.Add(-int64(len(stale) + len(done)))
+		for current := o.waiting.Load(); !o.waiting.CompareAndSwap(current, max(0, current-int64(len(stale)+len(done)))); current = o.waiting.Load() {
+		}
 		if err != nil {
 			return err
 		}
 		if len(done) < len(send) {
 			return errors.New("the hub took part of the outbox")
+		}
+		if skipped > 0 && (len(items) < outboxBatch || len(done)+len(stale) == 0) {
+			return syncErr
 		}
 	}
 }
@@ -358,4 +396,26 @@ func (b *BusHub) deliverOutbox(ctx context.Context, items []assistantwire.Outbox
 		done = append(done, it.ID)
 	}
 	return done, nil
+}
+
+// activeSourceSyncNotices validates the receipt against the active incident. A
+// read error keeps the batch for retry. Missing or recovered incidents cancel it.
+func (b *BusHub) activeSourceSyncNotices(ctx context.Context, now time.Time) (map[string]bool, error) {
+	valid := make(map[string]bool)
+	s := b.service()
+	if s == nil {
+		return nil, errors.New("assistant not yet ready to recheck source sync")
+	}
+	reader, ok := s.ext.(sourceSyncReader)
+	if !ok {
+		return valid, nil
+	}
+	incidents, err := reader.SourceSyncIncidents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range connectorwire.SyncNotices(incidents, now, false) {
+		valid[n.ID()] = true
+	}
+	return valid, nil
 }

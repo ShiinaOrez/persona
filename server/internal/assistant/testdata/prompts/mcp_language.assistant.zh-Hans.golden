@@ -1254,7 +1254,7 @@
   },
   {
     "name": "interaction_answer",
-    "description": "Answer a routed card as supervisor/internal reviewer (including routed internal assistant cards; never your own or non-routed ones). Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items (not with legacy answers). Each exact question takes options: one offered label (single-choice), several (multi-select), one terminal label/number, or one free-text answer if optionless. Permissions/plans use allow and reason. Answers become task decisions. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards).",
+    "description": "Answer a routed card as supervisor/internal reviewer (including routed internal assistant cards; never your own or a non-routed assistant card). Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items (not with legacy answers). Each exact question takes options: one offered label (single-choice), several (multi-select), one terminal label/number, or one free-text answer if optionless. Permissions/plans use allow and reason. Answers become task decisions. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for tasks).",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1308,7 +1308,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "why; kept with the task decision"
+          "description": "why; saved as task decision"
         }
       }
     }
@@ -3923,7 +3923,7 @@
   },
   {
     "name": "task_decided",
-    "description": "Record the owner's needs_user choice or user_check Pass (\"Pass\"); main chat or supervisor only. Quote their words and exact option; never guess. told_agent=true records only (already relayed); false also sends. Both settle the ask.",
+    "description": "Record the owner's needs_user choice or user_check Pass (\"Pass\"); main chat/supervisor only. Never guess.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3942,11 +3942,15 @@
         },
         "said": {
           "type": "string",
-          "description": "owner's words"
+          "description": "owner's exact words"
+        },
+        "quote": {
+          "type": "string",
+          "description": "owner message ID or exact words, verified; authorizes owner-only cancellation"
         },
         "told_agent": {
           "type": "boolean",
-          "description": "true: already delivered to the Agent, record only; false: relay and record"
+          "description": "true: already relayed, record only; false: relay too; both settle the ask"
         }
       }
     },

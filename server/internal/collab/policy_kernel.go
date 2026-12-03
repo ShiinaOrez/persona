@@ -23,7 +23,7 @@ func defaultPolicyRegistry() map[collabwire.RunPolicyMode]PolicyKernel {
 	return map[collabwire.RunPolicyMode]PolicyKernel{
 		collabwire.RunPolicyModeLinear:      linearPolicyKernel{},
 		collabwire.RunPolicyModeRoundtable:  roundtablePolicyKernel{},
-		collabwire.RunPolicyModeReviewPanel: stubPolicyKernel{mode: collabwire.RunPolicyModeReviewPanel},
+		collabwire.RunPolicyModeReviewPanel: reviewPanelPolicyKernel{},
 		collabwire.RunPolicyModeDebate:      stubPolicyKernel{mode: collabwire.RunPolicyModeDebate},
 		collabwire.RunPolicyModePipeline:    stubPolicyKernel{mode: collabwire.RunPolicyModePipeline},
 	}
@@ -292,6 +292,65 @@ func (stubPolicyKernel) Reduce(run collabwire.GroupRun, _ collabwire.GroupMessag
 func (stubPolicyKernel) ShouldStop(run collabwire.GroupRun, _ []collabwire.GroupMessage, now time.Time) (bool, collabwire.RunStopReason) {
 	if !run.DeadlineAt.IsZero() && now.After(run.DeadlineAt) {
 		return true, collabwire.RunStopReasonTimeoutGuardrail
+	}
+	return false, ""
+}
+
+// reviewPanelPolicyKernel schedules a review panel (collab Phase 2): every seat reviews in parallel in one round, so
+// there is no handoff and no single active speaker. Eligible members are autonomous agents, members with the reviewer
+// role first; the schedule is capped at collabwire.ReviewPanelMaxReviewers. Engine.RunReviewPanel drives it.
+type reviewPanelPolicyKernel struct{}
+
+func (reviewPanelPolicyKernel) Mode() collabwire.RunPolicyMode {
+	return collabwire.RunPolicyModeReviewPanel
+}
+
+func (reviewPanelPolicyKernel) Eligible(_ collabwire.RunPolicy, members []collabwire.GroupMember) []collabwire.ParticipantID {
+	var reviewers, others []collabwire.ParticipantID
+	for _, m := range members {
+		if !isAutonomousAgent(m) {
+			continue
+		}
+		if m.Role == collabwire.GroupMemberRoleReviewer {
+			reviewers = append(reviewers, m.ParticipantID)
+		} else {
+			others = append(others, m.ParticipantID)
+		}
+	}
+	return append(reviewers, others...)
+}
+
+func (k reviewPanelPolicyKernel) Schedule(run collabwire.GroupRun, members []collabwire.GroupMember, requested []collabwire.ParticipantID) []collabwire.ParticipantID {
+	eligible := k.Eligible(run.Policy, members)
+	pick := eligible
+	if len(requested) > 0 {
+		pick = nil
+		for _, id := range requested {
+			if slices.Contains(eligible, id) && !slices.Contains(pick, id) {
+				pick = append(pick, id)
+			}
+		}
+	}
+	if len(pick) > collabwire.ReviewPanelMaxReviewers {
+		pick = pick[:collabwire.ReviewPanelMaxReviewers]
+	}
+	return slices.Clone(pick)
+}
+
+func (reviewPanelPolicyKernel) BuildContext(group collabwire.Group, run collabwire.GroupRun, permit collabwire.TurnPermit, messages []collabwire.GroupMessage) collabwire.TurnContextPack {
+	return buildScopedTurnContext(group, run, permit, messages)
+}
+
+func (reviewPanelPolicyKernel) Reduce(run collabwire.GroupRun, _ collabwire.GroupMessage, _ []collabwire.GroupMember) collabwire.GroupRun {
+	return run
+}
+
+func (reviewPanelPolicyKernel) ShouldStop(run collabwire.GroupRun, _ []collabwire.GroupMessage, now time.Time) (bool, collabwire.RunStopReason) {
+	if !run.DeadlineAt.IsZero() && now.After(run.DeadlineAt) {
+		return true, collabwire.RunStopReasonTimeoutGuardrail
+	}
+	if run.Policy.MaxRounds > 0 && run.CurrentRound > run.Policy.MaxRounds {
+		return true, collabwire.RunStopReasonMaxRoundsReached
 	}
 	return false, ""
 }

@@ -6,6 +6,10 @@ Pitfalls, odd behavior and the trade-offs made at the time (formerly in `CLAUDE.
   hooks return `setMode` directly with a recorded `plan_then` fallback. Preserve authenticated actor metadata outside
   client bodies, and distinguish a returned hook decision from runtime confirmation.
 
+- Keep verified owner chat provenance separate from an Agent's paraphrase (#21239). A relayed task decision needs
+  its owner-message reference and actual words through both send and record paths; cancellation must recheck the
+  current task, authorized recorder, latest decision and source freshness before abandoning received findings.
+
 - A clean ready task workspace can still hold a stopped launch receipt. Continuation recovery must release that
   exact receipt through the Node before replacing the manager's workspace head; checkout drift is not required.
   Preserve the old directory and choose a separate directory and generated branch for the replacement. A changed

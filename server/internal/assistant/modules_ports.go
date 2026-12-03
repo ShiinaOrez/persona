@@ -322,6 +322,10 @@ func (p briefInboxPort) FollowingSignals(ctx context.Context) []modapi.BriefInbo
 	return toBriefInboxSignals(p.s.followingInboxItems(ctx))
 }
 
+func (p briefInboxPort) SourceSyncFacts(ctx context.Context, now time.Time, lang string) []string {
+	return p.s.sourceSyncFacts(ctx, now, i18n.Lang(lang), true)
+}
+
 func toBriefInboxSignals(items []InboxItem) []modapi.BriefInboxSignal {
 	out := make([]modapi.BriefInboxSignal, len(items))
 	for i, it := range items {
