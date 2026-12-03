@@ -43,7 +43,7 @@ export function FileTiles({ draftKey, files }: { draftKey: string; files: Compos
         key={f.id}
         title={failed ? f.error || f.name : f.name}
         data-state={f.state}
-        className="group/att relative flex h-[52px] w-48 max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-card bg-field/80 px-2 pr-7 ring-1 ring-inset ring-line"
+        className="group/att relative flex h-[52px] w-48 max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-control bg-field/80 px-2 pr-7 ring-1 ring-inset ring-line"
         style={{ animation: `pop-in 200ms ${EASE} both` }}
       >
         {failed ? (

@@ -8,7 +8,7 @@ import { formatDate, initI18n, t } from "../../i18n";
 import { reset } from "../../lib/store";
 import { assistantEntries } from "../../lib/assistant-entries";
 import { todoStatusLabel, TODO_STATUS_INFO, type Todo } from "../../lib/todos";
-import { ParkedTaskRows } from "./ParkedTaskRow";
+import { groupParkedTasks, ParkedTaskRows } from "./ParkedTaskRow";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 import { loadPages } from "../../lib/lazy-page";
 
@@ -142,7 +142,8 @@ describe("task wait information", () => {
     await render(todo);
     const info = host.querySelector<HTMLElement>('[data-task-wait-info="wait-1"]')!;
     expect(info.dataset.waitKind).toBe("external_event");
-    expect(text("[data-wait-target]")).toBe(`${t("task-wait.kind_external_event")}${t("task-wait.target", { target: "Read-only permission prompt already sent" })}`);
+    expect(text("[data-wait-target]")).toBe(t("task-wait.summary_external_event", { target: "Read-only permission prompt already sent" }));
+    expect(text("[data-wait-target]")).not.toContain("External change:");
     expect([...host.querySelectorAll<HTMLAnchorElement>("[data-wait-source]")].map(a => a.href)).toEqual(["https://example.test/connector/permissions/4"]);
     expect(text("[data-wait-wake]")).toContain("The connector's preflight passes");
     expect(info.textContent).toContain(t("task-wait.fallback", { time: formatDate("2026-11-16T12:00:00.000Z", { dateStyle: "medium", timeStyle: "short" }) }));
@@ -439,7 +440,7 @@ describe("TodoWait wire fixtures", () => {
     await render(makeTodo({ kind: "date", target: "Earlier target" }, { wait: {
       kind: "future_kind", waiting_on: "Upstream event", pr_blockers: ["future_blocker"],
     } }));
-    expect(text("[data-wait-target]")).toBe("Waiting: Upstream event");
+    expect(text("[data-wait-target]")).toBe("Waiting on Upstream event");
     expect(host.textContent).not.toMatch(/future_kind|future_blocker|Earlier target/);
   });
 
@@ -455,6 +456,194 @@ describe("TodoWait wire fixtures", () => {
   it.each([undefined, null])("keeps recorded evidence when wait is %s", async (wait) => {
     await render(makeTodo({ kind: "external_event", target: "Earlier target" }, { wait }));
     expect(text("[data-wait-target]")).toContain("Earlier target");
+  });
+});
+
+describe("ParkedTaskRows parent-child deduplication and folding", () => {
+  const parkedTodo = (id: string, title: string, since: string, extra: Record<string, unknown> = {}): Todo => {
+    const evidence = { kind: "external_event", target: `${title} target`, wake: `${title} resumes` };
+    return {
+      id,
+      title,
+      origin: "conversation-1",
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: since,
+      supervision: {
+        supervisor: "conversation-1",
+        state: "parked",
+        reviews: [{ at: since, verdict: "parked", parks: 1, evidence }],
+        parked: {
+          reason: `Waiting for ${title}`,
+          until: "2026-11-20T12:00:00Z",
+          waiting_on: "external_event",
+          count: 1,
+          evidence,
+        },
+      },
+      ...extra,
+    } as Todo;
+  };
+
+  it("folds parked part_of subtasks under their parked parent by default and toggles expansion across locales", async () => {
+    const parent = parkedTodo("parent-1", "Parent release", "2026-11-17T08:00:00Z");
+    const childOlder = parkedTodo("child-z-older", "Subtask A", "2026-11-17T09:00:00Z", {
+      part_of: "parent-1",
+      wait: { kind: "pr_merge", waiting_on: "PR #123", since: "2026-11-17T09:00:00Z", url: "https://github.com/example/demo/pull/123" },
+    });
+    const childNewer = parkedTodo("child-a-newer", "Subtask B", "2026-11-17T10:00:00Z", {
+      part_of: "parent-1",
+      wait: { kind: "date", waiting_on: "2026-12-08 00:06", since: "2026-11-17T10:00:00Z", wake_condition: "Recheck release gate" },
+    });
+    const entries = assistantEntries({
+      conversation: "conversation-1",
+      main: "conversation-1",
+      todos: [childNewer, parent, childOlder],
+      sessions: [],
+      interactions: [],
+      plans: {},
+      feed: [],
+      now: NOW,
+    });
+    // Canonical entries.parked membership remains untouched.
+    expect(entries.parked).toHaveLength(3);
+
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={[childNewer, parent, childOlder]} />));
+
+    // Collapsed by default: only the parent row is visible.
+    expect([...host.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["parent-1"]);
+    const toggle = host.querySelector<HTMLButtonElement>('[data-parked-subtasks-toggle="parent-1"]')!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("2 subtasks");
+    expect(host.querySelector('[data-parked-subtasks="parent-1"]')).toBeNull();
+
+    // Expand subtasks on demand.
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const nested = host.querySelector<HTMLElement>('[data-parked-subtasks="parent-1"]')!;
+    expect(nested).not.toBeNull();
+    expect(toggle.getAttribute("aria-controls")).toBe(nested.id);
+    // Ordered deterministically by wait age (older first).
+    expect([...nested.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["child-z-older", "child-a-newer"]);
+    // Child PR marker and natural wait summaries are preserved.
+    expect(nested.querySelector('[data-pr-waiting-row="child-z-older"]')).not.toBeNull();
+    expect(nested.querySelector('[data-task-wait-info="child-z-older"] [data-wait-target]')?.textContent)
+      .toBe("Waiting for PR #123 to merge");
+    expect(nested.querySelector('[data-task-wait-info="child-a-newer"] [data-wait-target]')?.textContent)
+      .toBe("Auto-recheck Dec 8, 00:06");
+
+    // Expanding a child's wait details works independently without collapsing the subtask list.
+    await act(async () => nested.querySelector<HTMLButtonElement>('[data-task-wait-info="child-a-newer"] [data-wait-toggle]')!.click());
+    expect(nested.querySelector('[data-task-wait-info="child-a-newer"] [data-wait-wake]')?.textContent)
+      .toContain("Recheck release gate");
+
+    // Collapse subtasks again.
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-parked-subtasks="parent-1"]')).toBeNull();
+
+    // Verify zh-Hans and ja labels as well.
+    await initI18n("zh-Hans");
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={[childNewer, parent, childOlder]} />));
+    expect(host.querySelector('[data-parked-subtasks-toggle="parent-1"]')?.textContent).toContain("含 2 项子任务");
+    expect(host.querySelector('[data-task-wait-info="parent-1"] [data-wait-target]')?.textContent).toBe("等 Parent release target");
+
+    await initI18n("ja");
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={[childNewer, parent, childOlder]} />));
+    expect(host.querySelector('[data-parked-subtasks-toggle="parent-1"]')?.textContent).toContain("サブタスク 2 件");
+    expect(host.querySelector('[data-task-wait-info="parent-1"] [data-wait-target]')?.textContent).toBe("Parent release target 待ち");
+  });
+
+  it("keeps orphan parked subtasks top-level when their parent is not parked", async () => {
+    const activeParent: Todo = {
+      id: "parent-done",
+      title: "Completed parent",
+      origin: "conversation-1",
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-17T08:00:00Z",
+      done_at: "2026-11-17T08:00:00Z",
+    };
+    const orphan = parkedTodo("orphan-child", "Standalone parked subtask", "2026-11-17T09:00:00Z", {
+      part_of: "parent-done",
+    });
+    const entries = assistantEntries({
+      conversation: "conversation-1",
+      main: "conversation-1",
+      todos: [activeParent, orphan],
+      sessions: [],
+      interactions: [],
+      plans: {},
+      feed: [],
+      now: NOW,
+    });
+    expect(entries.parked).toHaveLength(1);
+
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={[activeParent, orphan]} />));
+    expect([...host.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["orphan-child"]);
+    expect(host.querySelector("[data-parked-subtasks-toggle]")).toBeNull();
+  });
+
+  it("folds multi-level descendants under the visible parked ancestor, including across an unparked middle parent", async () => {
+    const grandparent = parkedTodo("gp", "Grandparent goal", "2026-11-17T07:00:00Z");
+    const middleUnparked: Todo = {
+      id: "mid",
+      title: "Middle running task",
+      part_of: "gp",
+      origin: "conversation-1",
+      created_at: "2026-11-01T00:00:00Z",
+      updated_at: "2026-11-17T08:00:00Z",
+    };
+    const grandchild = parkedTodo("gc", "Grandchild step", "2026-11-17T09:00:00Z", { part_of: "mid" });
+    const entries = assistantEntries({
+      conversation: "conversation-1",
+      main: "conversation-1",
+      todos: [grandparent, middleUnparked, grandchild],
+      sessions: [],
+      interactions: [],
+      plans: {},
+      feed: [],
+      now: NOW,
+    });
+    expect(entries.parked.map((i) => i.key).sort()).toEqual(["task:gc", "task:gp"]);
+
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={[grandparent, middleUnparked, grandchild]} />));
+    expect([...host.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["gp"]);
+    const toggle = host.querySelector<HTMLButtonElement>('[data-parked-subtasks-toggle="gp"]')!;
+    expect(toggle.textContent).toContain("1 subtask");
+    await act(async () => toggle.click());
+    expect([...host.querySelectorAll('[data-parked-subtasks="gp"] [data-parked-task-row]')].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["gc"]);
+  });
+
+  it("defends against self-references and part_of cycles without looping or dropping parked tasks", async () => {
+    const selfRef = parkedTodo("self-1", "Self-referencing task", "2026-11-17T07:00:00Z", { part_of: "self-1" });
+    const cycA = parkedTodo("cyc-a", "Cycle A", "2026-11-17T08:00:00Z", { part_of: "cyc-b" });
+    const cycB = parkedTodo("cyc-b", "Cycle B", "2026-11-17T09:00:00Z", { part_of: "cyc-a" });
+    const tail = parkedTodo("tail-1", "Tail into cycle", "2026-11-17T10:00:00Z", { part_of: "cyc-a" });
+    const allTodos = [selfRef, cycA, cycB, tail];
+    const entries = assistantEntries({
+      conversation: "conversation-1",
+      main: "conversation-1",
+      todos: allTodos,
+      sessions: [],
+      interactions: [],
+      plans: {},
+      feed: [],
+      now: NOW,
+    });
+    const groups = groupParkedTasks(entries.parked, NOW, allTodos);
+    expect(groups.map((g) => g.item.todo.id)).toEqual(["self-1", "cyc-a", "cyc-b"]);
+    expect(groups.find((g) => g.item.todo.id === "cyc-a")?.subtasks.map((s) => s.todo.id)).toEqual(["tail-1"]);
+    const totalCount = groups.reduce((n, g) => n + 1 + g.subtasks.length, 0);
+    expect(totalCount).toBe(4);
+
+    await act(async () => root.render(<ParkedTaskRows items={entries.parked} todos={allTodos} />));
+    expect([...host.querySelectorAll("[data-parked-task-row]")].map((r) => r.getAttribute("data-parked-task-row")))
+      .toEqual(["self-1", "cyc-a", "cyc-b"]);
   });
 });
 

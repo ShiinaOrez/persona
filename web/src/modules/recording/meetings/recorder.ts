@@ -148,6 +148,8 @@ listeners.add(() => {
   const live = r && (r.phase === "recording" || r.phase === "paused");
   setDesktopRecording(live ? { name: r.title || t("recording.meet_meeting_now"), paused: r.phase === "paused" } : null, {
     "stop-recording": () => void stopRecording(),
+    "pause-recording": () => pauseRecording(true), // the island's Pause and Resume (#21418)
+    "resume-recording": () => pauseRecording(false),
   });
 });
 

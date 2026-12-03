@@ -16,7 +16,7 @@ function method(name){
  for(;i<source.length&&depth;i++){const c=source[i];if(quote){if(escape)escape=false;else if(c==='\\')escape=true;else if(c===quote)quote='';}else if(c==='"'||c==="'"||c==='`')quote=c;else if(c==='{')depth++;else if(c==='}')depth--;}
  assert.equal(depth,0,name);return source.slice(start,i);
 }
-const names=['syncPhonePath','consumeNotification','destinationBackHidden','chatSelectionShown','activeModule','drawerPlaceSelected','readingAgentDetail','routeTarget','openRow','mainDestination','openMain','hideChatTitle','newConversation','resolveMainDestination','ensureMainDestination','pushChat','redeem','childKey','routeRow','openSettings','settingsKind','settingsModel','targetReady','openLinkedResource','openFrom','openComputer','handoffResource','restoreTarget','routeShown','dismissChatActions','markDetailReady'];
+const names=['openMachineChat','syncPhonePath','deviceTitleGap','consumeNotification','destinationBackHidden','chatSelectionShown','activeModule','drawerPlaceSelected','readingAgentDetail','routeTarget','openRow','mainDestination','openMain','hideChatTitle','newConversation','resolveMainDestination','ensureMainDestination','pushChat','redeem','childKey','routeRow','openSettings','settingsKind','settingsModel','targetReady','openLinkedResource','openFrom','openComputer','handoffResource','restoreTarget','routeShown','dismissChatActions','markDetailReady'];
 const NativeNavigation=new Function('NavigationContext','ResourceRow','mainConversationData','Wire','Tokens','return '+stripTypeScriptTypes('class NativeNavigation {'+names.map(method).join('\n')+'}'))(NavigationContext,ResourceRow,mainConversationData,Wire,Tokens);
 function row(id='source',manager='owner-b',kind='conversation'){const r=new ResourceRow(id,id,kind);r.manager=manager;r.machine='machine';r.session=id;return r;}
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};}
@@ -46,11 +46,65 @@ test('the compact Health drawer entry returns to the exact route that opened it'
   }
 });
 function fixture(){const shell=new NativeNavigation(),pushed=[];let gen=1;
- const primary={profile:{id:'hub'},selected:row('primary','owner-a'),connected:true,error:'',connectionGeneration:()=>gen,scope:()=> 'hub/owner-a',owns:(g,s)=>g===gen&&s==='hub/owner-a',reportError(e){this.error=e.message;},hideConversation(){},async listResources(){}};
+ const primary={profile:{id:'hub'},selected:row('primary','owner-a'),connected:true,error:'',connectionGeneration:()=>gen,scope:()=> 'hub/owner-a',owns:(g,s)=>g===gen&&s==='hub/owner-a',reportError(e){this.error=e.message;},hideConversation(){},showConversation(){},async listResources(){}};
  const detail={selected:row('previous'),connected:true,scope:()=> 'hub/owner-b',connectionGeneration:()=>gen,async select(r){this.selected=r;},hideConversation(){},showConversation(){},watchDecisions(){}};
  primary.viewFor=async()=>detail;shell.mainReadWaiters=[];shell.model=primary;shell.detailModel=primary;shell.activeChild='';shell.routeRevision=0;shell.creatingConversations=new Map();shell.chatReady=false;shell.detailRoute='';shell.stack={size:()=>pushed.length,clear:()=>pushed.splice(0),pushPath:r=>pushed.push(r),getAllPathName:()=>pushed.map(r=>r.name),getParamByIndex:i=>pushed[i]?.param};shell.savePath=()=>{};
  return {shell,primary,detail,pushed,bump:()=>gen++};
 }
+function machineChatFixture() {
+  const f = fixture(), { shell, primary, detail, pushed } = f;
+  const machine = row('machine', 'owner-b', 'machine'); machine.group = 'hub';
+  const param = NavigationContext.settings('machine_detail', machine);
+  pushed.push({ name: 'settings', param });
+  shell.activeChild = shell.childKey('settings', param);
+  shell.navigationIntent = 0;
+  detail.profile = { id: 'hub', manager: 'owner-b' };
+  detail.pairingRevision = () => 1;
+  detail.owns = (gen, scope) => detail.connectionGeneration() === gen && detail.scope() === scope;
+  const session = row('sample', 'owner-b', 'session');
+  detail.sessions = [session];
+  primary.viewFor = async target => { assert.equal(target.id, machine.id); return detail; };
+  return { ...f, param, session };
+}
+
+test('a machine stays mounted while its session is prepared and the pushed composer already belongs to that session', async () => {
+  const { shell, detail, pushed, param, session } = machineChatFixture();
+  const draft = deferred(), started = deferred();
+  detail.select = async (target, fetchHistory, admit) => {
+    assert.equal(fetchHistory, false);
+    started.resolve(); await draft.promise; assert.ok(admit());
+    detail.selected = target;
+  };
+  const opening = shell.openMachineChat(param, session);
+  await started.promise;
+  assert.equal(pushed.length, 1);
+  assert.equal(shell.activeChild, shell.childKey('settings', param));
+  draft.resolve(); await opening;
+  assert.equal(pushed.length, 2);
+  const next = pushed[1];
+  assert.equal(shell.targetReady('session', next.param), true);
+  assert.equal(detail.selected.group, 'hub');
+  assert.equal(session.group, '', 'the session inventory remains immutable');
+  await shell.restoreTarget('settings', param);
+  assert.equal(detail.selected.id, session.id, 'returning to the machine does not select it as a chat');
+});
+
+test('an abandoned or mismatched machine Agent tap cannot push a conversation', async () => {
+  const { shell, primary, detail, pushed, param, session } = machineChatFixture();
+  const gate = deferred();
+  primary.viewFor = () => gate.promise;
+  const opening = shell.openMachineChat(param, session);
+  shell.activeChild = 'another destination';
+  gate.resolve(detail); await opening;
+  assert.equal(pushed.length, 1);
+  shell.activeChild = shell.childKey('settings', param);
+  const other = row('sample', 'owner-b', 'session'); other.group = 'different-hub';
+  await shell.openMachineChat(param, other);
+  other.group = 'hub'; other.machine = 'another-machine';
+  await shell.openMachineChat(param, other);
+  assert.equal(pushed.length, 1);
+});
+
 function machineSettingsFixture() {
   const methods=['openFromPhoneSettings','suspendPhoneSettings','enterPhoneSettingsMachine','leavePhoneSettingsMachine',
     'backPhoneSetting','returnToPhoneSettings','openLinkedResource','routeTarget','openSpace'];
@@ -140,6 +194,48 @@ test('callbacks from a hidden workspace cannot open a destination in the new rou
  shell.activeChild='another-tab';shell.openFrom('resources',param,target);
  await new Promise(resolve=>setImmediate(resolve));assert.equal(pushed.length,1);
 });
+test('the session and tools menus each expose one terminal and one desktop entry', () => {
+  const clientSource = readFileSync(new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url), 'utf8');
+  const resolver = clientSource.match(/^  selectedScreenMachine\([\s\S]*?^  \}/m)[0];
+  const Client = new Function('ResourceRow', 'return ' + stripTypeScriptTypes('class Client {' + resolver + '}'))(ResourceRow);
+  const Menu = new Function('tr', 'Wire', 'sessionModeAvailable', '$r', 'Symbols', 'return ' + stripTypeScriptTypes('class Menu {' +
+    ['selectedComputer', 'showChatActions', 'childKey'].map(method).join('\n') + '}'))(key => key, Wire, () => false, name => name, new Proxy({}, { get: (_, name) => name }));
+  const owner = new Client(), menu = new Menu(), desktops = [], tabs = [];
+  const local = ResourceRow.from({ id: 'machine', os: 'mac', online: true }, 'machine');
+  const foreign = local.copy('other-hub');
+  Object.assign(owner, { connected: true, demo: false, profile: { id: 'chosen-hub', manager: 'chosen-manager' },
+    machines: [foreign, local], selected: row('session', 'chosen-manager', 'session'), mainId: '', messages: [],
+    isChat: () => true, canStop: () => false, canAutoRenameAgent: () => false, scope: () => 'chosen', connectionGeneration: () => 3,
+    owns: () => true, target: () => 'sample-chat', selectWorkspaceTab: index => tabs.push(index) });
+  Object.assign(menu, { detailModel: owner, model: { mainActivityRow: () => undefined }, targetReady: () => true,
+    wide: () => false, mainDestination: () => false, hideChatTitle: () => false, chatMenuRevision: 0,
+    openComputer: target => desktops.push(target), openTools: (_path, tab) => tabs.push(tab) });
+  const entry = id => menu.chatMenuActions.find(item => item.identity === 'session.mode.' + id);
+  for (const source of ['session', 'tools']) {
+    menu.activeChild = menu.childKey(source, 'sample');
+    menu.showChatActions(source, 'sample');
+    assert.equal(entry('computer_screen').title, 'session_computer_screen');
+    assert.equal(entry('terminal_screen'), undefined);
+    assert.equal(entry('terminal').title, 'terminal');
+    entry('computer_screen').action();
+    entry('terminal').action();
+  }
+  assert.deepEqual(desktops.map(r => [r.group, r.manager, r.id]), Array(2).fill(['chosen-hub', 'chosen-manager', 'machine']));
+  assert.deepEqual(tabs, [2, 2]);
+  assert.equal(local.group, '');
+  assert.equal(local.manager, '');
+  const staleAction = entry('computer_screen').action;
+  owner.machines = [foreign];
+  staleAction();
+  assert.equal(desktops.length, 2);
+  menu.showChatActions('tools', 'sample');
+  assert.equal(entry('computer_screen'), undefined);
+  assert.ok(entry('terminal'));
+  owner.machines = [local];
+  owner.connected = false;
+  assert.equal(owner.selectedScreenMachine(), undefined);
+});
+
 test('computer routes capture the machine owner and restore independently of chat selection',async()=>{
  const {shell,detail,pushed}=fixture(),machine=row('mac','owner-b','machine');
  shell.openComputer(machine);shell.openComputer(machine);assert.equal(pushed.length,1);assert.equal(pushed[0].name,'computer');
@@ -468,4 +564,21 @@ test('the compact system-area backgrounds follow the visible page and drawer', (
   assert.match(source,/padding\(\{top:this\.compactNavigationInset\(\)\}\)\.clip\(true\)\s*\.backgroundColor\(this\.compactInsetSurface\(\)\)/);
   assert.match(source,/\.background\(this\.compactInsetSurface\(\),\s*\{ ignoresLayoutSafeAreaEdges: this\.compactInsetEdges\(\) \}\)/);
   assert.doesNotMatch(source,/\.overlay\(this\.knowledge|@Builder knowledgeNavigationInset/);
+});
+
+
+test('a selected Agent session can present its history before remote sync settles, and a stale route cannot present',async()=>{
+ for (const leave of [false,true]) {
+  const {shell,detail}=fixture(), target=row('child','owner-b','session'), param=JSON.stringify(target), started=deferred(), network=deferred();
+  const key=shell.childKey('session',param);shell.activeChild=key;
+  let show,admit;
+  detail.select=async(r,_open,owns,present)=>{detail.selected=r;admit=owns;show=present;started.resolve();await network.promise;};
+  const opening=shell.restoreTarget('session',param);await started.promise;
+  if(leave)shell.activeChild='other';
+  assert.equal(admit(),!leave);
+  show();
+  assert.equal(shell.targetReady('session',param),!leave);
+  network.resolve();await opening;
+  assert.equal(shell.targetReady('session',param),!leave);
+ }
 });

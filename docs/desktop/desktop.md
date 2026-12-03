@@ -77,6 +77,21 @@ On a Mac the desktop app can show the Agents' state at the notch (#7669), as the
   last first, by `state_since`, so a working agent's updates do not move its row), each with its title, state and the
   line its Agents-list row shows. A click shows the desktop window at that session through the notification-click
   path. With nothing to count, it is hidden.
+- **Calls and meetings** (#21418, `island-model.ts` `islandLiveRows`, from what the app already knows: the page's live
+  call and recording, `live.ts`, and the latest call ringing, `ring.ts`): while one is live it takes the pill's left
+  side, the Agents' most urgent count moving to the right. A call (green) shows a phone and its clock, which the page
+  ticks from when the call started (the bridge's `call.since`). A ringing call (green, its phone beating) and a
+  recording (a red dot) show their mark. The list's first rows are the live ones, a ringing call first, then the call,
+  then the recording, each with its buttons:
+  - a ringing call: its title, what it is about, **Decline** (red) and **Answer** (green), the notification's words
+    and the same actions (the ringer's `act`). While a call rings the island opens by itself, and it closes when the
+    ring stops;
+  - the call: its name and clock, **Mute** or **Unmute**, **Hang Up** (red);
+  - the recording: the meeting's name, Recording or Paused, **Pause** or **Resume**, **Stop** (red).
+  The Agents' rows follow. A click on a live row's words brings the desktop window forward; its buttons act as the
+  tray's (the bridge's `onLiveAction`, which gains `pause-recording` and `resume-recording`) and the notification's.
+  The buttons' words are the app's, in the system's language, as the tray's; a ringing call's come with it, in the
+  page's.
 - **Data**: the web works it out from the Agents list (`web/src/lib/desktop-island.ts`, a leaf beside
   `AttentionSignals`) and sends it with `setIslandState` when it changes, words already in the user's language. The
   counts and the rows come from the same list, so the pill counts no agent its list cannot show: not the Persona
@@ -177,7 +192,8 @@ The app acts on it while its window is closed to the tray.
   (phase 2).
 - **Microphone prompt**: macOS asks with "Persona uses the microphone for dictation, calls and recording meetings."
   (`electron-builder.yml`); the dictation helper keeps its own.
-- **Not yet**: the island's call, incoming call and recording rows, and macOS's own sound for meetings (a native helper).
+- **Not yet**: macOS's own sound for meetings (a native helper). The island's calls and meetings are in "Island at the
+  MacBook notch".
 - **Tests**: `desktop/test/live.test.ts` (the shape kept, the tray's section in three languages, the menu, the power
   blocker), `desktop/test/ipc-lifecycle.test.ts` (the page's state reaches the app, a quit kept on ends nothing, a
   navigation clears it), `web/src/lib/desktop-live.test.ts`; for incoming calls `desktop/test/ring.test.ts` and

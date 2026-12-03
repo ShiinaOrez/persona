@@ -62,7 +62,10 @@ const store = () => JSONStore.inUserData(app.getPath("userData"));
 // from suspending the app while one is, and Quit asks first. The tray's words come with the strings, once loaded.
 let liveLabels: LiveLabels | undefined;
 let drawLive: (live: DesktopLive) => void = () => {};
-const live = new DesktopLiveState(powerSaveBlocker, next => drawLive(next));
+const live = new DesktopLiveState(powerSaveBlocker, next => {
+  drawLive(next);
+  island.setLive(next);
+});
 let quitConfirmed = false;
 let quitWords: { call: string; recording: string; detail: string; quit: string; cancel: string } | undefined;
 
@@ -145,12 +148,25 @@ async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promis
   await ses.closeAllConnections();
 }
 // The island at the MacBook notch (#7669): off until the person turns it on; a clicked row opens as a notification does.
+// Its calls and meetings (#21418): Answer and Decline go to the window's ringer as the notification's buttons do, a
+// live row's words bring the window forward, and the rest go to the page as the tray's choices do.
+let currentRinger: DesktopRinger | undefined;
 const island = new NotchIsland(route => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show();
     mainWindow.focus();
     openRoute(mainWindow, route);
   } else void showMain();
+}, (action, ringId) => {
+  if (action === "answer" || action === "decline") {
+    if (ringId) currentRinger?.act(ringId, action);
+    return;
+  }
+  if (action === "open") {
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    return;
+  }
+  liveAction(action);
 });
 
 function navigateFromDeepLink(raw: string): void {
@@ -386,7 +402,8 @@ async function showMain(): Promise<BrowserWindow | undefined> {
     showInactive: () => { if (!current.isDestroyed()) current.showInactive(); },
     focus: () => { if (!current.isDestroyed()) { current.show(); current.focus(); } },
     send: (id, action) => { if (!current.isDestroyed()) current.webContents.send("desktop:ring-action", id, action); },
-  });
+  }, rings => island.setRings(rings));
+  currentRinger = ringer;
   const removeIPC = installDesktopIPC(current, {
     // The partition is immutable, so derive authorization from this window's actual origin, never a later global hub.
     hub: () => {
@@ -707,6 +724,11 @@ else {
       onCall: strings.tray_on_call ?? "On a call with {name}", mute: strings.tray_mute ?? "Mute", unmute: strings.tray_unmute ?? "Unmute",
       hangUp: strings.tray_hang_up ?? "Hang Up", recording: strings.tray_recording ?? "Recording “{name}”", stopRecording: strings.tray_stop_recording ?? "Stop Recording",
     };
+    island.setLiveWords({
+      mute: liveLabels.mute, unmute: liveLabels.unmute, hangUp: liveLabels.hangUp, stop: strings.island_stop ?? "Stop",
+      pause: strings.island_pause ?? "Pause", resume: strings.island_resume ?? "Resume",
+      recording: strings.island_recording ?? "Recording", paused: strings.island_paused ?? "Paused",
+    });
     quitWords = {
       call: strings.quit_live_call ?? "A call is on. Quit Persona anyway?", recording: strings.quit_live_recording ?? "A meeting is being recorded. Quit Persona anyway?",
       detail: strings.quit_live_detail ?? "Quitting ends it.", quit: strings.quit_live_quit ?? "Quit", cancel: strings.quit_live_cancel ?? "Cancel",

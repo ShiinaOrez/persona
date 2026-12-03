@@ -58,6 +58,7 @@ export struct SettingsPage {
   @Event onDetail: (page: string, row: ResourceRow) => void = () => {};
   @Event onExtension: (extensionId: string, uiId: string, title: string) => void = () => {};
   @Event onBack: () => void = () => {};
+  @Event onNewSession: (row: ResourceRow) => void = () => {};
   @Event onComputer: (row: ResourceRow) => void = () => {};
   @Event onChat: (row: ResourceRow) => void = () => {};
   @Local management: ManagementModel = new ManagementModel();
@@ -1032,6 +1033,11 @@ export struct SettingsPage {
               }.width('100%')
             }
           } else {
+            if (this.screenMachine() && Wire.bool(this.screenMachine()!.data(), 'online')) ListItem() {
+              Button(tr('agent_new_session')).attributeModifier(ButtonStyles.secondary).width('100%')
+                .enabled(!!this.machineOwner?.connected && !this.management.loading).id('machines.new.session')
+                .onClick(() => { const row = this.screenMachine(); if (this.active && row) this.onNewSession(row); })
+            }
             if (this.canOpenScreen()) ListItem() {
               Button(tr('computer_screen_open')).attributeModifier(ButtonStyles.secondary).width('100%')
                 .onClick(() => {

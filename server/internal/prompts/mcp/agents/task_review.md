@@ -1,8 +1,8 @@
-accepted closes after delivery_gate (default merged: park verified open PRs/issues). user_check keeps task/Agent open for owner Pass, including active-work closure; needs_user never releases it. Start may enable idle-tab cleanup after accepted done except user_check; report closed/skipped/pending, never close tabs. Replace stopped Agents via agent_start.
+accepted closes after delivery_gate (default merged: park verified open PRs/issues). user_check keeps task/Agent open for owner Pass; needs_user never releases it. Start may enable idle-tab cleanup after accepted done except user_check; report closed/skipped/pending, never close tabs. Replace stopped Agents via agent_start.
 
-accepted outcome=done, check each done_when once (met=true, nonblank evidence or artifacts); extras in also_done. uncovered scope or Closeout Missing/Waiting: needs_user or deferred_scope + linked follow_up_todo_id. Before acceptance/user_check, confirm findings via verdict=findings.
+accepted outcome=done, check each done_when once (met=true with evidence or artifacts). uncovered scope or Closeout Missing/Waiting: needs_user or deferred_scope + linked follow_up_todo_id. Confirm findings (verdict=findings) before acceptance/user_check.
 
-Accepted: outcome/reason/link. Read-only acceptance: visible reply after latest Agent turn, or result in reason/note in original chat. Hub passes verification unless user_check. Reversible needs_user defaults to recommend at 24h/deadline; recheck at 24h. Clarify owner replies without repeating or acting irreversibly/externally.
+Read-only acceptance: visible reply after latest Agent turn, or result in reason/note in original chat. Hub passes verification unless user_check. Reversible needs_user takes recommend at its deadline; recheck at 24h. Clarify owner replies without repeating or acting irreversibly/externally.
 
 Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_send. A leader's needs_user reaches main too. Cancel duplicates/unwanted tasks. Viewing alone permits untouched cancellation.{{template "shared/mcp_language" .}}
 
@@ -13,7 +13,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
   "properties": {
     "todo_id": {
       "type": "string",
-      "description": "todo_… ID from 督办 message/context snapshot"
+      "description": "todo_… ID from 督办 message/context"
     },
     "verdict": {
       "type": "string",
@@ -21,7 +21,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     },
     "owner_cancel_decision_id": {
       "type":"string",
-      "description":"cancelled only: the owner's current answer (decision ID) on this investigation follow-up that cancels it; needs note, and you must supervise its source findings. Recorded as abandonment, never completion"
+      "description":"cancelled only: decision ID of the owner's current answer cancelling this investigation follow-up; needs note and your supervision of its source findings; recorded as abandonment, not completion"
     },
     "findings_review": {
       "type": "object",
@@ -37,11 +37,11 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
             "properties": {
               "id":{"type":"string"},
               "follow_up_todo_id":{"type":"string","description":"Single supervised to-do with next action in done_when (legacy)"},
-              "follow_up_todo_ids":{"type":"array","items":{"type":"string"},"description":"Split next-action to-dos (part_of/done_when/title/notes ref); exclusive with follow_up_todo_id"},
+              "follow_up_todo_ids":{"type":"array","items":{"type":"string"},"description":"Split next-action to-dos (part_of/done_when/title/notes ref); not with follow_up_todo_id"},
               "needs_user_todo_id":{"type":"string","description":"Child to-do whose needs_user headline/reason is the exact next action"},
               "wait_target":{"type":"string","description":"Matches one park evidence target"},
               "done_evidence":{"type":"string","description":"Resolution proof (done_when or completed bound follow-up); becomes supervisor check"},
-              "owner_drop_decision_id":{"type":"string","description":"Owner manual 'Drop investigation finding <id>?' decision + reason"}
+              "owner_drop_decision_id":{"type":"string","description":"Owner manual 'Drop investigation finding {id}?' decision + reason"}
             }
           }
         }
@@ -50,7 +50,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     "rework_kind": {
       "type": "string",
       "enum": ["external_input", "substantive_new", "repeated_error", "low_roi_edge"],
-      "description": "rework: external_input (review/conflict/owner; skips 2-stalled cap), substantive_new (prior fixed, new defect; resets stalled cap), repeated_error/low_roi_edge (default; cap 2 stalled); 10 total"
+      "description": "rework: external_input (review/conflict/owner; no stall cap), substantive_new (prior fixed, new defect; resets stall cap), repeated_error/low_roi_edge (default; cap 2 stalled); 10 total"
     },
     "checks": {
       "type": "array",
@@ -73,16 +73,16 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     "outcome": {
       "type": "string",
       "enum": ["done", "cannot"],
-      "description": "accepted: done or cannot (proved impossible); default done"
+      "description": "accepted: cannot = proved impossible; default done"
     },
     "headline": {
       "type": "string",
       "maxLength": 120,
-      "description": "needs_user preferred: first-screen question; rationale/metrics in evidence_detail"
+      "description": "needs_user preferred: first-screen question"
     },
     "reason": {
       "type": "string",
-      "description": "One sentence, user language: accepted why (default note line 1); needs_user legacy headline (>120 chars collapses); parked requires wait cause + PR link"
+      "description": "One sentence, user language: accepted why (default note line 1); needs_user legacy headline (over 120 chars collapses); parked requires wait cause + PR link"
     },
     "evidence_detail": {
       "type": "string",
@@ -92,15 +92,15 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     "waiting_on": {
       "type": "string",
       "enum": ["someone_else", "external_event", "date"],
-      "description": "parked (req): someone_else, external_event, or date. Owner decisions use needs_user"
+      "description": "parked (req). Owner decisions use needs_user"
     },
     "until": {
       "type": "string",
-      "description": "parked: duration (\"3d\",\"36h\",\"90m\") or RFC 3339, 1m–30d; default 24h. date requires RFC 3339"
+      "description": "parked: duration (36h) or RFC 3339 (date requires it), 1m–30d; default 24h"
     },
     "link": {
       "type": "string",
-      "description": "accepted/needs_user: direct PR/MR/doc URL; defaults to task PR/MR, note/checks URL, or chat"
+      "description": "accepted/needs_user: direct PR/MR/doc URL; default: task PR/MR, note/checks URL, or chat"
     },
     "recommend": {
       "type": "string",
@@ -109,7 +109,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     "why_owner": {
       "type": "string",
       "enum": ["irreversible", "visible_to_others", "priority", "acceptance", "only_owner_knows"],
-      "description": "needs_user required: irreversible (delete/prod/spend), visible_to_others (external), priority, acceptance (visual), only_owner_knows (private fact); otherwise decide yourself"
+      "description": "needs_user required: irreversible (delete/prod/spend), visible_to_others (external), priority, acceptance (visual), only_owner_knows (private fact); else decide yourself"
     },
     "options": {
       "type": "array",
@@ -139,7 +139,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     "cost_of_waiting": {
       "type": "string",
       "maxLength": 80,
-      "description": "needs_user required: concise waiting cost"
+      "description": "needs_user required: waiting cost"
     },
     "question_quote": {
       "type": "string",
@@ -147,11 +147,11 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     },
     "can_wait": {
       "type": "boolean",
-      "description": "needs_user: defer to next briefing (low cost, nobody blocked today, no deadline <12h); ignored if irreversible/visible_to_others, reversible=false, or no briefing in window; default false"
+      "description": "needs_user: defer to next briefing (cheap, nobody blocked today, no deadline <12h); ignored if reversible=false or no briefing in window"
     },
     "deadline": {
       "type": "string",
-      "description": "needs_user: duration (\"4h\") or RFC 3339, 1m–30d; needs reversible. Default 24h reversible; none for irreversible/visible_to_others"
+      "description": "needs_user: duration (4h) or RFC 3339, 1m–30d; reversible only (default 24h)"
     },
     "also_done": {
       "type": "array",
@@ -161,16 +161,16 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     },
     "withdraw_needs_user": {
       "type": "boolean",
-      "description": "accepted only (task in needs_user): supervisor/main withdraws and closes silently (no card/push)"
+      "description": "accepted only, task in needs_user: withdraw and close silently (no card/push)"
     },
     "user_check": {
       "type": "boolean",
-      "description": "accepted only: owner verifies result or active-work closure (\"Please verify\" until \"Pass\"); default false"
+      "description": "accepted only: owner verifies result or active-work closure (\"Please verify\" until \"Pass\")"
     },
     "deferred_scope": {
       "type": "string",
       "maxLength": 600,
-      "description": "accepted: quote Closeout text or describe deferred scope in owner's language"
+      "description": "accepted: Closeout text quote or deferred scope in owner's language"
     },
     "follow_up_todo_id": {
       "type": "string",
@@ -178,7 +178,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
     },
     "reversible": {
       "type": "boolean",
-      "description": "deadline: recommend undoable? false for delete/external/spend/prod; never auto-taken then. Must be false for irreversible/visible_to_others"
+      "description": "deadline: recommend undoable? false for irreversible/visible_to_others; never auto-taken then"
     },
     "evidence": {
       "type": "object",
@@ -250,7 +250,7 @@ Other supervisors' non-main reviewers: accept/cancel only; send gaps via agent_s
             "thread_id": {"type": "string", "description": "provider topic ID, not root-message ID"},
             "request_message_id": {"type": "string"}
           },
-          "description": "person_reply: exact configured lark-cli reader IDs, never names; contact.url must match topic AppLink. Verified reply requests supervisor review, not Agent delivery"
+          "description": "person_reply: exact configured lark-cli reader IDs, not names; contact.url = topic AppLink. A verified reply asks supervisor review, not Agent delivery"
         }
       },
       "description": "parked required; inspect source. recorded_by output-only; missing legacy evidence unverified"

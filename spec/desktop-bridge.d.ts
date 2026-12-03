@@ -58,6 +58,8 @@ export interface DesktopIslandState {
 export interface DesktopLiveCall {
   readonly name: string;
   readonly muted: boolean;
+  /** When it started (epoch ms), for the island's clock (#21418); absent from pages before it. */
+  readonly since?: number;
 }
 
 /** A meeting the page records (#21379): its name and whether it is paused. */
@@ -76,7 +78,7 @@ export interface DesktopLive {
 }
 
 /** A tray entry the page acts on. */
-export type DesktopLiveAction = "call" | "start-meeting" | "mute" | "unmute" | "hang-up" | "stop-recording";
+export type DesktopLiveAction = "call" | "start-meeting" | "mute" | "unmute" | "hang-up" | "stop-recording" | "pause-recording" | "resume-recording";
 
 /** A call ringing in the page (#21403): its id, what the notification says and its buttons' words, in the user's
  *  language. */

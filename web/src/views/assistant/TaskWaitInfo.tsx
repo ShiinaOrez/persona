@@ -1,6 +1,7 @@
 import { Suspense, useId, useState } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import { formatDate, t } from "../../i18n";
+import { tRich } from "../../i18n/rich";
 import { waitSummary } from "../../lib/state-labels";
 import { parseTodoWaitPRBlocker } from "../../lib/todo-wait-wire";
 import { taskWait } from "../../lib/task-wait-info";
@@ -82,10 +83,21 @@ export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false
     typeof key === "string" ? [t(`assistant-tasks.pr_blocker_${key === "checks_failing" ? "checks_failed" : key}`)] : []);
   const handoff = info.handoff;
   const route = handoff && { name: "todos", id: handoff.todo_id } as const;
-  const targetLine = route ? <>
-    {t("task-wait.kind_todo_handoff")} <a data-wait-target href={href(route)} className={cx("text-accent-ink hover:underline", isExpanded && "inline-flex items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
-      onClick={(event) => { event.stopPropagation(); onLinkClick(event, route); }}>{handoff?.title || target}</a>
-  </> : <span data-wait-target>{todo.wait != null ? waitSummary(todo.wait) : t(`task-wait.kind_${info.kind}`) + t("task-wait.target", { target })}</span>;
+  const summaryText = todo.wait != null
+    ? waitSummary(todo.wait, now)
+    : info.kind === "legacy"
+      ? (info.target ? waitSummary({ kind: "parked", waiting_on: info.target }, now) : info.reason?.trim() || t("task-wait.kind_legacy"))
+      : waitSummary({
+        kind: info.kind,
+        waiting_on: info.target,
+        reason: info.reason,
+        wake_at: info.wakeAt !== undefined ? new Date(info.wakeAt).toISOString() : undefined,
+        until: info.until !== undefined ? new Date(info.until).toISOString() : undefined,
+      }, now);
+  const targetLine = route ? tRich("task-wait.summary_todo_handoff", {
+    target: <a data-wait-target href={href(route)} className={cx("text-accent-ink hover:underline", isExpanded && "inline-flex items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
+      onClick={(event) => { event.stopPropagation(); onLinkClick(event, route); }}>{handoff?.title || target}</a>,
+  }) : <span data-wait-target>{summaryText}</span>;
   return <div data-task-wait-info={todo.id} data-wait-kind={info.kind} data-wait-overdue={info.overdue ? "true" : "false"}
     data-wait-collapsed={isExpanded ? "false" : "true"}
     className="min-w-0 space-y-1 text-xs text-ink-2" onClick={stopControls}>

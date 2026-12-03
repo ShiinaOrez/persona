@@ -9,6 +9,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.PathRef
@@ -135,10 +136,10 @@ internal fun messageLinkAnnotations(text: String): AnnotatedString {
     val asked = remember(refs) { PathRefs.unique(refs) }
     LaunchedEffect(presence, asked) { presence.ask(asked) }
     val linked = PathLinks.plainLinks(text, refs, presence::linkable) // reads the answers: redraws when they come
-    val color = PersonaTheme.palette.accent
+    val color = PersonaTheme.palette.link
     val urls = remember(text) { ChatLinks.matches(text) }
     return remember(text, color, linked, open) {
-        val style = TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))
+        val style = TextLinkStyles(SpanStyle(color = color, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
         buildAnnotatedString {
             append(text)
             urls.forEach { addLink(LinkAnnotation.Url(it.url, style), it.start, it.end) }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.draw.rotate
@@ -678,19 +679,26 @@ fun JCodeBlock(
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
     small: Boolean = false,
+    scrollHorizontally: Boolean = false,
     onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
     header: (@Composable () -> Unit)? = null,
 ) {
     val palette = PersonaTheme.palette
-    val shape = RoundedCornerShape(if (PersonaTheme.style == AppStyle.Board) 6.dp.corner else 14.dp.corner)
-    val box = Modifier.fillMaxWidth().clip(shape).background(if (PersonaTheme.style == AppStyle.Brief) palette.background else palette.sunken)
-        .then(if (PersonaTheme.style == AppStyle.Brief) Modifier.border(1.dp, palette.line, shape) else Modifier)
+    val shape = RoundedCornerShape(when (PersonaTheme.style) {
+        AppStyle.Board -> 6.dp.corner
+        AppStyle.Brief -> RichTextTokens.briefCodeRadius.corner
+        AppStyle.Glass -> 14.dp.corner
+    })
+    val box = Modifier.fillMaxWidth().clip(shape).background(palette.codeSurface)
+        .then(if (palette.codeBorder.alpha > 0f) Modifier.border(RichTextTokens.codeBorder, palette.codeBorder, shape) else Modifier)
     val inset = 14.dp.dense
+    val scroll = if (scrollHorizontally) Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier
     val text: @Composable (Modifier) -> Unit = { m ->
         SelectableOnItsOwn {
             Text(
-                code, style = if (small) PersonaTheme.type.codeSmall else PersonaTheme.type.code, color = palette.ink, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-                onTextLayout = onTextLayout, modifier = m.padding(inset),
+                code, style = if (small) PersonaTheme.type.codeSmall else PersonaTheme.type.code, color = palette.ink,
+                maxLines = maxLines, softWrap = !scrollHorizontally, overflow = TextOverflow.Ellipsis,
+                onTextLayout = onTextLayout, modifier = m.then(scroll).padding(inset),
             )
         }
     }

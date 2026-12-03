@@ -24,6 +24,10 @@ test("what the page sends is kept to the bridge's shape", () => {
   assert.deepEqual(parseLive({ call: { name: "  Persona\n ", muted: 1 }, recording: { name: "" }, offers: { call: true, meeting: "yes" }, extra: 1 }),
     { offers: { call: true, meeting: false }, call: { name: "Persona", muted: false } });
   assert.equal(parseLive({ recording: { name: "x".repeat(200), paused: true }, offers: {} }).recording?.name.length, 80);
+  // the call's start, for the island's clock (#21418): a positive number of milliseconds, else left out
+  assert.equal(parseLive({ call: { name: "Persona", muted: false, since: 1_764_000_000_123.7 }, offers: {} }).call?.since, 1_764_000_000_123);
+  assert.equal("since" in (parseLive({ call: { name: "Persona", muted: false, since: "soon" }, offers: {} }).call ?? {}), false);
+  assert.equal("since" in (parseLive({ call: { name: "Persona", muted: false, since: -5 }, offers: {} }).call ?? {}), false);
   assert.equal(busy(parseLive({ offers: { call: true, meeting: true } })), false);
   assert.equal(busy(parseLive({ recording: { name: "Weekly sync" }, offers: {} })), true);
 });

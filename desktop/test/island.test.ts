@@ -305,3 +305,37 @@ test("NotchIsland cancels a pending hover-close timer when a row is clicked", as
   assert.equal(timers[0]?.cleared, true, "clicking a row must cancel any pending hover-close timer");
   assert.deepEqual(opened, ["/s/computer/session-1"]);
 });
+
+// Calls and meetings on the island (#21418).
+import { islandLiveRows, islandView as islandViewOf, islandRect as islandRectOf } from "../src/island-model.js";
+
+const liveWords = { mute: "Mute", unmute: "Unmute", hangUp: "Hang Up", pause: "Pause", resume: "Resume", stop: "Stop Recording", recording: "Recording", paused: "Paused" };
+const ringing = { id: "call_ring", title: "Urgent call", body: "Cloud bill running away", answer: "Answer", decline: "Decline" };
+
+test("the island's live rows: a ringing call first, then the call, then the recording, each with its buttons", () => {
+  const rows = islandLiveRows({ ring: ringing, call: { name: "Persona", muted: false, since: 1_000 }, recording: { name: "Weekly sync", paused: true } }, liveWords);
+  assert.deepEqual(rows.map(r => [r.kind, r.title, r.line, r.buttons.map(b => `${b.label}:${b.action}:${b.tone}`)]), [
+    ["ring", "Urgent call", "Cloud bill running away", ["Decline:decline:red", "Answer:answer:green"]],
+    ["call", "Persona", "", ["Mute:mute:plain", "Hang Up:hang-up:red"]],
+    ["recording", "Weekly sync", "Paused", ["Resume:resume-recording:plain", "Stop Recording:stop-recording:red"]],
+  ]);
+  assert.equal(rows[1]?.since, 1_000);
+  const muted = islandLiveRows({ call: { name: "Persona", muted: true }, recording: { name: "Weekly sync", paused: false } }, liveWords);
+  assert.deepEqual(muted.map(r => r.buttons[0]?.action), ["unmute", "pause-recording"]);
+  assert.equal(muted[0]?.since, undefined);
+  assert.deepEqual(islandLiveRows({}, liveWords), []);
+});
+
+test("something live takes the pill's left side, the Agents' most urgent count moving to the right; the list grows by its rows", () => {
+  const state = { needsYou: 2, working: 3, unread: 0, rows: [], summary: "" };
+  const display = { bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 38, width: 1512, height: 944 }, internal: true };
+  const plain = islandViewOf(state, display, false);
+  assert.equal(plain.liveSide, undefined);
+  assert.deepEqual(plain.sides.map(s => s?.category), ["needs_you", "working"]);
+  const live = islandLiveRows({ call: { name: "Persona", muted: false, since: 5_000 } }, liveWords);
+  const view = islandViewOf(state, display, true, live);
+  assert.deepEqual(view.liveSide, { kind: "call", since: 5_000 });
+  assert.deepEqual(view.sides.map(s => s?.category), [undefined, "needs_you"]);
+  assert.equal(view.live.length, 1);
+  assert.equal(islandRectOf(display, true, 3).height - islandRectOf(display, true, 2).height, 48);
+});

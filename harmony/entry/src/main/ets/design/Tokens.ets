@@ -20,6 +20,7 @@ export type PersonaTypeRole =
   | 'metricCompact';
 
 export class Tokens {
+  static readonly markdownTableCell: number = 160;
   static readonly tabularNumerals: string = '"tnum" 1';
   static readonly proportionalNumerals: string = '"pnum" 1';
   static readonly typeLargeTitle: number = 32;
@@ -150,6 +151,8 @@ export class Tokens {
     return points <= 12 ? 0.96 : points <= 13 ? 0.92 : points <= 15 ? 0.90 : points <= 17 ? 0.88 : 0.85;
   }
   static readonly decisionFraction: number = 0.5;
+  static readonly composerGutter: number = 2;
+  static readonly composerActionDisc: number = 34;
   static readonly composerMinColumns: number = 5;
   static readonly composerNarrowActions: number = 260;
   static readonly divider: number = 0.5;
@@ -173,6 +176,13 @@ export class Tokens {
     return String(points*Math.min(systemScale,Tokens.interfaceScaleFor(points)))+'vp';
   }
   static readonly avatar: number = 40;
+  /** The state mark on an Agent's avatar corner, its ring in the page colour, and Needs you's breath. */
+  static readonly stateMark: number = 10;
+  static readonly stateMarkRing: number = 2;
+  static readonly breath: number = 1100;
+  static readonly breathFloor: number = 0.35;
+  /** A muted Agent row stays readable but steps back. */
+  static readonly mutedOpacity: number = 0.6;
   static readonly avatarChoice: number = 56;
   static readonly caption: number = 13;
   static readonly readingMax: number = 680;
@@ -196,8 +206,23 @@ export class Tokens {
   static readonly section: number = 24;
   static readonly body: number = 17;
   static readonly meta: number = 14;
+  static readonly userBody: number = 16;
+  static readonly progressBody: number = 15;
+  static readonly replyParagraphGap: number = 12;
+  static readonly toolLabel: number = 13;
+  static readonly toolMeta: number = 12;
+  // A tool's name or title heading its detail sheet.
+  static readonly toolDetailTitle: number = 21;
+  static readonly toolLeading: string = '18fp';
   static readonly title: number = 20;
   static readonly signInNumber: number = 64;
+  static readonly replyHeading1: number = 26;
+  static readonly replyHeading2: number = 22;
+  static readonly replyHeading4: number = 18;
+  static readonly replyBodyLeading: number = 1.45;
+  static readonly replyHeadingLeading: number = 1.3;
+  static readonly inlineCodeScale: number = 0.9;
+  static readonly codeLeading: string = '20fp';
   // iOS Theme.Font / Theme.Radius / Theme.Space canonical scales
   static readonly typeDisplay: number = 28;
   static readonly typeTitle: number = 22;
@@ -237,7 +262,6 @@ export class Tokens {
   static readonly markdownHeading3: number = 24;
   static readonly markdownHeading4: number = 20;
   static readonly markdownHeading5: number = 20;
-  static readonly markdownTableCell: number = 160;
   static readonly readerPartial: string = '60%';
   static readonly readerFull: Dimension = '100%';
   static readonly touch: number = 48;
@@ -245,6 +269,8 @@ export class Tokens {
   static readonly qr: number = 240;
   static readonly attachmentPreview: number = 80;
   static readonly attachmentItem: number = 112;
+  static readonly attachmentSingleWidth: number = 120;
+  static readonly attachmentSingleHeight: number = 96;
   static readonly input: number = 56;
   static readonly inputExpanded: number = 160;
   static readonly tabHeight: number = 56;

@@ -2,7 +2,7 @@
 // (`CommentsChip`, opening a popover list to jump to any pin or remove one), and in a sent bubble the same kind of chip
 // (`SentCommentsChip`) whose card shows each comment in full (`CommentBlock`).
 // The number is the one the spot carries in the transcript (`CommentMarks.tsx`) and the one the agent reads.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { jumpToComment, readElementBounds, sameBounds } from "../../lib/comment-marks";
 import { codePreview, diffLabel, openSpot, rangeLabel, type CodeSpot, type ElementSpot } from "../../lib/comments";
 import { openPanel, type Panel } from "../../lib/panel";
@@ -297,7 +297,7 @@ export function CommentsChip({ draftKey, comments, onRemove, onAddImages }: {
   ) : null;
 
   return (
-    <div className="flex items-center px-0.5 pt-0.5" data-comment-chip-row>
+    <div className="flex items-center" data-comment-chip-row>
       <button
         ref={chipRef}
         type="button"
@@ -377,90 +377,37 @@ export interface SentComment {
   open?: () => void;
 }
 
-const SentCommentsPopover = lazyOverlay(() => import("./SentCommentsPopover").then((m) => m.SentCommentsPopover));
-/** A pointer resting on the chip opens its card after this, and leaving the chip and card closes it after this, so the
- *  pointer can cross the gap between them. */
-const SENT_HOVER_OPEN_MS = 120;
-const SENT_HOVER_CLOSE_MS = 160;
+// The chip's hover and pin (ui/useHoverPopover.ts) come with its card's module: a bubble with comments draws this face at
+// once, and the live chip, the same face, replaces it as soon as that small module is in.
+const SentCommentsChipLive = lazy(() => import("./SentCommentsPopover").then((m) => ({ default: m.SentCommentsChipLive })));
 
 /** A sent bubble's comments, folded as the composer folds them (the owner, 2026-12-02): one "N comments" chip in the
  *  composer chip's look. A pointer resting on it shows every comment in full (SentCommentsPopover), each with its jump
- *  back; a click (Enter, a tap) pins that card open until a press outside it or Escape. */
+ *  back; a click (Enter, a tap) pins that card open (ui/useHoverPopover.ts). */
 export function SentCommentsChip({ comments }: { comments: readonly SentComment[] }) {
-  const [open, setOpen] = useState<"hover" | "pinned" | null>(null);
-  const chipRef = useRef<HTMLButtonElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  const timer = useRef(0);
-  const dismiss = useRef<(() => void) | null>(null);
-  const clearTimer = () => {
-    window.clearTimeout(timer.current);
-    timer.current = 0;
-  };
-  const close = useCallback(() => {
-    window.clearTimeout(timer.current);
-    timer.current = 0;
-    dismiss.current?.();
-    dismiss.current = null;
-    setOpen(null);
-  }, []);
-  useEffect(() => () => {
-    window.clearTimeout(timer.current);
-    dismiss.current?.();
-  }, []);
-  const pin = () => {
-    clearTimer();
-    dismiss.current?.();
-    const onDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && (chipRef.current?.contains(e.target) || popRef.current?.contains(e.target))) return;
-      close();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-      chipRef.current?.focus({ preventScroll: true });
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    dismiss.current = () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-    void SentCommentsPopover.preload();
-    setOpen("pinned");
-  };
-  const enter = (e: React.PointerEvent) => {
-    if (e.pointerType !== "mouse") return;
-    clearTimer();
-    void SentCommentsPopover.preload();
-    if (!open) timer.current = window.setTimeout(() => setOpen((o) => o ?? "hover"), SENT_HOVER_OPEN_MS);
-  };
-  const leave = (e: React.PointerEvent) => {
-    if (e.pointerType !== "mouse") return;
-    clearTimer();
-    if (open !== "pinned") timer.current = window.setTimeout(() => setOpen((o) => (o === "hover" ? null : o)), SENT_HOVER_CLOSE_MS);
-  };
   if (!comments.length) return null;
   return (
-    <>
-      <button
-        ref={chipRef}
-        type="button"
-        data-sent-comments-chip
-        aria-expanded={Boolean(open)}
-        aria-haspopup="dialog"
-        onPointerEnter={enter}
-        onPointerLeave={leave}
-        onClick={() => (open === "pinned" ? close() : pin())}
-        className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full bg-accent-tint px-2.5 text-[12px] font-medium whitespace-nowrap text-accent-ink transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.98] dark:hover:brightness-110"
-      >
-        <Icon name="chat" size={12} className="shrink-0" />
-        <span className="tabular-nums">{t("chat-comments.count", { count: comments.length })}</span>
-        <Icon name="chevron" size={11} className={cx("shrink-0 transition-transform duration-150", open && "rotate-180")} />
-      </button>
-      {open && <SentCommentsPopover comments={comments} chipRef={chipRef} popRef={popRef} onClose={close} onPointerEnter={enter} onPointerLeave={leave} />}
-    </>
+    <Suspense fallback={<SentCommentsChipFace count={comments.length} />}>
+      <SentCommentsChipLive comments={comments} />
+    </Suspense>
+  );
+}
+
+/** The chip as drawn: its count, and the chevron turned while its card is open. */
+export function SentCommentsChipFace({ count, open, ...button }: { count: number; open?: boolean } & React.ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      data-sent-comments-chip
+      aria-expanded={Boolean(open)}
+      aria-haspopup="dialog"
+      {...button}
+      className="inline-flex h-7 max-w-full items-center gap-1.5 self-start rounded-full bg-accent-tint px-2.5 text-[12px] font-medium whitespace-nowrap text-accent-ink transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.98] dark:hover:brightness-110"
+    >
+      <Icon name="chat" size={12} className="shrink-0" />
+      <span className="tabular-nums">{t("chat-comments.count", { count })}</span>
+      <Icon name="chevron" size={11} className={cx("shrink-0 transition-transform duration-150", open && "rotate-180")} />
+    </button>
   );
 }
 

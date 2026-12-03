@@ -173,8 +173,20 @@ object ThemeColors {
             }
             val soft = color.copy(alpha = if (base.dark) SoftDark else SoftLight)
             val wash = color.copy(alpha = if (base.dark) BubbleDark else BubbleLight).compositeOn(base.surfaceOpaque)
-            p = base.copy(accent = color, accentSoft = soft, userBubble = wash,
-                marker = if (base.marker == base.accentSoft) soft else base.marker)
+            val chipFill = color.copy(alpha = if (base.dark) 0.14f else 0.08f).compositeOn(base.surfaceOpaque)
+            val chipBorder = color.copy(alpha = if (base.dark) 0.28f else 0.20f).compositeOn(base.surfaceOpaque)
+            p = base.copy(
+                accent = color,
+                link = color,
+                accentSoft = soft,
+                userBubble = wash,
+                fileChipFill = chipFill,
+                fileChipBorder = chipBorder,
+                marker = if (base.marker == base.accentSoft) soft else base.marker,
+                quoteBar = if (base.quoteBar == base.accent) color else base.quoteBar,
+                quoteFill = if (base.quoteFill == base.accentSoft) soft else base.quoteFill,
+                quoteMark = if (base.quoteMark == base.accent) color else base.quoteMark,
+            )
         }
         val fill = accent.bubble?.of(base.dark) ?: return p
         val text = accent.bubbleText?.of(base.dark)
