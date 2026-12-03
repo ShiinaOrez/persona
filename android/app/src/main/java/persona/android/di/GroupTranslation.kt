@@ -589,6 +589,14 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
         override suspend fun stat(machineId: String, cwd: String, paths: List<String>) = source.stat(names.rawMachine(machineId), cwd, paths)
         override suspend fun download(machineId: String, cwd: String, path: String, into: java.io.File) =
             source.download(names.rawMachine(machineId), cwd, path, into)
+        override suspend fun download(
+            machineId: String, cwd: String, path: String, into: java.io.File,
+            onProgress: (downloaded: Long, total: Long) -> Unit,
+        ) = source.download(names.rawMachine(machineId), cwd, path, into, onProgress)
+        override suspend fun download(
+            machineId: String, cwd: String, path: String, into: java.io.OutputStream,
+            onProgress: (downloaded: Long, total: Long) -> Unit,
+        ) = source.download(names.rawMachine(machineId), cwd, path, into, onProgress)
         override suspend fun readLogTail(machineId: String, cwd: String, path: String, manager: String?) =
             source.readLogTail(names.rawMachine(machineId), cwd, path, manager)
         override fun comparesVersions(machineId: String) = source.comparesVersions(names.rawMachine(machineId))

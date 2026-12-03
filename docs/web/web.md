@@ -3706,8 +3706,10 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   computer (the quick start's Sound).
 - **The quick start**: the meeting's name (empty: the hub names it), **Sound** (a menu: this computer's microphone; a
   browser tab with the microphone; the whole screen's sound with the microphone, remembered in `persona.meetings.source`;
-  a tab's or the screen's sound only in Chrome and Edge, and not yet in the desktop app, each source this browser can't
-  record greyed with why, `meeting-parts.ts` `sourceSupport`), who transcribes (on the hub; "isn't ready" from
+  a tab's or the screen's sound only in Chrome and Edge, each source this browser can't record greyed with why,
+  `meeting-parts.ts` `sourceSupport` and `sourceWords`; in the desktop app never a tab, and the screen once the app
+  shares it (#21411): with its sound on Windows, as "The screen's picture + my microphone" on macOS, which says the
+  microphone hears the meeting and a web meeting's sound needs Chrome or Edge), who transcribes (on the hub; "isn't ready" from
   `meeting_transcription_ready` disables the start) and **Start Meeting**. The share is asked for inside that click
   (`recorder-audio.ts`): the browser's own picker, then the microphone; both are mixed into one 16 kHz mono PCM16
   stream. A share without sound records the microphone and says so.

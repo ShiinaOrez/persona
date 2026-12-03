@@ -14,30 +14,40 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import persona.core.contracts.api.SessionFileContent
 import persona.core.contracts.api.SessionFiles
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Base64
 
 /**
  * A file or a working-tree diff over the browser: Markdown rendered (or its source), code and text with line numbers,
- * images to zoom, PDFs page by page, anything else described. ⋯ copies, shares and reloads.
+ * images to zoom, PDFs page by page, anything else described. The top bar downloads a file directly (long-press for
+ * Save as… and Share), and ⋯ copies, saves, shares and reloads.
  */
 @Composable
-internal fun FilePreview(state: FilesState, controller: FilesController, images: MarkdownImages, insert: (String) -> Unit, back: () -> Unit) {
+internal fun FilePreview(
+    state: FilesState,
+    controller: FilesController,
+    images: MarkdownImages,
+    insert: (String) -> Unit,
+    back: () -> Unit,
+    downloads: FileDownloadHandle = rememberFileDownloadHandle(controller),
+) {
     val selection = state.selection ?: return
-    val context = LocalContext.current
     val resources = LocalResources.current
-    val feedback = LocalAppFeedback.current
     val copy = rememberCopy()
-    val scope = rememberCoroutineScope()
+    val downloadProgress by downloads.coordinator.progress.collectAsStateWithLifecycle()
+    val activeDownload = downloadProgress
+    val downloadBusy = activeDownload != null
     var menu by remember(selection) { mutableStateOf(false) }
     val file = state.content
     val markdown = file?.text != null && FilesPaths.isMarkdown(file.name)
@@ -56,14 +66,32 @@ internal fun FilePreview(state: FilesState, controller: FilesController, images:
         is FileSelection.Diff -> joinRemotePath(state.git?.root ?: controller.cwd, selection.file.path)
         else -> null
     }
+    val downloadTarget = if (selection is FileSelection.File && file != null && !file.isDir) {
+        FileDownloadTarget.from(file, path ?: selection.path)
+    } else null
     val title = when (selection) {
         is FileSelection.Diff -> selection.file.name
         else -> file?.name?.ifEmpty { null } ?: path?.let(FilesPaths::name) ?: stringResource(R.string.files_title)
     }
-    JPage(title, subtitle = path, onBack = back, actions = {
-        if (path != null) JTextButton(stringResource(R.string.files_insert_path), { insert(path) })
-        JIconButton(PhIcons.DotsThree, stringResource(R.string.files_preview_options), { menu = true })
-    }) { padding ->
+    JPage(
+        title,
+        subtitle = path,
+        onBack = back,
+        actions = {
+            if (path != null) JTextButton(stringResource(R.string.files_insert_path), { insert(path) })
+            if (selection is FileSelection.File) {
+                FilePreviewDownloadAction(
+                    target = downloadTarget,
+                    busy = downloadBusy,
+                    onSaveDefault = downloads.saveDefault,
+                    onSaveAs = downloads.saveAs,
+                    onShare = downloads.share,
+                )
+            }
+            JIconButton(PhIcons.DotsThree, stringResource(R.string.files_preview_options), { menu = true })
+        },
+        bottomBar = activeDownload?.let { progress -> ({ FileDownloadBar(progress, downloads.coordinator::cancel) }) },
+    ) { padding ->
         val diff = state.diff
         val error = state.previewError
         val header: LazyListScope.() -> Unit = {
@@ -90,7 +118,19 @@ internal fun FilePreview(state: FilesState, controller: FilesController, images:
                     HtmlFile(file, policy, Modifier.weight(1f))
                 }
             }
-            file != null -> key(file.path) { FileBody(file, markdown && !source, padding, header, controller, images, line) }
+            file != null -> key(file.path) {
+                FileBody(
+                    file = file,
+                    rendered = markdown && !source,
+                    padding = padding,
+                    header = header,
+                    controller = controller,
+                    images = images,
+                    line = line,
+                    onDownload = downloadTarget?.let { target -> { downloads.saveDefault(target) } },
+                    downloadBusy = downloadBusy,
+                )
+            }
             diff != null -> key(selection) {
                 if (diff.diff.isBlank()) LazyColumn(contentPadding = padding) {
                     header(); item { JEmptyState(stringResource(R.string.files_diff_no_text), stringResource(R.string.files_diff_no_text_message)) }
@@ -113,12 +153,27 @@ internal fun FilePreview(state: FilesState, controller: FilesController, images:
         if (path != null) add(JAction(stringResource(R.string.files_copy_path), PhIcons.Copy) { copy(path, resources.getString(R.string.files_path_copied)) })
         file?.text?.let { text -> add(JAction(stringResource(R.string.files_copy_content), PhIcons.Copy) { copy(text, resources.getString(R.string.files_content_copied)) }) }
         state.diff?.diff?.takeIf { it.isNotEmpty() }?.let { text -> add(JAction(stringResource(R.string.files_copy_diff), PhIcons.Copy) { copy(text, resources.getString(R.string.files_diff_copied)) }) }
-        if (file != null && FileShare.canShare(file)) add(JAction(stringResource(R.string.files_share), PhIcons.ShareNetwork) {
-            scope.launch {
-                val shared = runCatching { FileShare.share(context, file, controller::download) }.getOrDefault(false)
-                if (!shared) feedback?.notice(resources.getString(R.string.files_share_failed))
+        if (downloadTarget != null) {
+            val gallery = FileDownload.isGalleryMedia(downloadTarget)
+            add(JAction(
+                stringResource(if (gallery) R.string.files_save_to_photos else R.string.files_save_to_downloads),
+                if (gallery) PersonaIcons.photo else PersonaIcons.down,
+                enabled = !downloadBusy,
+                separatorBefore = true,
+            ) { downloads.saveDefault(downloadTarget) })
+            add(JAction(
+                stringResource(R.string.files_save_as),
+                PersonaIcons.folder,
+                enabled = !downloadBusy,
+            ) { downloads.saveAs(downloadTarget) })
+            if (file != null && FileShare.canShare(file)) {
+                add(JAction(
+                    stringResource(R.string.files_share),
+                    PersonaIcons.share,
+                    enabled = !downloadBusy,
+                ) { downloads.share(downloadTarget) })
             }
-        })
+        }
         add(JAction(stringResource(R.string.files_refresh), PhIcons.ArrowClockwise, separatorBefore = true) { controller.reload() })
     }, { menu = false }, title)
 }
@@ -128,8 +183,17 @@ internal fun isTable(file: SessionFileContent): Boolean =
     TableFiles.isDelimited(file.name) && (file.text != null || file.data != null) || TableFiles.isWorkbook(file.name) && (file.data != null || file.stream)
 
 @Composable
-private fun FileBody(file: SessionFileContent, rendered: Boolean, padding: PaddingValues, header: LazyListScope.() -> Unit,
-    controller: FilesController, images: MarkdownImages, line: Int? = null) {
+private fun FileBody(
+    file: SessionFileContent,
+    rendered: Boolean,
+    padding: PaddingValues,
+    header: LazyListScope.() -> Unit,
+    controller: FilesController,
+    images: MarkdownImages,
+    line: Int? = null,
+    onDownload: (() -> Unit)? = null,
+    downloadBusy: Boolean = false,
+) {
     val text = file.text
     val mime = file.mime.orEmpty()
     when {
@@ -165,8 +229,20 @@ private fun FileBody(file: SessionFileContent, rendered: Boolean, padding: Paddi
         else -> LazyColumn(contentPadding = padding) {
             header()
             item {
-                JEmptyState(stringResource(R.string.files_no_preview),
-                    stringResource(R.string.files_no_preview_message, mime.ifEmpty { stringResource(R.string.files_binary_file) }, fileSize(file.size, currentLocale)))
+                JEmptyState(
+                    stringResource(R.string.files_no_preview),
+                    stringResource(R.string.files_no_preview_message, mime.ifEmpty { stringResource(R.string.files_binary_file) }, fileSize(file.size, currentLocale)),
+                    action = if (onDownload != null) ({
+                        JButton(
+                            stringResource(R.string.files_download),
+                            onDownload,
+                            Modifier.testTag("files-empty-download"),
+                            kind = JButtonKind.Secondary,
+                            icon = PersonaIcons.down,
+                            enabled = !downloadBusy,
+                        )
+                    }) else null,
+                )
             }
         }
     }

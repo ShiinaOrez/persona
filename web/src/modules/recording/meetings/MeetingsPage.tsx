@@ -16,7 +16,7 @@ import {
   bookmark, clearRecording, dismissFinishing, finishingMeetings, finishKeptMeetings, meterLevel, pauseRecording, recording, startRecording, stopRecording, subscribeRecording,
   type Finishing, type MeetingSource, type Recording,
 } from "./recorder";
-import { liveClock, sourceSupport } from "./meeting-parts";
+import { liveClock, sourceSupport, sourceWords } from "./meeting-parts";
 import { ElsewhereConfirm, ElsewhereRows, useRecordingsElsewhere, type RecordingNow } from "./Elsewhere";
 import { LiveAsk, useJustMeOn } from "./LiveAsk";
 import { PhotoButton, PhotoStrip, usePhotosOn } from "./LivePhotos";
@@ -108,14 +108,14 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
   const support = sourceSupport();
   const start = () => {
     clearRecording();
-    void startRecording(support[source] ? source : "mic", title.trim());
+    void startRecording(support.ok[source] ? source : "mic", title.trim());
   };
   const consented = () => (localStorage.getItem(CONSENT_KEY) ? start() : setAsking(true));
   // another device records a meeting now: ask first, so it is not recorded twice by mistake
   const begin = () => (others.length ? setElsewhere(others[0]) : consented());
   const items: MenuItem[] = SOURCES.map((s) => ({
-    key: s, label: t(`recording.meet_source_${s}`), detail: support[s] ? t(`recording.meet_source_${s}_hint`) : t(`recording.meet_source_off_${s}`), icon: s === "mic" ? "mic" : s === "tab" ? "web" : "monitor",
-    radio: true, checked: s === source, disabled: !support[s],
+    key: s, ...sourceWords(s, support), icon: s === "mic" ? "mic" : s === "tab" ? "web" : "monitor",
+    radio: true, checked: s === source, disabled: !support.ok[s],
     onSelect: () => {
       setSource(s);
       localStorage.setItem(SOURCE_KEY, s);
@@ -134,7 +134,7 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
         <button type="button" onClick={menu.open} aria-haspopup="menu" className="flex items-center gap-3 rounded-control px-1 py-1.5 text-left text-meta hover:bg-hover">
           <span className="w-16 shrink-0 text-ink-2">{t("recording.meet_sound")}</span>
           <Icon name={source === "mic" ? "mic" : source === "tab" ? "web" : "monitor"} size={15} className="shrink-0 text-ink-2" />
-          <span className="min-w-0 flex-1 truncate text-ink">{t(`recording.meet_source_${source}`)}</span>
+          <span className="min-w-0 flex-1 truncate text-ink">{sourceWords(source, support).label}</span>
           <Icon name="chevronRight" size={13} stroke={2.2} className="shrink-0 text-ink-3" />
         </button>
         {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} width={320} items={items} />}
@@ -204,7 +204,7 @@ function LiveMeeting({ rec }: { rec: Recording }) {
       </div>
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-label">
-          <span className="rounded-full bg-field px-2 py-0.5 text-ink-2">{t(`recording.meet_source_${rec.source}`)}</span>
+          <span className="rounded-full bg-field px-2 py-0.5 text-ink-2">{sourceWords(rec.source, sourceSupport()).label}</span>
           {rec.source !== "mic" && !rec.shared && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_no_shared_sound")}</span>}
           {rec.link !== "live" && rec.phase !== "starting" && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_link_down")}</span>}
           {rec.problem && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_transcription_problem")}</span>}

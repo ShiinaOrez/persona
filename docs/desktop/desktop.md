@@ -167,14 +167,22 @@ The app acts on it while its window is closed to the tray.
   page's notification as it always did. macOS shows an app's notifications as banners unless the person chooses Alerts
   for Persona in System Settings › Notifications: a banner shows Answer and Decline under Options when the pointer is
   over it, an alert keeps them as buttons. The app does not change that setting.
+- **Sharing the screen** (#21411, `desktop/src/display-capture.ts`, the hub session's `setDisplayMediaRequestHandler`):
+  the page's `getDisplayMedia` is granted only to the hub's own top document, inside a click (the `display-capture`
+  permission is its alone too). macOS 15+ asks with the system's own picker (`useSystemPicker`); elsewhere the primary
+  screen is shared. The system's sound comes with it on Windows only (Electron's `loopback`); on macOS the page gets the
+  picture, and the meetings page says so (bridge `displayCapture()`: `{sound}`), offering "The screen's picture + my
+  microphone" and pointing a web meeting's sound to Chrome or Edge. The screen gives the meeting its Screenshot button.
+  Whether macOS 15's picker brings sound is to be tried on a real Mac; recording macOS's own sound needs a native helper
+  (phase 2).
 - **Microphone prompt**: macOS asks with "Persona uses the microphone for dictation, calls and recording meetings."
   (`electron-builder.yml`); the dictation helper keeps its own.
-- **Not yet**: the island's call, incoming call and recording rows, a tab's or the screen's sound for meetings in the
-  app, and the system's own sound.
+- **Not yet**: the island's call, incoming call and recording rows, and macOS's own sound for meetings (a native helper).
 - **Tests**: `desktop/test/live.test.ts` (the shape kept, the tray's section in three languages, the menu, the power
   blocker), `desktop/test/ipc-lifecycle.test.ts` (the page's state reaches the app, a quit kept on ends nothing, a
   navigation clears it), `web/src/lib/desktop-live.test.ts`; for incoming calls `desktop/test/ring.test.ts` and
-  `web/src/views/assistant/IncomingCall.test.tsx`.
+  `web/src/views/assistant/IncomingCall.test.tsx`; for the screen `desktop/test/display-capture.test.ts` and
+  `web/src/modules/recording/meetings/meeting-parts.test.ts`.
 
 ## Packaging and verification
 

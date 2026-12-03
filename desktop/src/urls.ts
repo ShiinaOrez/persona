@@ -28,7 +28,8 @@ export function inHub(hub: HubAddress, candidate: string | URL): boolean {
     || (hub.prefix !== "" && url.pathname === hub.prefix.slice(0, -1));
 }
 
-const HUB_MAIN_FRAME_PERMISSIONS = new Set(["media", "local-fonts"]);
+// display-capture: the page's screen share (display-capture.ts, #21411), the hub's top document only
+const HUB_MAIN_FRAME_PERMISSIONS = new Set(["media", "local-fonts", "display-capture"]);
 
 /** Hub session permissions: notifications resolve for the web preference (OS notifications come from Electron),
  *  while device and local font access belong strictly to the configured hub's main document. */

@@ -156,6 +156,9 @@ export interface DesktopBridge {
   setLive?(live: DesktopLive): void;
   /** The tray entries the user picked, for the page to act on. Absent in shells before it. */
   onLiveAction?(callback: (action: DesktopLiveAction) => void): () => void;
+  /** The app shares the screen with the page's getDisplayMedia (#21411), and whether the system's sound comes with it
+   *  (Windows; macOS gives the picture only). Absent in shells before it, which share nothing. */
+  displayCapture?(): { readonly sound: boolean };
   /** A call rings (#21403): a notification with Answer and Decline, the Dock bouncing (the taskbar flashing on Windows),
    *  and the window shown in front without taking the keyboard. Absent in shells before it. */
   ring?(ring: DesktopRing): void;

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { BrowserWindow, Menu, app, dialog, nativeTheme, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
+import { BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
 import { parseDeepLink, parseHubAddress, inHub, allowHubPermission } from "./urls.js";
 import { AdminWindow, keepNavigation, openNewWindowLink } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
@@ -32,6 +32,7 @@ import { desktopPresence } from "./presence.js";
 import { NotchIsland, installIslandProtocol } from "./island.js";
 import { DesktopLiveState, liveMenu } from "./live.js";
 import { DesktopRinger } from "./ring.js";
+import { grantDisplay, pickScreen, screenSound } from "./display-capture.js";
 import type { LiveLabels } from "./live.js";
 import type { DesktopLive, DesktopLiveAction } from "../../spec/desktop-bridge.js";
 import { ISLAND_SCHEME } from "./island-page.js";
@@ -190,6 +191,20 @@ function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => voi
   });
   contents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
     allowHubPermission(hub, permission, details.isMainFrame, details.requestingUrl));
+  // Sharing the screen (display-capture.ts, #21411): the hub's own top document, inside a click, gets the primary
+  // screen (with the system's sound on Windows); macOS 15+ asks with the system's picker instead.
+  contents.session.setDisplayMediaRequestHandler((request, callback) => {
+    const top = request.frame !== null && request.frame.parent === null;
+    if (!grantDisplay({ topFrame: top, origin: request.securityOrigin, userGesture: request.userGesture }, hub)) {
+      callback({});
+      return;
+    }
+    desktopCapturer.getSources({ types: ["screen"] }).then(sources => {
+      const source = pickScreen(sources, String(screen.getPrimaryDisplay().id));
+      if (!source) callback({});
+      else callback(screenSound(process.platform) && request.audioRequested ? { video: source, audio: "loopback" } : { video: source });
+    }, () => callback({}));
+  }, { useSystemPicker: true });
 }
 
 /** Hub Admin's window (#16992): the Assistant window's hub session (its sign-in cookies, TLS pin and permission
