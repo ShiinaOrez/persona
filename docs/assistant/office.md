@@ -32,7 +32,7 @@ The generate command does not pop an approval card on the user's phone: when Per
 - Agents started by Persona: `Bash(sh <node dir>/agent-plugin/<version>/skills/persona-office/scripts/office.sh *)`, added together with the `--plugin-dir` that loads the plugin (Claude Code 2.1 and later).
 - Assistant: the same rule for `.claude/skills/persona-office/scripts/office.sh` in its directory, appended after its existing `--allowedTools mcp__persona`.
 - Which scripts get the rule is one table in `assistantskills` (`builtinRules`, the `noAsk` field; `office.sh` is the only one). The node issues a rule only for its own intact copy (`assistantskills.NoAskScripts`): the skill and the script are a real directory and file, reached through no link, with the bytes this binary carries, in a directory whose stamp says the node wrote it. Otherwise the command asks like any other; the next sync puts the node's copy back.
-- The name is reserved (#16265): a skill called `persona-office` in the user's space (`~/.persona/skills`, imported ZIPs included) is not linked over the built-in copy, so it cannot inherit the rule. Before, it was, in Inbox conversations too. The node logs that it was skipped.
+- The name is reserved (#16265): a skill called `persona-office` in the user's space (`~/.persona/skills`, imported ZIPs included) is not linked over the built-in copy, so it cannot inherit the rule. Before, it was, in Inbox conversations too. The node logs that it was skipped. The one exception is the official office package's skill, which takes the built-in's place once granted ("From the office extension" below).
 - Not written into any settings file. Sessions the user opens themselves are unaffected, and the launcher's own `--settings` still applies (since #1462 Persona only passes `--settings` to managed launchers).
 
 Why it works this way (tried on real claude on 2026-11-04):
@@ -42,6 +42,48 @@ Why it works this way (tried on real claude on 2026-11-04):
 - Claude Code splits commands chained with `;` or `&&` and checks each one; files under `.claude/` are not modified without asking either. So the assistant's copy of the script cannot be swapped silently.
 - `-o` can only write files of the same kind (`.docx` / `.pptx` / `.xlsx`), so one allowed command cannot overwrite files like `~/.zshrc`.
 - That is why SKILL.md requires one file per command and the script's absolute path written out, not assembled from shell variables.
+
+### From the office extension
+
+The generator is moving out of `personad` into the official `office` extension (#16265). Its package has a skill named
+`persona-office` with a program `office` (`bin/office`, `bin/office.exe` on Windows, see `docs/extensions/extensions.md`
+"Programs in a skill"). Once the manager grants it, that skill takes the built-in's place for the assistant and for
+the Agents Persona starts on every computer; nothing else changes for the user.
+
+- **Who gets the grant**: only the package of extension `office` installed from the official market and verified with
+  the official signing key or a retired one (`officialPackage` in `server/internal/extmgr`). A package under
+  `personad extension dev`, a local upload or a private market's package is not granted, and neither is one whose
+  skill lacks the program `office`. Before the manager has first read its markets (just after it starts), the
+  package's own record decides alone (installed from a market, the official or a retired signing key), so the
+  assistant does not drop the granted skill and take it back; the Agents' round waits for the markets.
+- **The table is the host's**: which built-in may be taken, by which extension, and which of its programs run without
+  asking is one table in `assistantskills` (`builtinRules`, the `grant` field), not something a manifest declares. The
+  manager grants only what that table names, and says so with `granted` on the skill it sends (`assistant.prepare`'s
+  `plugin_skills`, `agent.skills.apply`, `docs/protocol/protocol.md`); the node takes a grant only for the extension and
+  programs its own table names, and records what it took beside the copies (`.persona-skill-grants`, `.persona-grants`
+  in a plugin version).
+- **No card for its program**: the program runs without an approval card only at the exact path the node wrote it to,
+  and only while that copy still hashes to the digest granted: `Bash(<skill>/bin/office *)`, the program run directly
+  with no shell in between (the built-in's `office.sh` rule goes when the granted skill replaces it). The assistant gets
+  the rule for its copy in `.claude/skills`, an Agent for the copy in its plugin version. A changed or moved copy, or
+  one reached through a link, gets no rule and asks like any other command; the next sync copies the granted skill in
+  again. A running assistant reads its rules only at start, so when they change (the grant comes, its copy changes or
+  goes) its next message resumes it in a fresh process. An update keeps the granted copy in its place until the new
+  one has arrived.
+- **The name stays reserved**: no other extension's skill, no skill an extension writes into its data directory and
+  no skill of the user's takes `persona-office` (names are compared with case and Unicode form folded). The manager
+  leaves such a skill out and logs it once; with the grant, the office package's skill replaces a user's skill of the
+  name too.
+- **Going back**: switching the package off, switching its skill off or uninstalling it stops the grant, and the next
+  sync of the assistant's directory or the next round for the Agents puts the built-in back. A manager or node from
+  before the grant keeps the built-in: an older manager sends no `granted`, and an older node ignores it.
+- **During the cutover** `personad office` stays as it is, so the built-in skill keeps working wherever the grant has
+  not reached.
+- **Not verified yet**: the Windows rule (`bin\office.exe`) has not been tried on a Windows machine. If Claude Code does
+  not match it, the command shows the approval card as any other would.
+- **Open defaults** (the maintainer's to decide in #16265): existing hubs do not install the office package
+  automatically, and `agents: true` stays limited to packages from the official market or under `personad extension
+  dev`.
 
 ## Commands
 

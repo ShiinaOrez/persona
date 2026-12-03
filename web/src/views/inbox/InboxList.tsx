@@ -1,3 +1,4 @@
+import { ConnectorPicture } from "./ConnectorPicture";
 // The inbox list (docs/assistant/inbox.md"App"): the section bar on top (Needs you, In progress, FYI, Done or All;
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
@@ -26,7 +27,7 @@ import type { Interaction } from "../../lib/types";
 import { t } from "../../i18n";
 import { requestRoute } from "../../lib/card-focus";
 import { requestHome, requestHomeMachine } from "../../lib/child-sessions";
-import { Button, Collapse, cx, Dialog, IconButton, Loading, Menu, toast, useMenu, type MenuItem } from "../../ui/atoms";
+import { Button, Collapse, cx, Dialog, IconButton, Loading, Menu, Spinner, toast, useMenu, type MenuItem } from "../../ui/atoms";
 import { errorText } from "../../lib/api";
 import { contextMenuProps } from "../../ui/context-menu";
 import type { MenuAt } from "../../ui/menu-model";
@@ -43,7 +44,7 @@ import { todoForwardLabel } from "./InboxTaskLinks";
 import { canMerge, mergeItems } from "../../lib/inbox-actions";
 import { dueMenu, openTodoDialog } from "./InboxTodoDialog";
 import { backgroundPreset } from "./InboxHandOff";
-import { queueHandOff, rowTarget } from "./handoff-send";
+import { queueRowHandOff } from "./handoff-send";
 import { handOffPresets } from "../../lib/inbox-handoff";
 import { FolderBar, FolderLine, FolderSettingsDialog, openFolderDialog, useFoldersShown } from "./InboxFolders";
 import { folderCrumbs, UNFILED } from "../../lib/inbox-folders";
@@ -1019,6 +1020,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
       ) : (
         <a href={href(to)} onClick={(e) => onLinkClick(e, to, openedItemState())} aria-current={selected ? "page" : undefined} className={cx(lines, "outline-none!")}>{head}</a>
       )}
+      {!pick && !off && it.connector?.preview_media?.map((media, index) => <div key={media.ref || index} className="ml-12"><ConnectorPicture id={it.source} media={media} manager={it.manager} compact /></div>)}
       {/* what goes on under the row, in its text column: a document's row, the AI twin's draft, an Agent at work, a state of
           its own (a reply to confirm, the assistant on it, a failure) and where a to-do it became went */}
       {(first || draft || working || mark || forward) && (
@@ -1059,6 +1061,7 @@ const ItemRow = memo(function ItemRow({ it, selected, showAccount, folder, onEdi
  *  toast with Undo), Add to to-dos ⌄ (the due times), Done; a done row has Move back. */
 function RowActions({ it, done }: { it: InboxItem; done: boolean }) {
   const due = useMenu();
+  const [findingTarget, setFindingTarget] = useState(false);
   const look = it.source !== "assistant" && !done ? backgroundPreset(handOffPresets()) : undefined;
   // borderless, 24px, at the end of the row's first line in the time's place; 4px in from the row's corners, so their
   // corners are the row's 8px less those 4
@@ -1066,8 +1069,11 @@ function RowActions({ it, done }: { it: InboxItem; done: boolean }) {
   return (
     <div data-row-actions className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
       {look && (
-        <button type="button" onClick={() => queueHandOff(it, rowTarget(it), { preset: look })} aria-label={look.title} title={look.title} data-row-action="background" className={button}>
-          <Icon name="search" size={12} stroke={2.4} />
+        <button type="button" onClick={() => {
+          setFindingTarget(true);
+          void queueRowHandOff(it, look).catch((e) => toast(errorText(e), "error")).finally(() => setFindingTarget(false));
+        }} disabled={findingTarget} aria-busy={findingTarget} aria-label={look.title} title={look.title} data-row-action="background" className={button}>
+          {findingTarget ? <Spinner size={12} /> : <Icon name="search" size={12} stroke={2.4} />}
         </button>
       )}
       {!done && (

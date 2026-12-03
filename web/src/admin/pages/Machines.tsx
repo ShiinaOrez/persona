@@ -2,7 +2,7 @@
 // re-pairing a connector, reconnect, remove, switching an ssh computer to Persona Link (#10662, views/machines/LinkSwitch.tsx).
 // New computers come through the node service (docs/archive/operations/plan-hub-center.md 0,
 // 4): the computer dials the hub (kind link, a persona-link pairing link) or the hub dials the computer's connector
-// (kind service, the persona://connector link it prints). Both connect at once; removing waits for a restart.
+// (kind service, the persona://connector link it prints). Advanced setup uses an existing SSH alias on the hub.
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
@@ -13,10 +13,11 @@ import { AdminIcon, type AdminIconName } from "../icons";
 import { linkSwitchRunning } from "../../lib/link-switch";
 import type { MachineLinkSwitch } from "../../lib/types";
 import { LinkSwitch } from "../../views/machines/LinkSwitch";
+import { SSHSetup } from "../../views/machines/SSHSetup";
 import { canRemove, countdown, isLegacy, linuxInstallCommand, machineStatus, needsRepair, parseConnectorLink, pathRows, validHostPort, validMachineId, validProxy, viaLabel } from "../logic";
 import { devDialog, navigate } from "../router";
 import { share, useShared } from "../store";
-import type { AdminMachine, LinkPair, MachinesView, MeshView, Restart } from "../types";
+import type { AddedMachine, AdminMachine, LinkPair, MachinesView, MeshView, Restart } from "../types";
 import { Card, CodeBlock, ConfirmButton, CopyValue, Dot, EmptyState, ErrorBox, Field, Loader, Notice, PageHeader, Segmented, Tag, useLoad, useVisiblePoll } from "../parts";
 
 const enc = encodeURIComponent;
@@ -38,6 +39,7 @@ export function Machines() {
   });
   const [pairing, setPairing] = useState<AdminMachine | null>(null);
   const [repairing, setRepairing] = useState<AdminMachine | null>(null);
+  const [sshOpen, setSSHOpen] = useState(false);
 
   // Dev only (screenshots): ?dialog=pair / repair opens it on the first computer it fits.
   const [devOpened, setDevOpened] = useState(false);
@@ -61,7 +63,18 @@ export function Machines() {
   return (
     <>
       <PageHeader title={t("admin-pages-machines.title")} subtitle={t("admin-pages-machines.subtitle")} />
-      <AddCard onPick={setAdding} noTLS={tls === null} />
+      <AddCard onPick={setAdding} noTLS={tls === null}>
+        {data?.ssh_setup && (
+          <SSHSetup open={sshOpen} onToggle={setSSHOpen} className="mt-3"
+            test={(host, signal) => adminApi("/machines/ssh/test", "POST", { ssh_host: host }, undefined, signal)}
+            add={(input, signal) => adminApi<AddedMachine>("/machines", "POST", { kind: "ssh", ...input }, undefined, signal)}
+            errorText={(e) => e instanceof AdminError && e.code === "invalid_ssh_host" ? e.message : errorText(e)}
+            onAdded={() => {
+              setSSHOpen(false);
+              changed();
+            }} />
+        )}
+      </AddCard>
       {!data ? (
         loading ? <Loader /> : <ErrorBox error={error} onRetry={reload} />
       ) : (
@@ -93,7 +106,7 @@ export function Machines() {
 }
 
 // AddCard is the page's lead: the two ways a computer joins, side by side.
-function AddCard({ onPick, noTLS }: { onPick: (w: AddWay) => void; noTLS: boolean }) {
+function AddCard({ onPick, noTLS, children }: { onPick: (w: AddWay) => void; noTLS: boolean; children?: React.ReactNode }) {
   const ways: { w: AddWay; icon: AdminIconName; title: string; fit: string; desc: string; note?: string }[] = [
     {
       w: "link",
@@ -139,6 +152,7 @@ function AddCard({ onPick, noTLS }: { onPick: (w: AddWay) => void; noTLS: boolea
           </button>
         ))}
       </div>
+      {children}
     </section>
   );
 }

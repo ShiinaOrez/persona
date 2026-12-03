@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,10 +24,19 @@ func fakeWorkerOutcomeTimers(s *Service) *outcomeTimers {
 
 type workerMemoryFeedStore struct {
 	*trackRegistryStore
+	mu   sync.Mutex
 	feed map[string][]string
 }
 
+func (st *workerMemoryFeedStore) setFeed(feed map[string][]string) {
+	st.mu.Lock()
+	st.feed = feed
+	st.mu.Unlock()
+}
+
 func (st *workerMemoryFeedStore) FeedConversations(_ context.Context, refs, _ []string) (map[string][]string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	out := map[string][]string{}
 	for _, ref := range refs {
 		if convs := st.feed[ref]; len(convs) > 0 {
@@ -470,7 +480,7 @@ func TestWorkerMemoryCustomKBWriteTrackFailsClosedOnUnlistedAndDelete(t *testing
 		{
 			name: "retry writer re-checks when kb_write-deny feed added before write",
 			mutate: func(_ *testing.T, _ *Service, _ *fakeHub, st *workerMemoryFeedStore, todo Todo) {
-				st.feed = map[string][]string{todo.ID: {"nokb_known"}}
+				st.setFeed(map[string][]string{todo.ID: {"nokb_known"}})
 			},
 		},
 	} {

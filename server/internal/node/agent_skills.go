@@ -25,7 +25,7 @@ func (n *Node) applyAgentSkills(_ context.Context, p nodeproto.AgentSkillsApply)
 	}
 	skills := make([]assistantskills.PluginSkill, 0, len(p.Skills))
 	for _, s := range p.Skills {
-		skills = append(skills, assistantskills.PluginSkill{Name: s.Name, Plugin: s.Extension, Digest: s.Digest, Files: s.Files, Programs: s.Programs})
+		skills = append(skills, assistantskills.PluginSkill{Name: s.Name, Plugin: s.Extension, Digest: s.Digest, Files: s.Files, Programs: s.Programs, Granted: s.Granted})
 	}
 	need, skipped, err := assistantskills.ApplyAgentSkills(n.pluginRoot(), skills)
 	if err != nil {

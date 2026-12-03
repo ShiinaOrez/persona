@@ -93,15 +93,23 @@ jobs:
           ci_run 'Initialize visionOS platform services' 900 sudo env DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -runFirstLaunch
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Run Vision Pro smoke
+      - name: Run Vision Pro smoke and pairing UI tests
         env:
           CI_APPLE_DIAGNOSTICS: ${{ runner.temp }}/persona-vision-diagnostics
+          PERSONA_TEST_VISION_PAIRING: '1'
         run: scripts/ci/apple.sh vision
       - name: Upload Vision Pro smoke screenshot
         uses: actions/upload-artifact@v4
         with:
           name: persona-vision-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/persona-vision-diagnostics/vision-demo.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Vision Pro pairing screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: persona-vision-pairing-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/persona-vision-diagnostics/pairing/
           if-no-files-found: error
           retention-days: 7
       - name: Upload Vision Pro failure diagnostics

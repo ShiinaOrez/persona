@@ -57,15 +57,16 @@ export function contextTooltip(u: ContextUsage): string {
   return t("context.summary", { used: u.used, left: u.left });
 }
 
-/** The model as a row has room for it: "claude-opus-5-5" → "opus 5.5", "claude-sonnet-4-5-20250929" → "sonnet 4.5",
- *  "claude-opus-5-5[1m]" → "opus 5.5 1M"; ids that are not Claude's (gpt-5.5, a gateway's own) are kept as they are. */
+/** The model as a row has room for it: "claude-opus-5-5" → "Opus 5.5", "claude-sonnet-4-5-20250929" → "Sonnet 4.5",
+ *  "claude-opus-5-5[1m]" → "Opus 5.5 1M"; ids that are not Claude's (gpt-5.5, a gateway's own) are kept as they are. */
 export function modelShort(model: string | undefined): string {
   let id = (model ?? "").trim();
   if (!id) return "";
   const m = /^claude-([a-z]+)((?:-\d{1,2})*)(?:-\d{8})?(\[1m\])?$/i.exec(id);
   if (!m) return id;
   const version = m[2].split("-").filter(Boolean).join(".");
-  id = [m[1].toLowerCase(), version, m[3] ? "1M" : ""].filter(Boolean).join(" ");
+  const family = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  id = [family, version, m[3] ? "1M" : ""].filter(Boolean).join(" ");
   return id;
 }
 

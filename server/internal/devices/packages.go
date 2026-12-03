@@ -57,7 +57,11 @@ const (
 )
 
 // packageLookupBudget is the active timeout used by lookupShared and readPackageManifest (overridden in tests).
-var packageLookupBudget = packageLookup
+// packageDownloadIdle bounds stalls without response progress while downloading a node package (overridden in tests).
+var (
+	packageLookupBudget = packageLookup
+	packageDownloadIdle = 2 * time.Minute
+)
 
 // nodePackage is a node build for a platform.
 type nodePackage struct {
@@ -939,12 +943,11 @@ func (d *Devices) downloadPackage(ctx context.Context, p nodePackage, bin, entry
 		return err
 	}
 	defer os.RemoveAll(stage)
-	client, err := d.packageClient(packageDownload)
+	client, err := d.packageClient(0)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, packageDownload)
-	defer cancel()
+	client = idleHTTPClient(client, packageDownloadIdle)
 	var got string
 	if p.flat && update.ReleaseBase(p.base, p.Version) != "" {
 		// GitHub's moving base would redirect the legacy <version>/<file> path to a duplicate-version URL.

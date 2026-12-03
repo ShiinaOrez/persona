@@ -216,7 +216,7 @@ func TestBrowserRunFillsAfterTheCard(t *testing.T) {
 	}
 	card, _ := json.Marshal(f.cards[0])
 	if strings.Contains(string(card), "exv://") || len(f.cards[0].Variables) != 2 || f.cards[0].Variables[1].Name != "password" ||
-		f.cards[0].Cwd != "https://login.example.com" || f.cards[0].MachineName != "mac" || !strings.Contains(f.cards[0].Variables[0].Title, "Site Login") {
+		f.cards[0].Cwd != "https://login.example.com" || f.cards[0].Site != "login.example.com" || f.cards[0].MachineName != "mac" || !strings.Contains(f.cards[0].Variables[0].Title, "Site Login") {
 		t.Fatalf("the card names references or misses what it fills: %s", card)
 	}
 	f.noFillValues("the card", string(card))

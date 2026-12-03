@@ -223,6 +223,9 @@ are in [protocol.md](protocol.md) ("MCP tools (`personad mcp`)").
 
 The read-only `task.workspace.capabilities` probe adds optional `empty_repositories` and `local_git` fields.
 The base `task_workspace_v1` capability and the node protocol floor stay the same.
+For cross-computer replacement the Manager requests `check_idle: true` on `task.workspace.inspect`
+and requires `idle_checked: true` in the reply. An older source Node ignores the optional request
+field, so it cannot authorize replacement until it is updated. Ordinary inspection is compatible.
 
 | Pair or state | Behavior |
 | --- | --- |
@@ -609,6 +612,17 @@ Both the node (`nodeproto.Announced`) and the devices manager (`NodeInfoQuery.Ma
 | New hub and older `outbound_send` extension (without `canonical_target` / reply fields) | Older extensions ignore optional `reply_to`, `reply_in_thread`, and `source_account` fields and omit `canonical_target`; the hub skips phase-2 re-probing and preserves single-phase prepare behavior. Cross-channel `canonical_target` resolution and thread-reply enforcement take effect once the extension is upgraded. |
 | New extension declaring `outbound_send` (with `canonical_target`) and older hub | Hubs built since `#1680` drop an unknown extension capability once with a log while keeping other capabilities running; older hubs that already support `outbound_send` ignore the optional `canonical_target` field and keep single-phase prepare behavior. Extensions depending on `outbound_send` should pin `engines.persona` to a build that includes it. |
 | New hub and older manager | An older manager does not invoke `inbox.outbound_prepare` / `inbox.outbound_send` and continues using its existing single-connector outbound send path. |
+
+## Follow-ups that wait for a reply (`wake_on`)
+
+`schedule_followup`'s optional `wake_on`, the task's stored `wake_on` and the `inbox.thread_page` app call are additive
+([assistant.md](../assistant/assistant.md) "Waiting for a reply").
+
+| Pair | Behavior |
+| --- | --- |
+| New manager and an extension manager without `inbox.thread_page` | It answers an unknown method: `schedule_followup` refuses `wake_on` and says to schedule without it. A follow-up already waiting keeps its time and runs at it. |
+| Older manager reading a task list a newer one saved | The unknown `wake_on` is ignored and dropped when that manager saves the list: the follow-up runs at its time, without waiting for a reply. |
+| Older clients | They ignore `wake_on` on a task, and their edits keep it: no app route sets or clears it. |
 
 ## Apple 端交接
 

@@ -105,6 +105,8 @@ func TestRetryLaunchersPriorityAndTaskTypeGuard(t *testing.T) {
 			{Name: "agy", Agent: "agy", Source: proto.HostAgy},
 		}
 		f.hello.Agents.LauncherHealth.Enabled = new(true)
+		// What agy runs when a start names no model, as a retry's alternative does: its quota failures name it (#19402).
+		f.agentModels = map[string][]proto.AgentModel{"agy": {{ID: "agy-default", Default: true}, {ID: "agy-pro"}}}
 		s := newTestService(t, f)
 		putTierProfiles(t, s, "default", map[string]ModelTier{
 			"dev":    {Launcher: "agy", Description: "Development, debugging and research"},
@@ -127,7 +129,7 @@ func TestRetryLaunchersPriorityAndTaskTypeGuard(t *testing.T) {
 
 	t.Run("agy usage limit falls back to claude without jumping to codex", func(t *testing.T) {
 		s, m := setup(t)
-		s.recordHealth(ctx, "box", "agy", healthResult{err: "API Error: Individual quota reached. Resets in 12h.", source: healthSourceCheck})
+		s.recordHealth(ctx, "box", "agy", healthResult{agent: "agy", model: "agy-default", err: "API Error: Individual quota reached. Resets in 12h.", source: healthSourceCheck})
 		task := PlanTask{Machine: "box", Launcher: "work", Tier: "dev", Title: "Debug memory leak"}
 		got := s.retryLaunchers(ctx, m, task, terminalRefusal(proto.CodeLauncherMissing, "work"))
 		want := []string{"claude", "work2"}
@@ -136,9 +138,20 @@ func TestRetryLaunchersPriorityAndTaskTypeGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("agy quota on a model it does not run by default keeps agy", func(t *testing.T) {
+		s, m := setup(t)
+		s.recordHealth(ctx, "box", "agy", healthResult{agent: "agy", model: "agy-pro", err: "API Error: Individual quota reached. Resets in 12h.", source: healthSourceCheck})
+		task := PlanTask{Machine: "box", Launcher: "work", Tier: "dev", Title: "Fix bug"}
+		got := s.retryLaunchers(ctx, m, task, terminalRefusal(proto.CodeLauncherMissing, "work"))
+		want := []string{"agy", "claude", "work2"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("retryLaunchers = %v, want %v", got, want)
+		}
+	})
+
 	t.Run("agy and claude all unavailable falls back to codex", func(t *testing.T) {
 		s, m := setup(t)
-		s.recordHealth(ctx, "box", "agy", healthResult{err: "API Error: Individual quota reached. Resets in 12h.", source: healthSourceCheck})
+		s.recordHealth(ctx, "box", "agy", healthResult{agent: "agy", model: "agy-default", err: "API Error: Individual quota reached. Resets in 12h.", source: healthSourceCheck})
 		s.recordHealth(ctx, "box", "claude", healthResult{err: "You've hit your session limit", source: healthSourceCheck})
 		s.recordHealth(ctx, "box", "work2", healthResult{err: "401 invalid api key", source: healthSourceCheck})
 		task := PlanTask{Machine: "box", Launcher: "work", Tier: "dev", Title: "Fix bug"}
@@ -279,7 +292,7 @@ func TestTierPickAutoSwitchAndMetadataAlignment(t *testing.T) {
 		}
 
 		// Health failure on agy also aligns pickTierCandidate and metadata to claude.
-		s.recordHealth(ctx, "server", "agy", healthResult{err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
+		s.recordHealth(ctx, "server", "agy", healthResult{agent: "agy", model: "agy-default", err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
 		cands, err := s.candidateSource().candidates(ctx, "server", []string{"dev"})
 		if err != nil || !cands["dev"].Available || cands["dev"].Launcher != "claude" {
 			t.Fatalf("candidateSource with agy down = %+v (%v), want claude", cands, err)
@@ -346,7 +359,7 @@ func TestTierPickAutoSwitchAndMetadataAlignment(t *testing.T) {
 		}
 
 		// Previous claude hit failed starts while agy is unhealthy -> falls back to codex.
-		s.recordHealth(ctx, "server", "agy", healthResult{err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
+		s.recordHealth(ctx, "server", "agy", healthResult{agent: "agy", model: "agy-default", err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
 		keepFailed := &tierKeep{
 			Prev: TaskDispatch{Tier: "dev", Candidate: 1, Of: 3, Launcher: "claude", Model: "claude-default", Failed: keepFailStreak},
 		}
@@ -362,7 +375,7 @@ func TestTierPickAutoSwitchAndMetadataAlignment(t *testing.T) {
 		if err != nil || pick.Tier.Launcher != "agy" {
 			t.Fatalf("deploy pick = %+v (%v), want agy", pick, err)
 		}
-		s.recordHealth(ctx, "server", "agy", healthResult{err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
+		s.recordHealth(ctx, "server", "agy", healthResult{agent: "agy", model: "agy-ops", err: "API Error: Individual quota reached. Resets in 24h.", source: healthSourceCheck})
 		pick, err = s.pickTierCandidate(ctx, "deploy", tierFacts{Machine: "server"})
 		if err != nil || pick.Tier.Launcher != "claude" {
 			t.Fatalf("deploy with agy down = %+v (%v), want claude", pick, err)

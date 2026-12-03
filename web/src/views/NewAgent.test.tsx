@@ -194,6 +194,9 @@ describe("NewAgent Orchestrator role validation (#18756)", () => {
     act(() => pill.click());
     await act(async () => { await vi.dynamicImportSettled(); });
     for (let i = 0; i < 10; i++) await flush();
+    // four-dimension picker: New Agent opens on model + effort; the presets are in the engine & channel view
+    act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click());
+    for (let i = 0; i < 4; i++) await flush();
 
     const tierRow = [...document.body.querySelectorAll<HTMLElement>("[data-panel-row]")].find((el) => el.textContent?.includes("orch"))!;
     expect(tierRow).toBeDefined();

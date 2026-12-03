@@ -90,7 +90,7 @@ func TestGoldenSessionTitleLanguage(t *testing.T) {
 		f.hello.Locale = c.locale
 		f.replies = []string{"invalid title", c.reply}
 		s := newTestService(t, f)
-		if got, _ := s.makeTitle(context.Background(), started, "搜索的时候搜索框和顶栏叠在一起了", "是两个组件一起用导致的。", "extension / 例示"); got != c.want {
+		if got, _, _ := s.makeTitle(context.Background(), started, titleInputForTest("搜索的时候搜索框和顶栏叠在一起了", "是两个组件一起用导致的。", "extension / 例示")); got != c.want {
 			t.Fatalf("%s: %q", c.locale, got)
 		}
 		calls := f.modelCalls()

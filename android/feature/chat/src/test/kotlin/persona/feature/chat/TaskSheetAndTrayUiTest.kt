@@ -300,14 +300,12 @@ class TaskSheetAndTrayUiTest {
                             remember { AssistantTrayState().apply { expanded = AssistantTray.NeedsYou } },
                             emptyList(),
                             emptyList(),
-                            emptyList(),
                             { AssistantTrayTokens.maximumHeight },
                             busy = false,
                             enabled = true,
                             onApprove = {},
                             onReview = {},
                             onSend = {},
-                            onSchedule = {},
                             groupByOrigin = true,
                         )
                     }
@@ -361,8 +359,8 @@ class TaskSheetAndTrayUiTest {
             PersonaTheme(darkTheme = true, reduceMotion = true, style = AppStyle.Brief) {
                 val host = AssistantTaskHost(store, "main", listOf(mainSession, devDirSession, agent, devAgentSession, runSession), { "Workstation" }, {}, {}, {}, machines = machines)
                 AssistantTrays(host, remember { AssistantTrayState().apply { expanded = AssistantTray.NeedsYou } },
-                    emptyList(), emptyList(), emptyList(), { AssistantTrayTokens.maximumHeight },
-                    busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {}, groupByOrigin = true)
+                    emptyList(), emptyList(), { AssistantTrayTokens.maximumHeight },
+                    busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, groupByOrigin = true)
             }
         }
         settle()
@@ -385,8 +383,8 @@ class TaskSheetAndTrayUiTest {
                     val host = AssistantTaskHost(store, "main", listOf(mainSession, agent, runSession), { "Workstation" }, {}, {}, {}, sheet = sheet, machines = machines)
                     Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
                         AssistantTrays(host, remember { AssistantTrayState().apply { expanded = AssistantTray.NeedsYou } },
-                            emptyList(), emptyList(), emptyList(), { AssistantTrayTokens.maximumHeight },
-                            busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {}, groupByOrigin = true)
+                            emptyList(), emptyList(), { AssistantTrayTokens.maximumHeight },
+                            busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, groupByOrigin = true)
                     }
                     AssistantTaskSheets(host)
                 }

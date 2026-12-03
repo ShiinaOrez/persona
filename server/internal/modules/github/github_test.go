@@ -86,7 +86,7 @@ func TestRefusedTokenIsFetchedAgainOnce(t *testing.T) {
 	m := &machine{tokens: []string{oldToken, newToken}}
 	c := newTest(t, m, newToken)
 	c.check(context.Background())
-	if st := c.Status(context.Background()); st.State != connectorwire.StateOK || m.fetched != 2 {
+	if st := c.Status(context.Background()); st.State != connectorwire.StateOK || st.LoginRefused || m.fetched != 2 {
 		t.Fatalf("%+v after %d fetches", st, m.fetched)
 	}
 
@@ -94,8 +94,21 @@ func TestRefusedTokenIsFetchedAgainOnce(t *testing.T) {
 	c = newTest(t, m)
 	c.check(context.Background())
 	st := c.Status(context.Background())
-	if st.State != connectorwire.StateNotSignedIn || !strings.Contains(st.Error, "Mac 上的 gh 登录失效了") || m.fetched != 2 {
+	if st.State != connectorwire.StateNotSignedIn || !st.LoginRefused || !strings.Contains(st.Error, "Mac 上的 gh 登录失效了") || m.fetched != 2 {
 		t.Fatalf("%+v after %d fetches", st, m.fetched)
+	}
+}
+
+func TestSourceSyncRefusedTokenRemainsConfirmedIfRefreshIsOffline(t *testing.T) {
+	ctx := context.Background()
+	m := &machine{tokens: []string{oldToken}}
+	c := newTest(t, m, oldToken)
+	c.check(ctx)
+	rejecting, _ := fakeGitHub(t)
+	c.api, m.err = rejecting.URL, ErrOffline
+	c.check(ctx)
+	if st := c.Status(ctx); !st.LoginRefused {
+		t.Fatalf("provider denial was hidden by refresh failure: %+v", st)
 	}
 }
 
@@ -112,7 +125,7 @@ func TestOfflineMachine(t *testing.T) {
 
 	c = newTest(t, &machine{err: ErrOffline}, oldToken)
 	c.check(context.Background())
-	if st := c.Status(context.Background()); st.State != connectorwire.StateNotSignedIn || st.Error != "GitHub 未授权（Mac 离线）：它连上后会自动再读" {
+	if st := c.Status(context.Background()); st.State != connectorwire.StateNotSignedIn || st.LoginRefused || st.Error != "GitHub 未授权（Mac 离线）：它连上后会自动再读" {
 		t.Fatalf("%+v", st)
 	}
 	c.fetch = (&machine{tokens: []string{oldToken}}).fetch

@@ -161,7 +161,7 @@ func parse(remote, provider string, reference bool) (Identity, error) {
 	if provider == "" {
 		provider = known
 	}
-	if !reference && (provider != "github" && provider != "gitlab" || known != "" && provider != known) {
+	if !reference && (provider != "github" && provider != "gitlab" && provider != GenericProvider || known != "" && provider != known) {
 		return bad()
 	}
 	// Validate before trimming pages, including encoded traversal that browsers
@@ -189,6 +189,8 @@ func parse(remote, provider string, reference bool) (Identity, error) {
 			if index := slices.Index(parts, "-"); index >= 0 {
 				parts = parts[:index]
 			}
+		} else if provider == GenericProvider && len(parts) >= 4 && isGenericLinkSegment(parts[len(parts)-2]) {
+			parts = parts[:len(parts)-2]
 		}
 	}
 	path = rootPath(parts, provider)
@@ -216,7 +218,7 @@ func validRemotePort(port string, minimum int) bool {
 }
 
 func rootPath(parts []string, provider string) string {
-	if len(parts) == 0 || provider == "github" && len(parts) != 2 || provider == "gitlab" && len(parts) < 2 {
+	if len(parts) == 0 || provider == "github" && len(parts) != 2 || (provider == "gitlab" || provider == GenericProvider) && len(parts) < 2 {
 		return ""
 	}
 	last := parts[len(parts)-1]

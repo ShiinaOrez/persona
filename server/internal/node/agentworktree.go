@@ -314,8 +314,13 @@ func (n *Node) agentRunsIn(dir string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, a := range n.agents {
-		if a.Cwd != "" && within(realPath(filepath.Clean(a.Cwd)), d) && a.AgentStatus != proto.StatusOffline {
-			return true
+		if a.AgentStatus == proto.StatusOffline {
+			continue
+		}
+		for _, cwd := range []string{a.Cwd, a.ForegroundCwd} {
+			if cwd != "" && within(realPath(filepath.Clean(cwd)), d) {
+				return true
+			}
 		}
 	}
 	return false

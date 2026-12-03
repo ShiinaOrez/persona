@@ -4,7 +4,8 @@
 // of the page shares. Only on a hub that lists `meeting_photos`; the list is `GET /api/v1/recordings/{id}/photos`, read
 // by useRecordingMeeting. An image is `GET …/photos/{n}`, which an `<img>` can't read itself (it needs the bearer token
 // and the manager), so the page reads its bytes and shows them from an object URL, let go once the photo leaves the
-// list or the page. Read-only: photos are taken and deleted on the phone.
+// list or the page. Read-only here: photos are taken on the phone or, while a meeting records in this browser, on the
+// Meetings page (meetings/LivePhotos.tsx), and deleted on the phone.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../i18n";
 import { apiBlob, enc } from "../../lib/api";

@@ -8,8 +8,9 @@ import { sessionTitle } from "../../lib/format";
 import { openAgent, openTask } from "../../lib/handoff";
 import { interactionKicker } from "../../lib/row-line";
 import { stateName } from "../../lib/state-labels";
-import { useStore } from "../../lib/store";
-import { openAsk, personalVerificationAsk } from "../../lib/todos";
+import { hubHas, useStore } from "../../lib/store";
+import { buildChildrenByParent } from "../../lib/todo-list-filter";
+import { openAsk, personalVerificationAsk, type Todo } from "../../lib/todos";
 import { latestReview, reviewState } from "../../lib/supervision";
 import { useCachedDirectionNames } from "../../lib/direction-names";
 import type { Interaction, Session } from "../../lib/types";
@@ -21,10 +22,12 @@ import { TaskActivityDetail } from "./TaskActivityDetail";
 import type { AssistantTray } from "./Tasks";
 import { FinishedTasks, isDecision, NeedsYouBody, OpenEntry, openWaitingSession, ParkedTasks, ProgressTaskRow, waitingSessionTitle } from "./TaskRows";
 import { conversationTitle } from "./conversations";
-import { RunningModeToggle, RunningOverviewList } from "./RunningOverview";
+import { RunningModeToggle, RunningNotStartedSection, RunningOverviewList } from "./RunningOverview";
 import { shortSourceName, SOURCE_INLINE, SOURCE_NARROW, taskSourceId } from "../../lib/task-source";
 import { TaskSourceLabel } from "./TaskSourceLabel";
 import { interactionTime, needsYouTime, needsYouTimeParts, type NeedsYouTime } from "../../lib/needs-you-time";
+
+const NO_SUBTASKS: readonly Todo[] = [];
 
 /** What a Needs you row says folded (#5569): its mark, the title and, under it, what it waits for, with the kind at the
  *  end. None for the rows that are one line already (an Agent with no question, a task that only waits, a failed start). */
@@ -312,15 +315,18 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
     [useSummaries, sessionSummaries, sessionsByMachine],
   );
   const plans = useFeed((s) => s.plans);
-  const runningDetails = useMemo(
-    () => (tray === "running" ? partitionRunningDetails({ running: entries.running, shelved: entries.shelved, todos, sessions, plans }) : undefined),
-    [tray, entries.running, entries.shelved, todos, sessions, plans],
-  );
   const [runningMode, setRunningMode] = useState<RunningTrayMode>(() => loadRunningTrayMode());
+  const showRunningDetails = tray === "running" && runningMode === "details";
+  const runningDetails = useMemo(
+    () => (showRunningDetails ? partitionRunningDetails({ running: entries.running, shelved: entries.shelved, todos, sessions, plans }) : undefined),
+    [showRunningDetails, entries.running, entries.shelved, todos, sessions, plans],
+  );
+  const subtasksByParent = useMemo(() => showRunningDetails ? buildChildrenByParent(todos) : undefined, [showRunningDetails, todos]);
   const changeRunningMode = (next: RunningTrayMode) => {
     setRunningMode(next);
     saveRunningTrayMode(next);
   };
+  const criterionReview = useStore((s) => hubHas(s.features, "todo_criterion_review"));
   const groups = foldBackground ? needsYouBySupervisor(waiting, conversation, directWaiting) : [{ supervisor: conversation, items: waiting }];
   const own = groups[0].items;
   const asking = own.filter(isAsking);
@@ -346,9 +352,9 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
   };
   return (
     // The header stays visible while the list and its sticky actions scroll below it.
-    <section id={id} aria-label={label} data-expanded={expanded || undefined} className="assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card">
-      <div className="flex shrink-0 items-center gap-2 bg-surface px-3 py-2 text-sm">
-        <h2 className="min-w-0 flex-1 truncate font-semibold">{label}</h2>
+    <section id={id} aria-label={label} data-expanded={expanded || undefined} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", tray === "running" && "@container/running-tray")}>
+      <div className={cx("flex shrink-0 items-center gap-2 bg-surface px-3 py-2 text-sm", tray === "running" && "@max-sm/running-tray:flex-wrap @max-sm/running-tray:gap-y-1")}>
+        <h2 className={cx("min-w-0 flex-1 truncate font-semibold", tray === "running" && "@max-sm/running-tray:basis-full")}>{label}</h2>
         {tray === "running" && <RunningModeToggle mode={runningMode} onChange={changeRunningMode} />}
         <Button onClick={openBoard}>{t("assistant-tasks.all")}</Button>
         <IconButton icon={expanded ? "collapse" : "expand"} label={t(expanded ? "assistant-tasks.tray_restore" : "assistant-tasks.tray_expand")} onClick={toggleExpanded} />
@@ -366,9 +372,11 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
             toggleShelved={toggleShelved}
           />
         )}
-        {tray === "running" && runningMode === "details" && <div className="divide-y divide-line">
-          {(runningDetails?.working ?? entries.running).map((item) => item.kind === "task" ? <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity} countsOpen={item.countsOpen} /> : <RunningAgentRow key={item.key} session={item.session} activity={item.activity} />)}
-          {runningDetails && runningDetails.queued.length > 0 && (
+        {runningDetails && <div className="divide-y divide-line">
+          {runningDetails.working.map((item) => item.kind === "task"
+            ? <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity} countsOpen={item.countsOpen} subtasks={subtasksByParent?.get(item.todo.id) ?? NO_SUBTASKS} />
+            : <RunningAgentRow key={item.key} session={item.session} activity={item.activity} />)}
+          {runningDetails.queued.length > 0 && (
             <div data-details-queued className="divide-y divide-line">
               <div data-details-queued-header className="px-3 py-1.5 text-submeta font-medium text-ink-3">
                 {t("assistant-tasks.overview_queued_group", { count: runningDetails.queued.length })}
@@ -378,7 +386,7 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
               ))}
             </div>
           )}
-          {!entries.running.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
+          {!runningDetails.working.length && !runningDetails.queued.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
           {entries.shelved.length > 0 && (
             <button type="button" data-progress-shelved aria-expanded={showShelved} onClick={toggleShelved} title={t("assistant-tasks.tray_shelved_hint")} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink-2 hover:bg-hover">
               <Icon name={showShelved ? "chevron" : "chevronRight"} size={12} className="shrink-0" />
@@ -386,28 +394,24 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
             </button>
           )}
           {showShelved && entries.shelved.map((item) => item.kind === "task" && <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity} countsOpen={item.countsOpen} />)}
+          <RunningNotStartedSection items={runningDetails.notStarted} conversation={conversation} />
         </div>}
         {/* how a task ended, instead of a card in the chat (#8237): what finished in the last 24 hours, newest first, seen
             or not; one nobody opened yet says Just finished (#10922) */}
         {tray === "finished" && <div data-tray-finished className="divide-y divide-line">
           <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} /></Suspense>
         </div>}
-        {tray === "verify" && <div data-tray-verify className="flex flex-col gap-2 p-2">
-          {entries.verify.map((item) => {
-            const key = openKey(item);
-            return <NeedsYouRow key={item.key} item={item} conversation={conversation} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
-          })}
-          {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
-        </div>}
+
         {tray === "review" && <div className="divide-y divide-line">
           {entries.review.map((item) => item.kind === "task" && <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} countsOpen={item.countsOpen} supervisorReview />)}
           {!entries.review.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
         </div>}
         {tray === "parked" && <div className="divide-y divide-line">
-          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} /></Suspense>
+          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} todos={todos} /></Suspense>
           {!entries.parked.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
         </div>}
-        {tray === "needs" && <div className="flex flex-col gap-2 p-2">
+        {(tray === "needs" || criterionReview && tray === "verify") && <div data-tray-decisions className="flex flex-col gap-2 p-2">
+          {criterionReview && <h3 className="px-1 text-label font-semibold text-ink-2">{t("criterion-review.acceptance_decisions")}</h3>}
           {asking.map((item) => needsRow(item))}
           {ownAsks.map((ix) => <OwnAskRow key={ix.id} ix={ix} onOpen={() => openOwn(ix.id)} />)}
           {rest.map((item) => needsRow(item))}
@@ -421,6 +425,14 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
             );
           })}
           {!needsCount && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_pending")}</p>}
+        </div>}
+        {(tray === "verify" || criterionReview && tray === "needs") && <div data-tray-verify className="flex flex-col gap-2 p-2">
+          {criterionReview && <h3 className="px-1 text-label font-semibold text-ink-2">{t("criterion-review.acceptance_verifications")}</h3>}
+          {entries.verify.map((item) => {
+            const key = openKey(item);
+            return <NeedsYouRow key={item.key} item={item} conversation={conversation} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
+          })}
+          {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
         </div>}
       </div>
     </section>

@@ -7,18 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,9 +21,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import persona.core.contracts.AgentState
 import persona.core.contracts.Direction
 import persona.core.contracts.DirectionAgent
@@ -37,15 +39,20 @@ import persona.core.contracts.DirectionTask
 import persona.core.contracts.SessionKey
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JDirectionStateLabel
+import persona.core.designsystem.JDirectionTreeGuide
+import persona.core.designsystem.JDirectionTreeRow
 import persona.core.designsystem.JDisclosureButton
 import persona.core.designsystem.JGroupItem
-import persona.core.designsystem.JRow
+import persona.core.designsystem.JIcon
 import persona.core.designsystem.JStatusDot
 import persona.core.designsystem.LocalHomeDrawer
+import persona.core.designsystem.PersonaPalette
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Status
 import persona.core.designsystem.StatusLabel
 import persona.core.designsystem.Tokens
+import persona.core.designsystem.icons.PersonaIcons
+import persona.core.designsystem.rowTitleStart
 import persona.core.domain.tasks.directionAgentFoldKey
 import persona.core.domain.tasks.directionFoldKey
 import persona.core.domain.tasks.directionTaskFoldKey
@@ -80,32 +87,62 @@ private class DirectionFolds(context: Context) {
     }
 }
 
-/** One line under an open lead, in the tree's order. */
-private sealed interface DirectionLine {
+/** One line under an open lead, in the tree's order, carrying its active vertical guide spines. */
+internal sealed interface DirectionLine {
     val key: String
+    val guides: List<JDirectionTreeGuide>
 
-    data class Task(val direction: String, val task: DirectionTask, val open: Boolean) : DirectionLine {
+    fun withOuterGuide(guide: JDirectionTreeGuide): DirectionLine
+
+    data class Task(
+        val direction: String,
+        val task: DirectionTask,
+        val open: Boolean,
+        override val guides: List<JDirectionTreeGuide> = emptyList(),
+    ) : DirectionLine {
         override val key get() = "task/$direction/${task.id}"
+        override fun withOuterGuide(guide: JDirectionTreeGuide): DirectionLine =
+            copy(guides = listOf(guide) + guides)
     }
-    data class Agent(val task: String, val agent: DirectionAgent, val depth: Int, val open: Boolean) : DirectionLine {
+
+    data class Agent(
+        val task: String,
+        val agent: DirectionAgent,
+        val depth: Int,
+        val open: Boolean,
+        override val guides: List<JDirectionTreeGuide> = emptyList(),
+    ) : DirectionLine {
         override val key get() = "agent/$task/${agent.key.path}"
+        override fun withOuterGuide(guide: JDirectionTreeGuide): DirectionLine =
+            copy(guides = listOf(guide) + guides)
     }
 }
 
+private fun List<DirectionLine>.spannedAt(level: Int): List<DirectionLine> =
+    mapIndexed { index, line ->
+        line.withOuterGuide(JDirectionTreeGuide(level = level, first = index == 0, last = index == lastIndex))
+    }
+
 /** The lines under [direction]'s open rows: its to-dos, and the Agents of each open one (children of open Agents too). */
-private fun directionLines(direction: Direction, open: Set<String>): List<DirectionLine> = buildList {
-    fun agents(task: String, list: List<DirectionAgent>, depth: Int) {
+internal fun directionLines(direction: Direction, open: Set<String>): List<DirectionLine> {
+    fun agents(task: String, list: List<DirectionAgent>, depth: Int): List<DirectionLine> = buildList {
         for (agent in list) {
             val opened = directionAgentFoldKey(task, agent.key) in open
             add(DirectionLine.Agent(task, agent, depth, opened))
-            if (opened) agents(task, agent.children, depth + 1)
+            if (opened && agent.children.isNotEmpty()) {
+                addAll(agents(task, agent.children, depth + 1).spannedAt(level = 2 + depth))
+            }
         }
     }
-    for (task in direction.tasks) {
-        val opened = directionTaskFoldKey(direction.id, task.id) in open
-        add(DirectionLine.Task(direction.id, task, opened))
-        if (opened) agents(task.id, task.agents, 0)
-    }
+    return buildList {
+        for (task in direction.tasks) {
+            val opened = directionTaskFoldKey(direction.id, task.id) in open
+            add(DirectionLine.Task(direction.id, task, opened))
+            if (opened && task.agents.isNotEmpty()) {
+                addAll(agents(task.id, task.agents, 0).spannedAt(level = 1))
+            }
+        }
+    }.spannedAt(level = 0)
 }
 
 /**
@@ -147,29 +184,27 @@ internal fun DirectionLeadRows(
                     is DirectionLine.Task -> {
                         val onToggle = { folds.toggle(directionTaskFoldKey(line.direction, line.task.id)) }
                         val onOpen = onOpenTodo?.let { openTodo -> { openTodo(line.task.id) } }
-                        if (compact) CompactDirectionTaskRow(line.task, line.open, onToggle, onOpen)
-                        else TaskRow(line.task, line.open, onToggle, onOpen)
+                        if (compact) CompactDirectionTaskRow(line.task, line.open, line.guides, onToggle, onOpen)
+                        else TaskRow(line.task, line.open, line.guides, onToggle, onOpen)
                     }
                     is DirectionLine.Agent -> {
                         val onToggle = { folds.toggle(directionAgentFoldKey(line.task, line.agent.key)) }
                         val onOpen = onOpenAgent?.let { openAgent -> { openAgent(line.agent.openKey) } }
                         val isSelected = shadedPlace == AssistantSidebarShade.agent(line.agent.key)
-                        if (compact) CompactDirectionAgentRow(line.agent, line.depth, line.open, onToggle, onOpen, untitled, isSelected)
-                        else AgentRow(line.agent, line.depth, line.open, onToggle, onOpen, untitled, selected = isSelected)
+                        if (compact) CompactDirectionAgentRow(line.agent, line.depth, line.open, line.guides, onToggle, onOpen, untitled, isSelected)
+                        else AgentRow(line.agent, line.depth, line.open, line.guides, onToggle, onOpen, untitled, selected = isSelected)
                     }
                 }
             }
-            // Narrow compact rows and home-drawer rows stand alone; the wide list's continue the lead's group.
+            // Narrow compact rows and home-drawer rows stand alone; the wide list's continue the lead's group with an inset task rule.
             if (compact || drawer) content()
-            else JGroupItem(GroupPosition(first = false, last = position.last && index == lines.lastIndex)) { content() }
+            else JGroupItem(
+                position = GroupPosition(first = false, last = position.last && index == lines.lastIndex),
+                dividerInset = rowTitleStart,
+                showTopDivider = line is DirectionLine.Task,
+            ) { content() }
         }
     }
-}
-
-/** The space a row leaves before its title: one spacing step per level under the lead. */
-@Composable
-private fun RowScope.Indent(levels: Int) {
-    if (levels > 0) Spacer(Modifier.width(Tokens.Space.l * levels))
 }
 
 /**
@@ -180,33 +215,62 @@ private fun RowScope.Indent(levels: Int) {
 private fun RowEnd(foldable: Boolean, open: Boolean, onToggle: () -> Unit, label: String, state: (@Composable () -> Unit)?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         state?.invoke()
-        if (foldable) JDisclosureButton(open, onToggle, label) else Spacer(Modifier.width(Tokens.MinTouch.android))
+        if (foldable) JDisclosureButton(open, onToggle, label, compact = true) else Spacer(Modifier.width(Tokens.MinTouch.android))
     }
 }
 
-/** An open to-do of a lead: its title and state word; it opens the to-do's card, its caret lists its Agents. */
+/** An open to-do of a lead: its checklist mark, title and state word; it opens the to-do's card, its caret lists its Agents. */
 @Composable
-private fun TaskRow(task: DirectionTask, open: Boolean, onToggle: () -> Unit, onOpen: (() -> Unit)?) {
-    JRow(onClick = onOpen ?: onToggle.takeIf { task.agents.isNotEmpty() }, chevron = false,
-        trailing = { RowEnd(task.agents.isNotEmpty(), open, onToggle, stringResource(R.string.assistant_direction_agents_of, task.title)) {
-            JDirectionStateLabel(task.state) } }) {
-        Indent(1)
-        Text(task.title, Modifier.weight(1f), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun TaskRow(
+    task: DirectionTask,
+    open: Boolean,
+    guides: List<JDirectionTreeGuide>,
+    onToggle: () -> Unit,
+    onOpen: (() -> Unit)?,
+) {
+    JDirectionTreeRow(
+        title = task.title,
+        icon = PersonaIcons.todo,
+        depth = 0,
+        guides = guides,
+        onClick = onOpen ?: onToggle.takeIf { task.agents.isNotEmpty() },
+    ) {
+        RowEnd(task.agents.isNotEmpty(), open, onToggle, stringResource(R.string.assistant_direction_agents_of, task.title)) {
+            JDirectionStateLabel(task.state)
+        }
     }
 }
 
-/** An Agent on a to-do (or one it started, a level further in): its name and, while it matters, its state in words. */
+/** An Agent on a to-do (or one it started, a level further in): its terminal/branch mark, name and active state word. */
 @Composable
-private fun AgentRow(agent: DirectionAgent, depth: Int, open: Boolean, onToggle: () -> Unit, onOpen: (() -> Unit)?, untitled: String, selected: Boolean) {
+private fun AgentRow(
+    agent: DirectionAgent,
+    depth: Int,
+    open: Boolean,
+    guides: List<JDirectionTreeGuide>,
+    onToggle: () -> Unit,
+    onOpen: (() -> Unit)?,
+    untitled: String,
+    selected: Boolean,
+) {
     val title = agent.title.ifBlank { agent.agent.ifBlank { untitled } }
     val status = AgentState.of(agent.state.ifEmpty { null }, null).drawerStatus
-    JRow(onClick = onOpen ?: onToggle.takeIf { agent.children.isNotEmpty() }, chevron = false, selected = selected,
-        trailing = { RowEnd(agent.children.isNotEmpty(), open, onToggle, stringResource(R.string.assistant_direction_agents_of, title),
-            if (status != null) ({ StatusLabel(status) }) else null) }) {
-        Indent(2 + depth)
-        Text(title, Modifier.weight(1f), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink2,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    JDirectionTreeRow(
+        title = title,
+        icon = if (depth == 0) PersonaIcons.terminal else PersonaIcons.forkChat,
+        depth = 1 + depth,
+        guides = guides,
+        onClick = onOpen ?: onToggle.takeIf { agent.children.isNotEmpty() },
+        selected = selected,
+        isAgent = true,
+    ) {
+        RowEnd(
+            foldable = agent.children.isNotEmpty(),
+            open = open,
+            onToggle = onToggle,
+            label = stringResource(R.string.assistant_direction_agents_of, title),
+            state = if (status != null) ({ StatusLabel(status) }) else null,
+        )
     }
 }
 
@@ -218,12 +282,51 @@ private val AgentState.drawerStatus: Status? get() = when (this) {
     else -> null
 }
 
-/** Flat indented task child row under an expanded narrow Pinned direction lead. */
+/** Draws 1dp vertical tree guide spines beneath ancestor disclosure chevrons on narrow compact direction-tree rows. */
+private fun Modifier.compactTreeGuides(
+    guides: List<JDirectionTreeGuide>,
+    slotWidth: Dp,
+    leadStart: Dp,
+    taskStart: Dp,
+    levelStep: Dp,
+    palette: PersonaPalette,
+): Modifier = if (guides.isEmpty()) this else drawWithContent {
+    drawContent()
+    val cap = Tokens.Space.Standard.xs.toPx()
+    val stroke = Tokens.Size.line.toPx()
+    for (guide in guides) {
+        val x = when (guide.level) {
+            0 -> (leadStart + slotWidth / 2).toPx()
+            1 -> (taskStart + slotWidth / 2).toPx()
+            else -> (taskStart + levelStep * (guide.level - 1) + slotWidth / 2).toPx()
+        }
+        val yStart = if (guide.first) cap else Tokens.Space.Standard.flush.toPx()
+        val yEnd = if (guide.last) (size.height - cap).coerceAtLeast(yStart) else size.height
+        val color = if (guide.level == 0) palette.idle.dot else palette.offline.dot
+        drawLine(color, Offset(x, yStart), Offset(x, yEnd), stroke)
+    }
+}
+
+/** Flat indented task child row under an expanded narrow Pinned direction lead (`SidebarTree.tsx:TreeTodoRows`). */
 @Composable
-private fun CompactDirectionTaskRow(task: DirectionTask, open: Boolean, onToggle: () -> Unit, onOpen: (() -> Unit)?) {
+private fun CompactDirectionTaskRow(
+    task: DirectionTask,
+    open: Boolean,
+    guides: List<JDirectionTreeGuide>,
+    onToggle: () -> Unit,
+    onOpen: (() -> Unit)?,
+) {
+    val palette = PersonaTheme.palette
+    val slotWidth = compactDisclosureSlotWidth()
     val click = onOpen ?: onToggle.takeIf { task.agents.isNotEmpty() }
-    Row(Modifier.fillMaxWidth().padding(start = Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(compactDisclosureSlotWidth()).heightIn(min = Tokens.MinTouch.android), contentAlignment = Alignment.Center) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .compactTreeGuides(guides, slotWidth, Tokens.Space.xs, Tokens.Space.xl, Tokens.Space.l, palette)
+            .padding(start = Tokens.Space.xl),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(slotWidth).heightIn(min = Tokens.MinTouch.android), contentAlignment = Alignment.Center) {
             if (task.agents.isNotEmpty()) {
                 CompactTreeDisclosureButton(open, onToggle, stringResource(R.string.assistant_direction_agents_of, task.title))
             }
@@ -236,7 +339,10 @@ private fun CompactDirectionTaskRow(task: DirectionTask, open: Boolean, onToggle
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
         ) {
-            Text(task.title, Modifier.weight(1f), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink,
+            Box(Modifier.size(Tokens.Size.markS), contentAlignment = Alignment.Center) {
+                JIcon(PersonaIcons.todo, null, size = Tokens.Size.markS, tint = palette.ink3, decorative = true)
+            }
+            Text(task.title, Modifier.weight(1f), style = PersonaTheme.type.body, color = palette.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             JDirectionStateLabel(task.state)
         }
@@ -246,16 +352,29 @@ private fun CompactDirectionTaskRow(task: DirectionTask, open: Boolean, onToggle
 /** Flat indented Agent child row under an expanded narrow Pinned task or parent Agent. */
 @Composable
 private fun CompactDirectionAgentRow(
-    agent: DirectionAgent, depth: Int, open: Boolean, onToggle: () -> Unit, onOpen: (() -> Unit)?,
-    untitled: String, selected: Boolean,
+    agent: DirectionAgent,
+    depth: Int,
+    open: Boolean,
+    guides: List<JDirectionTreeGuide>,
+    onToggle: () -> Unit,
+    onOpen: (() -> Unit)?,
+    untitled: String,
+    selected: Boolean,
 ) {
     val palette = PersonaTheme.palette
+    val slotWidth = compactDisclosureSlotWidth()
     val title = agent.title.ifBlank { agent.agent.ifBlank { untitled } }
     val status = AgentState.of(agent.state.ifEmpty { null }, null).drawerStatus
     val click = onOpen ?: onToggle.takeIf { agent.children.isNotEmpty() }
     val indent = Tokens.Space.xl + Tokens.Space.l * (1 + depth)
-    Row(Modifier.fillMaxWidth().padding(start = indent), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(compactDisclosureSlotWidth()).heightIn(min = Tokens.MinTouch.android), contentAlignment = Alignment.Center) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .compactTreeGuides(guides, slotWidth, Tokens.Space.xs, Tokens.Space.xl, Tokens.Space.l, palette)
+            .padding(start = indent),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(slotWidth).heightIn(min = Tokens.MinTouch.android), contentAlignment = Alignment.Center) {
             if (agent.children.isNotEmpty()) {
                 CompactTreeDisclosureButton(open, onToggle, stringResource(R.string.assistant_direction_agents_of, title))
             }

@@ -259,3 +259,30 @@ func TestBuildPRWaitHandlesForgeReviewRequiredAndChecksFailure(t *testing.T) {
 		t.Fatalf("PrBlockers = %+v, want %+v", w.PrBlockers, want)
 	}
 }
+
+func TestProjectionWatchSnapshot(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	watch := &assistantwire.TodoWaitWatch{Stopped: true, ParkAt: at, Machine: "computer", Command: "check-build",
+		IntervalS: 300, TimeoutS: 30, Trigger: assistantwire.TodoWaitWatchTriggerExitCode,
+		ExitCode: 0, Risk: assistantwire.TodoWaitWatchRiskLow,
+		Observation: &assistantwire.TodoWaitWatchObservation{CheckedAt: at.Add(time.Minute), Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "unavailable"}, Failures: 2,
+			Result: &assistantwire.TodoWaitWatchResult{ExitCode: 1, Summary: "Still building"}}}
+	sv := &Supervision{State: "parked", Reviews: []Review{{At: at, Verdict: "parked"}}, Parked: &Parked{WatchStopped: true, Until: at.Add(time.Hour), WatchObservation: watch.Observation, Evidence: &ParkEvidence{Kind: "watch", Wake: "Build completes", Watch: watch}}}
+	got := cloneWait(buildParkedWait(sv))
+	if got.Kind != assistantwire.TodoWaitKindExternalEvent || got.WakeCondition != "Build completes" || !reflect.DeepEqual(got.Watch, watch) {
+		t.Fatalf("watch lost: %+v", got)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problem := holdsToWait(t, raw); problem != "" {
+		t.Fatal(problem)
+	}
+	got.Watch.Command = "changed"
+	got.Watch.Observation.Failure.Message = "changed"
+	got.Watch.Observation.Result.Summary = "changed"
+	if watch.Command != "check-build" || watch.Observation.Failure.Message != "unavailable" || watch.Observation.Result.Summary != "Still building" {
+		t.Fatal("watch snapshot aliases facts")
+	}
+}

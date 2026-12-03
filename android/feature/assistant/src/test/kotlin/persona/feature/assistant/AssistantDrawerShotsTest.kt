@@ -363,7 +363,7 @@ class AssistantDrawerShotsTest {
                         AssistantDrawer("", {}, groups, active = active, hasMain = false,
                             onEnd = {}, onMain = {}, onOpen = { openedChats += it }, onInfo = {}, onNew = {}, onSettings = {},
                             onArchive = {}, onRename = {}, onDiagnostics = {}, onLeader = {}, onOpenAgent = { openedAgents += it },
-                            found = found, shadedPlace = shadedPlace, arranger = arranger)
+                            found = found, fullWindowSearch = !compact, shadedPlace = shadedPlace, arranger = arranger)
                     }
                 }
             }
@@ -395,6 +395,9 @@ class AssistantDrawerShotsTest {
         openedAgents.clear()
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         rule.waitForIdle()
+        rule.onNodeWithText(boundDirectionName).assertIsSelected()
+        rule.onNodeWithText(targetlessDirectionName).assert(!isSelected())
+        rule.onAllNodes(isSelected()).assertCountEquals(1)
         rule.onAllNodesWithContentDescription("对话操作").assertCountEquals(1)
         rule.onNodeWithText(boundDirectionName).performTouchInput { click() }
         assertEquals(listOf(outsideTarget), openedAgents)
@@ -574,6 +577,14 @@ class AssistantDrawerShotsTest {
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
             style = s; dark = d
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            rule.waitForIdle()
+            val leadLeft = rule.onNodeWithText("增长", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+            val taskLeft = rule.onNodeWithText("上线支付", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+            val agentLeft = rule.onNodeWithText("Agent 甲", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+            val subAgentLeft = rule.onNodeWithText("子 Agent", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
+            assertTrue("$s/$d task title ($taskLeft) must sit deeper than lead title ($leadLeft)", taskLeft > leadLeft)
+            assertTrue("$s/$d agent title ($agentLeft) must sit deeper than task title ($taskLeft)", agentLeft > taskLeft)
+            assertTrue("$s/$d sub-agent title ($subAgentLeft) must sit deeper than agent title ($agentLeft)", subAgentLeft > agentLeft)
             capture("drawer-direction-open-${s.name.lowercase()}-${if (d) "dark" else "light"}")
         }
     }

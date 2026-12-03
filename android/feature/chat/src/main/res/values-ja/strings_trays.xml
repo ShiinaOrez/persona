@@ -11,13 +11,8 @@
     <string name="chat_tray_review">確認</string>
     <string name="chat_tray_send">送信</string>
     <string name="chat_tray_drafts">あなたの名前で送信 · タップ後のみ</string>
-    <string name="chat_tray_quiet">監督と定期実行 · 必要な時だけ通知</string>
     <string name="chat_tray_plan_review">開始前に計画を確認</string>
     <string name="chat_tray_background">バックグラウンドの記録</string>
-    <string name="chat_tray_next_run">次回：%1$s</string>
-    <string name="chat_tray_interval">%1$d 分ごと</string>
-    <string name="chat_tray_daily">毎日</string>
-    <string name="chat_tray_once">一度</string>
     <string name="chat_tray_no_progress">進行中のタスクはありません</string>
     <string name="chat_tray_agent_detail">%1$s · %2$s</string>
     <string name="chat_tray_working">作業中</string>

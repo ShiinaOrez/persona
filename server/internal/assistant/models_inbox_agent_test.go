@@ -92,6 +92,20 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 	}
 }
 
+func TestInboxReplyKeepsSessionLauncherAndModel(t *testing.T) {
+	s, f, _ := modelService(t)
+	f.zshrc = map[string][]proto.Launcher{"server": {{Name: "traex", Agent: "traex", Source: "zshrc"}}}
+	f.agentModels = map[string][]proto.AgentModel{"traex": {{ID: "example-fast"}}}
+	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy"})
+	const sid = "inbox-chat"
+	f.setSessions("server", proto.Session{SessionID: sid, Assistant: true, Launcher: "traex", Agent: "traex", Model: "example-fast", Effort: "xhigh"})
+	s.originSet(t.Context(), "server", sid, OriginInbox, "", "")
+	params, err := s.sendParams(t.Context(), SendParams{MachineID: "server", SessionID: sid, Params: map[string]any{"text": "Continue"}})
+	if err != nil || params["launcher"] != "traex" || params["model"] != "example-fast" || params["origin"] != OriginInbox {
+		t.Fatalf("Inbox reply: %v, %v", params, err)
+	}
+}
+
 // The AI twin's opt-in override (#4232), checked through the twin's own start (startInboxAgent) and the parameters the
 // node is started with, not only through resolution.
 func TestInboxAgentModelOverrideAndReset(t *testing.T) {

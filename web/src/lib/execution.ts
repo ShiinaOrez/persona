@@ -5,10 +5,12 @@
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { api, ApiError, enc } from "./api";
+import { executionProviderId } from "./execution-id";
 import { modelName } from "./launcher-models";
 import type { LauncherHealthRecord } from "./machine-alerts";
 import type { PanelProvider } from "./model-panel";
 import type { ModelPick, Session } from "./types";
+export { EXECUTION_PROVIDER_PREFIX, executionProviderId, isExecutionProviderId, parseExecutionProviderId } from "./execution-id";
 
 // ── wire types (server/internal/proto/execspec.go) ───────────────────────────
 
@@ -491,19 +493,76 @@ export function channelOptions(catalog: ExecutionCatalog | null | undefined, mac
 export const channelAllowsModelID = (channel: ChannelSupply | undefined): boolean =>
   !!channel && (channel.model_policy?.mode ?? (channel.models?.length ? "fixed" : "passthrough")) === "passthrough";
 
+const EDGE_TIER_RANK: Record<EdgeTier, number> = { native: 0, bridged_stable: 1, bridged_experimental: 2 };
+
+/** Resolves a passthrough catalog model's compatibility tier for `(channel, runtime)`:
+ *  prefers the hub-authoritative `catalog.verdicts` when present (dropping models where every verdict is blocked and
+ *  reading `v.tier` directly from the hub), and falls back to matching declared `model.edges` against the runtime's
+ *  protocols only when `catalog.verdicts` has no entry for that model. */
+function passthroughModelTier(
+  catalog: ExecutionCatalog,
+  channel: ChannelSupply,
+  runtime: string,
+  model: ChannelModel,
+): EdgeTier | null | undefined {
+  const verdicts = (catalog.verdicts ?? []).filter(
+    (v) => v.spec.channel === channel.name && v.spec.runtime === runtime && v.spec.model === model.canonical,
+  );
+  if (verdicts.length > 0) {
+    const runnable = verdicts.filter((v) => v.level !== "blocked");
+    if (runnable.length === 0) return null;
+    let best: EdgeTier | undefined;
+    for (const v of runnable) {
+      if (!v.tier) continue;
+      if (!best || EDGE_TIER_RANK[v.tier] < EDGE_TIER_RANK[best]) best = v.tier;
+    }
+    return best;
+  }
+  const protocols = catalog.runtimes.find((r) => r.runtime === runtime)?.protocols ?? [];
+  if (!model.edges?.length || !protocols.length) return undefined;
+  let best: ChannelEdge | undefined;
+  for (const e of model.edges) {
+    if (!protocols.includes(e.protocol)) continue;
+    if (
+      !best ||
+      EDGE_TIER_RANK[e.tier] < EDGE_TIER_RANK[best.tier] ||
+      (EDGE_TIER_RANK[e.tier] === EDGE_TIER_RANK[best.tier] &&
+        protocols.indexOf(e.protocol) < protocols.indexOf(best.protocol))
+    ) {
+      best = e;
+    }
+  }
+  return best ? best.tier : null;
+}
+
 /** Passthrough routes stay directly selectable even after discovery returns recommendations.
  * IDs identify picker rows only; submissions carry explicit dimensions, never these IDs as launchers. */
 export function passthroughModelProviders(catalog: ExecutionCatalog | null | undefined, machine?: string): PanelProvider[] {
+  if (!catalog) return [];
   return channelOptions(catalog, machine, undefined).filter((c) => c.kind === "managed" && channelAllowsModelID(c)).flatMap((c) =>
-    (c.runtimes ?? []).map((runtime): PanelProvider => ({
-      id: `execution:${encodeURIComponent(c.name)}:${encodeURIComponent(runtime)}`,
-      name: `${channelLabel(catalog, c.name)} · ${runtimeLabel(runtime)}`,
-      engine: runtime,
-      runtime,
-      channel: c.name,
-      typable: true,
-      models: (c.models ?? []).map((m) => ({ id: m.canonical, name: modelLabel(catalog, m.canonical), efforts: m.efforts ?? [], ...(m.default_effort ? { defaultEffort: m.default_effort } : {}) })),
-    })),
+    (c.runtimes ?? []).map((runtime): PanelProvider => {
+      const models = (c.models ?? []).flatMap((m) => {
+        const tier = passthroughModelTier(catalog, c, runtime, m);
+        if (tier === null) return [];
+        const bridged = tier === "bridged_stable" || tier === "bridged_experimental" ? tier : undefined;
+        return [{
+          id: m.canonical,
+          name: modelLabel(catalog, m.canonical),
+          efforts: m.efforts ?? [],
+          ...(m.default_effort ? { defaultEffort: m.default_effort } : {}),
+          ...(bridged ? { edgeTier: bridged } : {}),
+        }];
+      });
+      return {
+        id: executionProviderId(c.name, runtime),
+        name: `${channelLabel(catalog, c.name)} · ${runtimeLabel(runtime)}`,
+        engine: runtime,
+        runtime,
+        channel: c.name,
+        typable: true,
+        models,
+      };
+    }),
   );
 }
 

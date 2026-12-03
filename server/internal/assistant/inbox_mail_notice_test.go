@@ -118,3 +118,23 @@ func TestInboxTransientMailNoticeCollection(t *testing.T) {
 		t.Fatal("clients were not told the notice cleared")
 	}
 }
+
+func TestSourceSyncInboxReadErrorsKeepTriageSemantics(t *testing.T) {
+	h := newInboxHub(t)
+	collectedJSON(t, h, `{"round":"full","sources":[],"names":{"mail":"Mail"},"mail":{"accounts":[],"failed":[{"id":"work","email":"work@example.com","read_error":"timeout","notice":"visible"}]}}`)
+	if _, tr := inboxTriageOf(t, h); tr.State != "ok" || len(tr.Sources) != 1 || tr.Sources[0].ReadError != assistantwire.ReadTimeout {
+		t.Fatalf("a durable notice did not apply without local grace rounds: %+v", tr)
+	}
+	collectedJSON(t, h, `{"round":"full","sources":[],"names":{"mail":"Mail"},"mail_read_error":"failed"}`)
+	if _, tr := inboxTriageOf(t, h); tr.State != "ok" || len(tr.Sources) != 2 || tr.Sources[0].Source != "mail" || tr.Sources[0].ReadError != assistantwire.ReadFailed {
+		t.Fatalf("account discovery failure overwrote triage or existing read errors: %+v", tr)
+	}
+	collectedJSON(t, h, `{"round":"poll","sources":[],"names":{"mail":"Mail"}}`)
+	if _, tr := inboxTriageOf(t, h); len(tr.Sources) != 2 {
+		t.Fatalf("non-mail poll cleared mail failure: %+v", tr)
+	}
+	collectedJSON(t, h, `{"round":"full","sources":[],"names":{"mail":"Mail"},"mail":{"accounts":[]}}`)
+	if _, tr := inboxTriageOf(t, h); tr.State != "ok" || len(tr.Sources) != 0 {
+		t.Fatalf("empty successful list did not recover: %+v", tr)
+	}
+}

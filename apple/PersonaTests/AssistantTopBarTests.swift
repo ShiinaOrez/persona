@@ -33,6 +33,27 @@ struct AssistantTopBarTests {
         #expect(ModelID.feature == "typed_models")
     }
 
+    @Test func directLauncherMenuBlocksCrossEngineAndRuntimeSwitchTargets() throws {
+        let agy = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s1","launcher":"agy","agent":"agy","source_kind":"runtime","source_instance_id":"agy"}"#.utf8))
+        let claude = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s2","launcher":"claude","agent":"claude"}"#.utf8))
+        let claudeLauncher = Launcher(name: "claude", agent: "claude", source: "builtin")
+        let claudeAlias = Launcher(name: "claude-alt", agent: "claude", source: "zshrc")
+        let codexLauncher = Launcher(name: "codex", agent: "codex", source: "path")
+        let agyLauncher = Launcher(name: "agy", agent: "antigravity", assistant: true, source: "agy")
+        let hostedClaude = Launcher(name: "hosted-claude", agent: "claude", assistant: true, source: "runtime-one")
+
+        #expect(!AssistantTopBar.canPickDirectly(claudeLauncher, for: agy))
+        #expect(!AssistantTopBar.canPickDirectly(codexLauncher, for: agy))
+        #expect(AssistantTopBar.canPickDirectly(agyLauncher, for: agy))
+        #expect(AssistantTopBar.canPickDirectly(claudeAlias, for: claude))
+        #expect(!AssistantTopBar.canPickDirectly(codexLauncher, for: claude))
+        #expect(!AssistantTopBar.canPickDirectly(agyLauncher, for: claude))
+        #expect(!AssistantTopBar.canPickDirectly(hostedClaude, for: claude))
+        #expect(AssistantTopBar.canPickDirectly(codexLauncher, for: nil))
+    }
+
     @Test func foldedAliasesSelectTheCanonicalRowInsteadOfOtherModel() throws {
         let options = try JSON.decoder.decode([AgentModelOption].self, from: Data(#"""
             [{"id":"default","name":"Default","default":true},

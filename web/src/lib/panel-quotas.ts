@@ -3,6 +3,7 @@
 // for plain local `codex` / `claude` launchers so the rail matches the sidebar's subscription bars.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, enc, pastHub } from "./api";
+import { isExecutionProviderId } from "./execution-id";
 import type { LauncherQuotaAnswer } from "./quota";
 import { useStore } from "./store";
 import { liveAccounts, useUsageWindows, type UsageAccount } from "./usage-windows";
@@ -31,6 +32,7 @@ const GATEWAYLESS_QUOTA_SOURCES = new Set(["orca", "builtin", "external", "claud
 
 /** True when the panel should not poll GET /launchers/{name}/quota for this provider's known gatewayless state. */
 export function quotaFetchSkipped(name: string, launcher?: QuotaLauncher | null): boolean {
+  if (!name || isExecutionProviderId(name)) return true;
   if (launcher?.base_url) return false;
   if (launcher?.source && GATEWAYLESS_QUOTA_SOURCES.has(launcher.source)) return true;
   if (name === "claude" && !launcher) return true;
@@ -104,7 +106,7 @@ export function usePanelQuotas(mid: string, providers: readonly { id: string }[]
     if (!live.length) return fetched;
     const out: Record<string, LauncherQuotaAnswer> = { ...fetched };
     for (const { id } of providers) {
-      if (out[id]?.quota) continue;
+      if (!id || isExecutionProviderId(id) || out[id]?.quota) continue;
       const l = launchers?.find((x) => x.name === id);
       if (l?.base_url) continue;
       const local = localSubscriptionQuota(live, localLauncherProvider(id, l), machineName);

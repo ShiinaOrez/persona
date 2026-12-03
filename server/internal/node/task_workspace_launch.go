@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -24,6 +25,11 @@ func backendLaunchFrom(ctx context.Context) *backendLaunch {
 	return b
 }
 
+func (b *backendLaunch) cwdMismatch() error {
+	j := &b.executor.journal
+	return taskworkspace.Failure("result_mismatch", "start", j.OperationID, "", j.Plan.RootPath)
+}
+
 // Persist the intent before the first command can reach the terminal or runtime.
 // A lost response or a crashed Node cannot authorize a second command.
 func (b *backendLaunch) beforeDispatch(expectedID string) error {
@@ -36,8 +42,15 @@ func (b *backendLaunch) beforeDispatch(expectedID string) error {
 
 func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.Request, params json.RawMessage) (any, error) {
 	j := &e.journal
-	problem := func(code string) (any, error) {
-		return taskworkspace.Record{Error: taskworkspace.Failure(code, "start", j.OperationID, "", j.Plan.RootPath)}, nil
+	problem := func(code string, causes ...error) (any, error) {
+		p := taskworkspace.Failure(code, "start", j.OperationID, "", j.Plan.RootPath)
+		for _, cause := range causes {
+			if cause != nil {
+				p = p.WithReason(cause)
+				break
+			}
+		}
+		return taskworkspace.Record{Error: p}, nil
 	}
 	if !strings.HasPrefix(req.UseID, "launch_") || j.State != "ready" || j.Cleanup != nil || !slices.Contains(j.Uses, req.UseID) {
 		return problem("not_ready")
@@ -104,13 +117,16 @@ func (e *workspaceExecutor) startSession(ctx context.Context, req taskworkspace.
 			if saveErr := e.save(); saveErr != nil {
 				return nil, saveErr
 			}
+			if isPreservedStartRefusal(err) {
+				return nil, err
+			}
 			return problem("engine_start_failed")
 		}
 		if j.Launch != nil {
 			if observed := e.observedLaunch(ctx); observed != nil {
 				return map[string]any{"session": observed}, nil
 			}
-			return problem("operation_unknown")
+			return problem("operation_unknown", err)
 		}
 		return nil, err
 	}
@@ -145,7 +161,40 @@ func (e *workspaceExecutor) recordLaunchSession(id string) error {
 	return e.save()
 }
 
+// A verified close makes the use retryable. Keep the session index so an
+// independent resume cannot bypass the receipt and reopen the rejected start.
+func (e *workspaceExecutor) rejectLaunch(id string, closed bool) error {
+	if !closed {
+		return e.recordLaunchSession(id)
+	}
+	if err := e.rememberLaunch(id); err != nil {
+		return err
+	}
+	previous := e.journal.Launch
+	e.journal.Launch = nil
+	if err := e.save(); err != nil {
+		e.journal.Launch = previous
+		return err
+	}
+	return nil
+}
+
+// isPreservedStartRefusal reports coded start refusals whose user-facing reason
+// should reach the hub card intact instead of being replaced with generic engine_start_failed (#21106).
+func isPreservedStartRefusal(err error) bool {
+	switch rpcCode(err) {
+	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible,
+		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Reconcile the exact identity named before dispatch or returned by the engine.
+// When an engine assigns its own session ID after dispatch (for example, Antigravity
+// ACP) and the start RPC timed out before returning it, a unique live runtime session
+// running in this dedicated task workspace root is reconciled to the launch receipt (#21106).
 func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 	l := e.journal.Launch
 	id := l.SessionID
@@ -153,10 +202,46 @@ func (e *workspaceExecutor) observedLaunch(ctx context.Context) *proto.Session {
 		id = l.ExpectedSessionID
 	}
 	if id == "" {
+		if !l.TaskDispatch {
+			return nil
+		}
+		var match *proto.Session
+		for _, row := range e.n.sessionList(ctx, true) {
+			if row.Assistant || row.Starting || row.Archived || row.StartError != "" || row.Cwd != e.journal.Plan.RootPath {
+				continue
+			}
+			if row.SourceKind != proto.SourceRuntime && !row.StartedByPersona {
+				continue
+			}
+			switch row.Status {
+			case proto.StatusWorking, proto.StatusIdle, proto.StatusBlocked, proto.StatusDone:
+				if match != nil {
+					return nil // ambiguous: stay fail-closed
+				}
+				cp := row
+				match = &cp
+			}
+		}
+		if match != nil && match.SessionID != "" {
+			if e.recordLaunchSession(match.SessionID) != nil {
+				return nil
+			}
+			return match
+		}
 		return nil
 	}
 	for _, row := range e.n.sessionList(ctx, true) {
-		if row.SessionID != id || row.Cwd != e.journal.Plan.RootPath || row.Starting || row.Archived || row.StartError != "" {
+		if row.SessionID != id || row.Starting || row.Archived || row.StartError != "" {
+			continue
+		}
+		if host.ParsePane(row.PaneID).Kind == host.Orca {
+			a, live := e.n.agent(id)
+			if !live || a.PaneID != row.PaneID {
+				continue
+			}
+			row.Cwd = e.n.backendAgentCwd(ctx, a, true)
+		}
+		if row.Cwd != e.journal.Plan.RootPath {
 			continue
 		}
 		switch row.Status {

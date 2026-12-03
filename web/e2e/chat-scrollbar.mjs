@@ -71,7 +71,7 @@ async function geometry(page) {
     const r = sc.getBoundingClientRect(), n = nav?.getBoundingClientRect(), c = content.getBoundingClientRect();
     const css = getComputedStyle(content);
     return { left: r.left, right: r.right, top: r.top, height: sc.clientHeight, gutter: sc.offsetWidth - sc.clientWidth,
-      navLeft: n?.left, navRight: n?.right, contentLeft: c.left, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight,
+      navLeft: n?.left, navRight: n?.right, contentLeft: c.left, contentRight: c.right, paddingLeft: css.paddingLeft, paddingRight: css.paddingRight,
       scrollTop: sc.scrollTop, scrollHeight: sc.scrollHeight, overflow: document.documentElement.scrollWidth - innerWidth };
   }, [CHAT, RAIL]);
 }
@@ -99,8 +99,8 @@ async function run(theme, width, { touch = false, large = false, fallback = fals
       assert.ok(g.overflow <= 1);
       assert.equal(g.paddingLeft, g.paddingRight, "The transcript keeps symmetric padding");
       if (hasRail) {
-        assert.equal(Math.round(g.navLeft - g.left), 16);
-        assert.ok(g.contentLeft - g.navRight >= 12, "The rail sits in the existing left gutter");
+        assert.equal(Math.round(g.right - g.gutter - g.navRight), 16, "The rail keeps 16 px from the scrollbar's inner edge");
+        assert.ok(g.navLeft - g.contentRight >= 12, "The rail sits in the existing right gutter");
       } else {
         assert.equal(await page.locator(RAIL).count(), 0);
       }
@@ -120,6 +120,7 @@ async function run(theme, width, { touch = false, large = false, fallback = fals
         const g = await geometry(page);
         assert.equal(g.gutter, beforeScroll.gutter);
         assert.equal(g.contentLeft, beforeScroll.contentLeft);
+        assert.equal(g.navLeft, beforeScroll.navLeft);
         assert.equal(g.navRight, beforeScroll.navRight);
         assert.equal(await sc.evaluate(el => getComputedStyle(el).scrollbarColor), "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)");
         return { color: "transparent", gutter: g.gutter };

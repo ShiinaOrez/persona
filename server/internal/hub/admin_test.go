@@ -822,7 +822,7 @@ func TestAdminMachinesWriteHubJSON(t *testing.T) {
 	c := signedIn(t, mux, ip4(192, 168, 1, 20)+":1")
 	for body, code := range map[string]string{
 		`{"kind":"link","id":"Bad ID"}`:                         "invalid_id",
-		`{"kind":"ssh","id":"box","ssh_host":"me@box"}`:         "ssh_unsupported", // not added any more (plan-hub-center.md 4)
+		`{"kind":"ssh","id":"box","ssh_host":"me@box"}`:         "invalid_ssh_host",
 		`{"kind":"tailcat","id":"box"}`:                         "ssh_unsupported",
 		`{"kind":"carrier-pigeon","id":"box"}`:                  "invalid_kind",
 		`{"kind":"link","id":"old"}`:                            "exists",
@@ -857,7 +857,10 @@ func TestAdminMachinesWriteHubJSON(t *testing.T) {
 		file.Machines[1]["kind"] != "link" {
 		t.Fatalf("hub.json: %s", b)
 	}
-	_, out, _ = c.do("GET", "/api/v1/admin/machines", "")
+	code, out, _ = c.do("GET", "/api/v1/admin/machines", "")
+	if code != http.StatusOK || out["ssh_setup"] != true {
+		t.Fatalf("machines list did not advertise SSH setup: %d %v", code, out)
+	}
 	reasons := out["restart"].(map[string]any)["reasons"].([]any)
 	if len(reasons) != 3 {
 		t.Fatalf("reasons %v", reasons)

@@ -306,7 +306,7 @@ test('the standard machine session avatar composites to the measured system fill
 
 test('machine sparkline cards fold to 2x2 in narrow split panes and use tabular numerals',()=>{
   const metrics=directorySource.slice(directorySource.indexOf('  @Builder metrics('),directorySource.indexOf('  private totalFor('));
-  assert.match(metrics,/this\.paneWidth > 0 && this\.paneWidth < 340/);
+  assert.match(metrics,/this\.paneWidth > 0 && this\.paneWidth < 400/);
   assert.match(directorySource,/Tokens\.tabularNumerals/);
   const subs=readFileSync(new URL('../entry/src/main/ets/components/MachineSubscriptionCards.ets',import.meta.url),'utf8');
   assert.match(subs,/Tokens\.tabularNumerals/);

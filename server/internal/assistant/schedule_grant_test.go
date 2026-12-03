@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,6 +26,7 @@ type grantFixture struct {
 	f     *fakeHub
 	mu    sync.Mutex
 	items []proto.Item
+	plans int // task_plan calls so far: each after the first is a task of its own (see plan)
 }
 
 func newGrantFixture(t *testing.T, tasks ...Task) *grantFixture {
@@ -109,7 +111,14 @@ func numberItems(items []proto.Item) {
 // and what the tool said.
 func (g *grantFixture) plan(machine, session, cwd string, extra ...map[string]any) (string, string) {
 	g.t.Helper()
-	task := map[string]any{"title": "Update dependencies", "prompt": "Update and open a PR", "role": "worker",
+	// Each plan is its own task: the same title in the same repository while an earlier one still runs is that task
+	// again (#20861), which is not what these rounds are about.
+	g.plans++
+	title := "Update dependencies"
+	if g.plans > 1 {
+		title = fmt.Sprintf("Update dependencies (%d)", g.plans)
+	}
+	task := map[string]any{"title": title, "prompt": "Update and open a PR", "role": "worker",
 		"machine": "box", "cwd": cwd, "permission": "bypassPermissions", "why": "the repository is on box", "schedule": "other",
 		"schedule_title": "Forged", "schedule_basis": "forged"}
 	for _, e := range extra {

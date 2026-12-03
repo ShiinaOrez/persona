@@ -338,6 +338,61 @@ struct AssistantModelPanelModelTests {
         #expect(body["permission_mode"] as? String == "acceptEdits")
     }
 
+    @Test func agyToClaudeStagesSwitchEvenWhenMainDefaultIsClaudeAndBlocksPutModelWhenCanSwitchIsFalse() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.launcherResponse = APIClient.LaunchersResponse(
+            launchers: response.launchers,
+            default: LauncherDefault(provider: "launcher.claude", model: "claude-opus-5-5", effort: "high", runtime: nil),
+            unavailable: nil
+        )
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+        let agySession = try session(launcher: "agy", agent: "agy")
+
+        // Tapping Claude's configured Main default model on an AGY session must stage POST /switch, never no-op or PUT /model.
+        let staged = await panel.choose(launcher: "claude", model: "claude-opus-5-5", session: agySession)
+        #expect(!staged)
+        #expect(panel.switchPick == ModelPick(launcher: "claude", model: "claude-opus-5-5", effort: "high"))
+        #expect(panel.switchDestination == "Claude Code")
+        #expect(recorder.kept == nil && recorder.switchRequests.isEmpty)
+
+        let confirmed = await panel.confirmSwitch(session: agySession)
+        #expect(confirmed)
+        #expect(recorder.switchRequests.count == 1)
+        #expect(recorder.switchRequests.first?.launcher == "claude")
+        #expect(recorder.switchRequests.first?.model == "claude-opus-5-5")
+        #expect(recorder.kept == nil)
+
+        // When canSwitch is false, choosing another known engine (agy -> claude or claude -> agy) never sends PUT /model.
+        recorder.canSwitch = false
+        let blockedFromAgy = await panel.choose(launcher: "claude", model: "claude-opus-5-5", session: agySession)
+        #expect(!blockedFromAgy && panel.switchPick == nil && recorder.kept == nil)
+        let blockedToAgy = await panel.choose(launcher: "agy", model: "gemini", session: try session())
+        #expect(!blockedToAgy && panel.switchPick == nil && recorder.kept == nil)
+
+        // When hub features arrive after init/load, choose refreshes canSwitch and stages the explicit switch cleanly.
+        recorder.canSwitch = true
+        let stagedAfterHello = await panel.choose(launcher: "team-api", model: "gpt-standard", session: agySession)
+        #expect(!stagedAfterHello)
+        #expect(panel.switchPick == ModelPick(launcher: "team-api", model: "gpt-standard", effort: "high"))
+        #expect(recorder.kept == nil)
+    }
+
+    @Test func agySameEngineWithAntigravityAliasUsesInPlacePickWithoutSwitch() async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+        let agyNameless = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"main","agent":"agy","source_kind":"runtime","source_instance_id":"agy","model":"gemini-3-pro","effort":"high"}"#.utf8))
+
+        let kept = await panel.choose(launcher: "agy", model: "gemini-3-flash", session: agyNameless)
+        #expect(kept)
+        #expect(panel.switchPick == nil && recorder.switchRequests.isEmpty)
+        #expect(recorder.kept == ModelPick(launcher: "agy", model: "gemini-3-flash", effort: "high"))
+    }
+
     private func session(launcher: String = "claude", agent: String = "claude") throws -> Session {
         let json = #"{"machine_id":"box","session_id":"main","launcher":"\#(launcher)","agent":"\#(agent)","model":"opus","effort":"high","permission_mode":"acceptEdits"}"#
         return try JSON.decoder.decode(Session.self, from: Data(json.utf8))

@@ -1142,14 +1142,14 @@ func (s *Service) assignPendingPlacementWith(
 		cp.Candidates = pl.cloneCandidates()
 		pl = &cp
 	}
-	if pt.Placement != nil && pt.Placement.ID != "" {
+	if pt.Placement != nil && pt.Placement.ID != "" && pt.Placement.isPending() {
 		pl.ID = pt.Placement.ID
 		if !pt.Placement.At.IsZero() {
 			pl.At = pt.Placement.At
 		}
 	}
 	pl.TaskID = pt.TodoID
-	pl.Choice = m.ID
+	pl.markPending(m.ID)
 	pl.ReasonKey = reasonKey
 	pl.Reason = clip(oneLine(reason), placementMaxReasonRunes)
 	pl.candidate(m.ID)
@@ -1623,12 +1623,13 @@ func (s *Service) placementRoutes() {
 			return
 		}
 		out := map[string]any{
-			"assigned":     true,
-			"plan_id":      res.PlanID,
-			"todo_id":      res.TodoID,
-			"machine":      res.Machine,
-			"cwd":          res.Cwd,
-			"placement_id": res.PlacementID,
+			"assigned":         true,
+			"plan_id":          res.PlanID,
+			"todo_id":          res.TodoID,
+			"machine":          res.Machine,
+			"cwd":              res.Cwd,
+			"placement_id":     res.PlacementID,
+			"placement_status": placementStatusPending,
 		}
 		if len(res.Warnings) > 0 {
 			out["warnings"] = res.Warnings

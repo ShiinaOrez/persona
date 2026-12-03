@@ -152,6 +152,7 @@ func (s *Service) toolLeaderProgress(ctx context.Context, self string, args json
 // leaderProgressReport keeps p as leader lead's latest and tells the extensions that subscribe (false: this hub tells
 // none).
 func (s *Service) leaderProgressReport(ctx context.Context, lead string, p leaderProgress) (bool, error) {
+	leadMachine := s.directionMachine(ctx, s.settings(ctx), lead)
 	b := &s.directions
 	b.mu.Lock()
 	if !s.directionsLocked(ctx) {
@@ -161,8 +162,10 @@ func (s *Service) leaderProgressReport(ctx context.Context, lead string, p leade
 	d := b.m[lead]
 	created := d == nil
 	if created { // a leader the sync has not recorded yet
-		d = &direction{MachineID: s.settings(ctx).MachineID, By: directionByAssistant, At: p.At}
+		d = &direction{MachineID: leadMachine, By: directionByAssistant, At: p.At}
 		b.m[lead] = d
+	} else if d.Outside == nil && d.MachineID == "" && leadMachine != "" {
+		d.MachineID = leadMachine
 	}
 	previous := d.Progress
 	cp := p

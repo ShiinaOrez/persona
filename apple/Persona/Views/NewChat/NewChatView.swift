@@ -365,11 +365,35 @@ struct NewChatView: View {
             : String(localized: "You can change the permission mode and thinking effort anytime in the chat.")
     }
 
-    /// Nothing missing for Start Chat, and the machine's own launchers and directories are in.
-    private var ready: Bool {
-        machine?.online == true && defaultsFor == machineID && (!cwd.isEmpty || desktopScratch) && (!launcher.isEmpty || unifiedModels)
-            && !codexNeedsMessage && attachmentsHold == nil && orchestratorValidationProblems.isEmpty
+    private var readinessInput: NewAgentStart.ReadinessInput {
+        let currentMachine = machine
+        let online = currentMachine?.online == true
+        return NewAgentStart.ReadinessInput(
+            hasMachine: currentMachine != nil,
+            machineOnline: online,
+            hasPreset: preset != nil,
+            hasMachinesShown: currentMachine != nil || !machinesShown.isEmpty,
+            hasOnlineMachine: online || machinesShown.contains(where: \.online),
+            defaultsLoaded: defaultsFor == machineID,
+            loading: loading,
+            starting: starting,
+            presetNeedsModels: presetNeedsModels,
+            cwd: cwd,
+            desktopScratch: desktopScratch,
+            launcher: launcher,
+            unifiedModels: unifiedModels,
+            hasLaunchers: !launchers.isEmpty,
+            codexNeedsMessage: codexNeedsMessage,
+            orchestratorProblem: orchestratorValidationProblems.first,
+            attachmentsHold: attachmentsHold
+        )
     }
+
+    /// First condition holding Start Chat back; nil when ready or actively starting.
+    private var startBlocker: NewAgentStart.StartBlocker? { NewAgentStart.startBlocker(readinessInput) }
+
+    /// Nothing missing for Start Chat, and the machine's own launchers, directories, and preset models are ready.
+    private var ready: Bool { !starting && startBlocker == nil }
 
     private var codexNeedsMessage: Bool {
         codexNeedsFirst && contextBlock == nil && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -380,26 +404,8 @@ struct NewChatView: View {
         FirstMessage.hold(codex: codex, omp: omp, attached: !attachments.isEmpty, uploading: attachments.uploading)
     }
 
-    /// Why Start Chat is greyed out, the first thing missing in `ready`'s order; nil when it is ready (or still loading).
-    private var notReadyReason: String? {
-        guard !ready, !loading, !starting else { return nil }
-        // A space's sheet hides the machine and directory rows: say what is wrong, not what to pick.
-        if machine == nil {
-            if preset != nil { return String(localized: "Can't find the computer this space is on") }
-            return machinesShown.isEmpty ? String(localized: "No computers available yet") : String(localized: "Choose a computer first")
-        }
-        if machine?.online != true {
-            if preset != nil || !machinesShown.contains(where: \.online) { return String(localized: "This computer is offline") }
-            return String(localized: "This computer is offline. Choose one that's online.")
-        }
-        // Until this machine's launchers and directories are in, cwd and launcher are not its own yet.
-        guard defaultsFor == machineID else { return nil }
-        if cwd.isEmpty && !desktopScratch { return String(localized: "Choose a directory first") }
-        if launcher.isEmpty && !unifiedModels { return launchers.isEmpty ? String(localized: "This computer has no launchers") : String(localized: "Choose a launcher first") }
-        if codexNeedsMessage { return String(localized: "Codex needs a first message") }
-        if let orchError = orchestratorValidationProblems.first { return orchError }
-        return attachmentsHold
-    }
+    /// Why Start Chat is greyed out, the first thing missing in `ready`'s order; nil when ready or actively starting.
+    private var notReadyReason: String? { startBlocker?.message }
 
     private var startingLabel: String {
         let name = machine?.name ?? ""
@@ -698,29 +704,24 @@ struct NewChatView: View {
                 VStack(spacing: Theme.Space.s) {
                 // Next to the button, not as the form's last section: below First Message and under this button it went
                 // unseen, the button just turned back to Start Chat (and a retry started a second agent).
-                if presetNeedsModels {
-                    Label(String(localized: "Loading the preset's model options…"), systemImage: Theme.Icon.ai)
-                        .font(Theme.Font.caption).foregroundStyle(Color.secondary).lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(Theme.Space.m)
-                        .background(.regularMaterial, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-                        .accessibilityIdentifier("newChat.preset.loading")
-                } else if let error {
+                let blocker = startBlocker
+                if let error {
                     Label(error, systemImage: Theme.Icon.errorFilled)
                         .font(Theme.Font.caption).foregroundStyle(Theme.danger).lineLimit(4)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Theme.Space.m)
                         .background(.regularMaterial, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
                         .accessibilityIdentifier("newChat.error")
-                } else if let notReadyReason {
+                }
+                if let blocker, !(error != nil && blocker.kind == .loadingMachine) {
                     // A grey button alone left the user checking every row for what was missing. On the error's card:
-                    // the form scrolls under this inset, and bare text mixed with the form's (#2677).
-                    Label(notReadyReason, systemImage: Theme.Icon.info)
+                    // the form scrolls under this inset, and bare text mixed with the form's (#2677, #21356).
+                    Label(blocker.message, systemImage: blocker.kind == .presetNeedsModels ? Theme.Icon.ai : Theme.Icon.info)
                         .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(Theme.Space.m)
                         .background(.regularMaterial, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
-                        .accessibilityIdentifier("newChat.notReady")
+                        .accessibilityIdentifier(blocker.kind == .presetNeedsModels ? "newChat.preset.loading" : "newChat.notReady")
                 }
                 #if os(iOS) || os(visionOS)
                 Button {
@@ -735,13 +736,13 @@ struct NewChatView: View {
                 }
                 .themedButton(prominent: true)
                 .controlSize(.large)
-                .disabled(starting || loading || presetNeedsModels || !ready)
+                .disabled(starting || !ready)
                 #endif
                 }
                 .padding(.horizontal, Theme.Space.xl)
                 .padding(.bottom, Theme.Space.s)
             }
-            .task(id: [machineID, String(projectApplied)]) { await loadMachine() }
+            .task(id: [machineID, String(projectApplied), String(machine?.online == true)]) { await loadMachine() }
             .task(id: "\(machineID)|\(desktopStart)|\(codex)") {
                 desktopProjects = desktopStart ? DesktopStart.projectsFolder(model.sessionsByMachine[ref] ?? [], codex: codex) ?? "" : ""
             }
@@ -796,6 +797,12 @@ struct NewChatView: View {
                 }
             }
             .onChange(of: model.machines) { _, _ in if preset == nil && projectFolder == nil { pickDefaultMachine() } }
+            .onChange(of: machine?.home) { _, home in
+                guard targetPreset == nil, defaultsFor == machineID, cwd.isEmpty, !cwdPicked,
+                      let fallback = NewAgentStart.usableProjectFolder(home)
+                else { return }
+                cwd = fallback
+            }
             // A file is on the computer it was uploaded to (#2321): another one picked takes the files out.
             .onChange(of: machineID) { _, now in
                 attachments.computerChanged(to: now) { model.machine(MachineRef(path: $0))?.name }
@@ -1059,7 +1066,12 @@ struct NewChatView: View {
             if !shownFor.isEmpty { forgetLastMachine() }
             shownFor = id
         }
-        guard !id.isEmpty, let api = model.api(ref.group), machine?.online == true else { loading = false; return }
+        guard !id.isEmpty, machine?.online == true else { loading = false; return }
+        guard let api = model.api(ref.group) else {
+            loading = false
+            error = String(localized: "Can't reach this computer's hub. Try again later.")
+            return
+        }
         let group = ref.group
         // Still the load the sheet is waiting for: not one for a machine picked before (its task is cancelled, but an
         // answer can be in already), nor one cut short by a pushed page (it runs again when the page pops).
@@ -1107,7 +1119,14 @@ struct NewChatView: View {
                 if let preset = targetPreset {
                     cwd = preset.cwd
                 } else if projectFolder?.machine.path != id || !cwdPicked {
-                    cwd = UserDefaults.standard.string(forKey: "cwd.\(machineID)") ?? recent.first?.path ?? ""
+                    cwd = NewAgentStart.defaultFolder(
+                        saved: UserDefaults.standard.string(forKey: "cwd.\(machineID)"),
+                        recent: recent,
+                        sessions: model.sessionsByMachine[ref] ?? [],
+                        machine: ref,
+                        machineHome: machine?.home,
+                        dirsPath: dirs.path
+                    )
                 }
             }
             if !ls.contains(where: { $0.name == launcher }), !(unifiedModels && launcher.isEmpty) {

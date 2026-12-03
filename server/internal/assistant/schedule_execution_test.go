@@ -134,7 +134,7 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 	s := newServiceOn(t, f, st)
 	setTasks(s, Task{ID: "job", Title: "Before", Prompt: "Check files", Repeat: repeatInterval, EveryMinutes: 30, Enabled: true})
 	body := `{"title":"After","prompt":"Check files","repeat":"interval","every_minutes":30,"enabled":true,"model":"test-model","model_revision":0,"cwd":"/work/project"}`
-	st.failBatch = tasksKey
+	st.setFailBatch(tasksKey)
 	if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code == http.StatusOK {
 		t.Fatal("failed transaction was accepted")
 	}
@@ -143,7 +143,7 @@ func TestTaskExecutionSaveIsAtomicAndRevisionChecked(t *testing.T) {
 	if err != nil || task.Title != "Before" || task.Cwd != "" || task.ExecutionMachineID != "" || record.Revision != 0 {
 		t.Fatalf("partial save: %+v %+v %v", task, record, err)
 	}
-	st.failBatch = ""
+	st.setFailBatch("")
 	if r := request(s, "PUT", "/api/v1/assistant/tasks/job", body); r.Code != http.StatusOK {
 		t.Fatalf("save: %s", r.Body.String())
 	}

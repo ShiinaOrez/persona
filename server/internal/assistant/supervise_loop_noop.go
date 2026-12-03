@@ -132,6 +132,9 @@ func (s *Service) finishNativeLoopPark(ctx context.Context, t Todo, began time.T
 		park := cur.Supervision.parking()
 		return cur.DoneAt == nil && park != nil && park.At.Equal(held.At)
 	}, func(v *Supervision) bool {
+		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+			return false
+		}
 		v.Waits, v.State = nil, ""
 		if v.Round > 0 {
 			v.State = reviewRework

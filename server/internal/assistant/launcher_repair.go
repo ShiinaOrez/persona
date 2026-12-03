@@ -166,6 +166,9 @@ func (s *Service) startRepairAgent(ctx context.Context, broken Device, left []La
 	if err := s.applyModel(sctx, "agent.new", params); err != nil {
 		return err
 	}
+	if err := s.holdFamilyModel(sctx, am, params); err != nil { // never a bare "gemini" to the node (launcher_model_fit.go)
+		return err
+	}
 	var res struct {
 		Session proto.Session `json:"session"`
 	}

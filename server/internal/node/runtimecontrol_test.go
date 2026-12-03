@@ -628,3 +628,30 @@ func TestRuntimeLauncherCheckFailsOnACLIErrorLine(t *testing.T) {
 		t.Fatalf("an answer failed the check: %+v", result)
 	}
 }
+
+func TestRuntimeManualQuotaRefreshFlagIsForwarded(t *testing.T) {
+	n, _ := runtimeNode(t)
+	hello := paseoEngineHello()
+	hello["caps"].(map[string]any)["check"] = true
+	host := dialRuntime(t, n, hello)
+	enablePaseo(n)
+	var refresh bool
+	host.mu.Lock()
+	host.answer = func(_ string, raw json.RawMessage) (any, error) {
+		var p struct {
+			Refresh bool `json:"refresh_quota"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		refresh = p.Refresh
+		return proto.LauncherCheck{OK: true, Model: "opus", Answer: "ok"}, nil
+	}
+	host.mu.Unlock()
+	if _, err := nodeCall(t, n, "launchers.check", map[string]any{"name": "paseo-claude", "model": "opus", "refresh_quota": true}); err != nil {
+		t.Fatal(err)
+	}
+	if !refresh {
+		t.Fatal("explicit quota refresh was not forwarded to the runtime")
+	}
+}

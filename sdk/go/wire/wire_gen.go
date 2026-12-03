@@ -371,6 +371,7 @@ type Contributes struct {
 	DiskOffload         []DiskOffloadItem        `json:"disk_offload,omitempty"`
 	WebShells           []WebShellItem           `json:"web_shells,omitempty"`
 	CloudHosts          []CloudHostItem          `json:"cloud_hosts,omitempty"`
+	CodeIntelligence    []CodeIntelligenceItem   `json:"code_intelligence,omitempty"`
 	Messaging           []MessagingItem          `json:"messaging,omitempty"`
 	// Extra keys stay at this object's level on the wire; they cannot replace declared fields.
 	AdditionalProperties map[string]json.RawMessage `json:"-"`
@@ -382,7 +383,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -414,7 +415,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "messaging":
+		case "connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -716,6 +717,56 @@ type TextLookupItem struct {
 	// What the dictionary is called, in a few words.
 	Name string `json:"name,omitempty"`
 	// The languages it looks up. Only "en" is accepted for now; omitted means ["en"].
+	Languages []string `json:"languages,omitempty"`
+}
+
+// CodeIntelligenceContributionID: identifies one code_intelligence provider within its extension.
+type CodeIntelligenceContributionID string
+
+// String returns the ID as it is on the wire.
+func (v CodeIntelligenceContributionID) String() string { return string(v) }
+
+// CodeIntelCapability: A question a code_intelligence provider answers about a file the built-in file viewer shows:
+// definition, implementation, references, hover, symbols (the file's outline). workspace_symbols and call_hierarchy
+// are reserved: a manifest may name them, the manager does not ask for them yet.
+// A value this side does not know keeps its raw string and is not Valid.
+type CodeIntelCapability string
+
+const (
+	CodeIntelCapabilityDefinition       CodeIntelCapability = "definition"
+	CodeIntelCapabilityImplementation   CodeIntelCapability = "implementation"
+	CodeIntelCapabilityReferences       CodeIntelCapability = "references"
+	CodeIntelCapabilityHover            CodeIntelCapability = "hover"
+	CodeIntelCapabilitySymbols          CodeIntelCapability = "symbols"
+	CodeIntelCapabilityWorkspaceSymbols CodeIntelCapability = "workspace_symbols"
+	CodeIntelCapabilityCallHierarchy    CodeIntelCapability = "call_hierarchy"
+)
+
+// CodeIntelCapabilities are the values of CodeIntelCapability, in order.
+var CodeIntelCapabilities = []CodeIntelCapability{CodeIntelCapabilityDefinition, CodeIntelCapabilityImplementation, CodeIntelCapabilityReferences, CodeIntelCapabilityHover, CodeIntelCapabilitySymbols, CodeIntelCapabilityWorkspaceSymbols, CodeIntelCapabilityCallHierarchy}
+
+// Valid reports whether v is one of CodeIntelCapabilities.
+func (v CodeIntelCapability) Valid() bool {
+	switch v {
+	case CodeIntelCapabilityDefinition, CodeIntelCapabilityImplementation, CodeIntelCapabilityReferences, CodeIntelCapabilityHover, CodeIntelCapabilitySymbols, CodeIntelCapabilityWorkspaceSymbols, CodeIntelCapabilityCallHierarchy:
+		return true
+	}
+	return false
+}
+
+// CodeIntelligenceItem: A provider of code intelligence for the built-in file viewer (docs/extensions/extensions.md
+// "Code intelligence for the file viewer"): where a name is defined or implemented, where it is used, what it is, and
+// a file's outline, on a computer's files. The manager asks the program (code_intel.status, code_intel.definition,
+// code_intel.implementation, code_intel.references, code_intel.hover, code_intel.symbols;
+// code_intelligence.schema.json). Needs the program to speak the protocol.
+type CodeIntelligenceItem struct {
+	ID CodeIntelligenceContributionID `json:"id"`
+	// What the provider is called, in a few words.
+	Name string `json:"name,omitempty"`
+	// The questions it answers, each once.
+	Capabilities []CodeIntelCapability `json:"capabilities"`
+	// The language ids it knows (go, typescript, python, rust…), as the Language Server Protocol names them. Omitted
+	// says nothing.
 	Languages []string `json:"languages,omitempty"`
 }
 
@@ -4328,6 +4379,114 @@ type ConnectorStatus struct {
 	MissingScopes []string  `json:"missing_scopes,omitempty"`
 	LastSync      time.Time `json:"last_sync,omitzero"`
 	LastEvent     time.Time `json:"last_event,omitzero"`
+	// Latest observations of individual synchronization stages.
+	SyncHealth []SyncHealth `json:"sync_health,omitempty"`
+}
+
+// SyncState: synchronization outcome for one stage.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncState string
+
+const (
+	SyncStateHealthy        SyncState = "healthy"
+	SyncStatePartialFailure SyncState = "partial_failure"
+	SyncStateReconnect      SyncState = "reconnect"
+	SyncStateDisabled       SyncState = "disabled"
+	SyncStateDegraded       SyncState = "degraded"
+)
+
+// SyncStates are the values of SyncState, in order.
+var SyncStates = []SyncState{SyncStateHealthy, SyncStatePartialFailure, SyncStateReconnect, SyncStateDisabled, SyncStateDegraded}
+
+// Valid reports whether v is one of SyncStates.
+func (v SyncState) Valid() bool {
+	switch v {
+	case SyncStateHealthy, SyncStatePartialFailure, SyncStateReconnect, SyncStateDisabled, SyncStateDegraded:
+		return true
+	}
+	return false
+}
+
+// SyncStage: independently observed stage of a source's synchronization.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncStage string
+
+const (
+	SyncStageInboxAccounts    SyncStage = "inbox_accounts"
+	SyncStageInboxAccount     SyncStage = "inbox_account"
+	SyncStageInboxFolders     SyncStage = "inbox_folders"
+	SyncStageInboxSummaries   SyncStage = "inbox_summaries"
+	SyncStageInboxBody        SyncStage = "inbox_body"
+	SyncStageArchiveAccounts  SyncStage = "archive_accounts"
+	SyncStageArchiveAccount   SyncStage = "archive_account"
+	SyncStageArchiveFolders   SyncStage = "archive_folders"
+	SyncStageArchiveSummaries SyncStage = "archive_summaries"
+	SyncStageArchiveGap       SyncStage = "archive_gap"
+	SyncStageArchiveBody      SyncStage = "archive_body"
+	SyncStageFull             SyncStage = "full"
+	SyncStageIncremental      SyncStage = "incremental"
+	SyncStageSubscription     SyncStage = "subscription"
+)
+
+// SyncStages are the values of SyncStage, in order.
+var SyncStages = []SyncStage{SyncStageInboxAccounts, SyncStageInboxAccount, SyncStageInboxFolders, SyncStageInboxSummaries, SyncStageInboxBody, SyncStageArchiveAccounts, SyncStageArchiveAccount, SyncStageArchiveFolders, SyncStageArchiveSummaries, SyncStageArchiveGap, SyncStageArchiveBody, SyncStageFull, SyncStageIncremental, SyncStageSubscription}
+
+// Valid reports whether v is one of SyncStages.
+func (v SyncStage) Valid() bool {
+	switch v {
+	case SyncStageInboxAccounts, SyncStageInboxAccount, SyncStageInboxFolders, SyncStageInboxSummaries, SyncStageInboxBody, SyncStageArchiveAccounts, SyncStageArchiveAccount, SyncStageArchiveFolders, SyncStageArchiveSummaries, SyncStageArchiveGap, SyncStageArchiveBody, SyncStageFull, SyncStageIncremental, SyncStageSubscription:
+		return true
+	}
+	return false
+}
+
+// SyncReadCode: redacted reason for a synchronization outcome.
+// A value this side does not know keeps its raw string and is not Valid.
+type SyncReadCode string
+
+const (
+	SyncReadCodeFailed          SyncReadCode = "failed"
+	SyncReadCodeTimeout         SyncReadCode = "timeout"
+	SyncReadCodeRateLimited     SyncReadCode = "rate_limited"
+	SyncReadCodeLoginRefused    SyncReadCode = "login_refused"
+	SyncReadCodeBodyUnavailable SyncReadCode = "body_unavailable"
+)
+
+// SyncReadCodes are the values of SyncReadCode, in order.
+var SyncReadCodes = []SyncReadCode{SyncReadCodeFailed, SyncReadCodeTimeout, SyncReadCodeRateLimited, SyncReadCodeLoginRefused, SyncReadCodeBodyUnavailable}
+
+// Valid reports whether v is one of SyncReadCodes.
+func (v SyncReadCode) Valid() bool {
+	switch v {
+	case SyncReadCodeFailed, SyncReadCodeTimeout, SyncReadCodeRateLimited, SyncReadCodeLoginRefused, SyncReadCodeBodyUnavailable:
+		return true
+	}
+	return false
+}
+
+// SyncSubject: opaque account or binding identifier. It carries neither a display name nor an address.
+type SyncSubject string
+
+// String returns the ID as it is on the wire.
+func (v SyncSubject) String() string { return string(v) }
+
+// SyncHealth: latest synchronization outcome for one stage of a source or one of its accounts or bindings.
+type SyncHealth struct {
+	Subject       SyncSubject  `json:"subject,omitempty"`
+	Stage         SyncStage    `json:"stage"`
+	State         SyncState    `json:"state"`
+	Code          SyncReadCode `json:"code,omitempty"`
+	LastAttemptAt time.Time    `json:"last_attempt_at,omitzero"`
+	LastSuccessAt time.Time    `json:"last_success_at,omitzero"`
+	FailureSince  time.Time    `json:"failure_since,omitzero"`
+	// Consecutive blocking failures. A source can cap the count at its threshold.
+	Failures int `json:"failures,omitempty"`
+	// The stage has an active sustained outage or needs reconnection.
+	Sustained bool `json:"sustained,omitempty"`
+	// Latest P0 notification, if any.
+	LastP0At time.Time `json:"last_p0_at,omitzero"`
+	// Latest P1 notification, if any.
+	LastP1At time.Time `json:"last_p1_at,omitzero"`
 }
 
 // ConnectorTool: A read tool (tools.list) or a write (actions.list): its name starts with <connector id>_.
@@ -4825,11 +4984,12 @@ type ConnectorInboxThing struct {
 	// The connector's stable key of the thread.
 	Thread string `json:"thread"`
 	// One of the manifest's kinds.
-	Kind    string `json:"kind"`
-	Label   string `json:"label,omitempty"`
-	Title   string `json:"title,omitempty"`
-	Sender  string `json:"sender,omitempty"`
-	Preview string `json:"preview,omitempty"`
+	Kind         string                 `json:"kind"`
+	Label        string                 `json:"label,omitempty"`
+	Title        string                 `json:"title,omitempty"`
+	Sender       string                 `json:"sender,omitempty"`
+	PreviewMedia []ConnectorThreadMedia `json:"preview_media,omitempty"`
+	Preview      string                 `json:"preview,omitempty"`
 	// The thread as text, for triage, drafting and the AI twin.
 	Context string    `json:"context,omitempty"`
 	At      time.Time `json:"at,omitzero"`
@@ -9340,6 +9500,275 @@ type CloudError struct {
 	MachineID CloudMachineID `json:"machine_id,omitempty"`
 }
 
+// CodeIntelMachineID: A computer's id at the hub.
+type CodeIntelMachineID string
+
+// String returns the ID as it is on the wire.
+func (v CodeIntelMachineID) String() string { return string(v) }
+
+// CodeIntelSymbolKind: what a symbol is, in the provider's own word (function, method, struct, class, interface,
+// variable, constant, field…): a label to show and pick an icon by, not a closed set.
+// It is free text, not a closed set of values.
+type CodeIntelSymbolKind string
+
+// CodeIntelLanguageStatus: whether a language's server is there on the computer: ok, missing (its program is not
+// installed: binary names it) or disabled (the user switched it off).
+// A value this side does not know keeps its raw string and is not Valid.
+type CodeIntelLanguageStatus string
+
+const (
+	CodeIntelLanguageStatusOk       CodeIntelLanguageStatus = "ok"
+	CodeIntelLanguageStatusMissing  CodeIntelLanguageStatus = "missing"
+	CodeIntelLanguageStatusDisabled CodeIntelLanguageStatus = "disabled"
+)
+
+// CodeIntelLanguageStatuses are the values of CodeIntelLanguageStatus, in order.
+var CodeIntelLanguageStatuses = []CodeIntelLanguageStatus{CodeIntelLanguageStatusOk, CodeIntelLanguageStatusMissing, CodeIntelLanguageStatusDisabled}
+
+// Valid reports whether v is one of CodeIntelLanguageStatuses.
+func (v CodeIntelLanguageStatus) Valid() bool {
+	switch v {
+	case CodeIntelLanguageStatusOk, CodeIntelLanguageStatusMissing, CodeIntelLanguageStatusDisabled:
+		return true
+	}
+	return false
+}
+
+// CodeIntelErrorCode: why a provider did not answer, as its program returns it in the error's code: invalid (the
+// question is malformed, or a file outside every repository came without repo), not_found (no such file), forbidden
+// (the provider does not read this path: outside the repositories it was set up with, or a secret), unsupported (no
+// language it knows has this file), stale (the file changed since the viewer read it: data is CodeIntelStaleData),
+// machine_offline (the computer is not connected), unavailable (anything else that may pass).
+// A value this side does not know keeps its raw string and is not Valid.
+type CodeIntelErrorCode string
+
+const (
+	CodeIntelErrorCodeInvalid        CodeIntelErrorCode = "invalid"
+	CodeIntelErrorCodeNotFound       CodeIntelErrorCode = "not_found"
+	CodeIntelErrorCodeForbidden      CodeIntelErrorCode = "forbidden"
+	CodeIntelErrorCodeUnsupported    CodeIntelErrorCode = "unsupported"
+	CodeIntelErrorCodeStale          CodeIntelErrorCode = "stale"
+	CodeIntelErrorCodeMachineOffline CodeIntelErrorCode = "machine_offline"
+	CodeIntelErrorCodeUnavailable    CodeIntelErrorCode = "unavailable"
+)
+
+// CodeIntelErrorCodes are the values of CodeIntelErrorCode, in order.
+var CodeIntelErrorCodes = []CodeIntelErrorCode{CodeIntelErrorCodeInvalid, CodeIntelErrorCodeNotFound, CodeIntelErrorCodeForbidden, CodeIntelErrorCodeUnsupported, CodeIntelErrorCodeStale, CodeIntelErrorCodeMachineOffline, CodeIntelErrorCodeUnavailable}
+
+// Valid reports whether v is one of CodeIntelErrorCodes.
+func (v CodeIntelErrorCode) Valid() bool {
+	switch v {
+	case CodeIntelErrorCodeInvalid, CodeIntelErrorCodeNotFound, CodeIntelErrorCodeForbidden, CodeIntelErrorCodeUnsupported, CodeIntelErrorCodeStale, CodeIntelErrorCodeMachineOffline, CodeIntelErrorCodeUnavailable:
+		return true
+	}
+	return false
+}
+
+// CodeIntelStaleData: A stale error's data: the file's revision now, for the viewer to read it again.
+type CodeIntelStaleData struct {
+	Revision string `json:"revision"`
+}
+
+// CodeIntelLanguage: one language a provider knows on a computer, and whether its server is there.
+type CodeIntelLanguage struct {
+	Lang   string                  `json:"lang"`
+	Status CodeIntelLanguageStatus `json:"status"`
+	// The server program it runs, or would run once installed.
+	Binary string `json:"binary,omitempty"`
+}
+
+// CodeIntelStatusParams: code_intel.status's parameters: whether the provider works on this computer.
+type CodeIntelStatusParams struct {
+	Contribution CodeIntelligenceContributionID `json:"contribution"`
+	Machine      CodeIntelMachineID             `json:"machine"`
+	UILang       string                         `json:"ui_lang,omitempty"`
+}
+
+// CodeIntelStatusResult: code_intel.status's answer: available false says the provider does not work on this computer
+// now; languages are the ones it knows there, roots the folders it reads.
+type CodeIntelStatusResult struct {
+	Available bool                `json:"available"`
+	Languages []CodeIntelLanguage `json:"languages,omitempty"`
+	Roots     []string            `json:"roots,omitempty"`
+}
+
+// CodeIntelPositionParams: the parameters of code_intel.definition, implementation, references and hover: a place in
+// a file. path is absolute; repo is the repository it belongs to when the provider cannot tell from path (a file of a
+// toolchain reached by an earlier answer: send that answer's repo back); revision the viewer's FileContent.revision.
+type CodeIntelPositionParams struct {
+	Contribution CodeIntelligenceContributionID `json:"contribution"`
+	Machine      CodeIntelMachineID             `json:"machine"`
+	Path         string                         `json:"path"`
+	Repo         string                         `json:"repo,omitempty"`
+	Line         int                            `json:"line"`
+	Col          int                            `json:"col"`
+	Revision     string                         `json:"revision,omitempty"`
+	UILang       string                         `json:"ui_lang,omitempty"`
+}
+
+// CodeIntelFileParams: code_intel.symbols's parameters: a whole file, with repo and revision as in
+// CodeIntelPositionParams.
+type CodeIntelFileParams struct {
+	Contribution CodeIntelligenceContributionID `json:"contribution"`
+	Machine      CodeIntelMachineID             `json:"machine"`
+	Path         string                         `json:"path"`
+	Repo         string                         `json:"repo,omitempty"`
+	Revision     string                         `json:"revision,omitempty"`
+	UILang       string                         `json:"ui_lang,omitempty"`
+}
+
+// CodeIntelLocation: A place an answer points at: path absolute; repo the repository it is in (empty outside every
+// repository, such as a toolchain's sources); rel the path within repo; preview the line's text, at most 300
+// characters.
+type CodeIntelLocation struct {
+	Path    string `json:"path"`
+	Repo    string `json:"repo,omitempty"`
+	Rel     string `json:"rel,omitempty"`
+	Line    int    `json:"line"`
+	Col     int    `json:"col"`
+	Preview string `json:"preview,omitempty"`
+}
+
+// CodeIntelLocationsResult: the answer of code_intel.definition, implementation and references: at most 200 places;
+// word the name asked about; no_server the language whose server is not installed (not an error: the viewer offers to
+// install it); warming true when the language's server just started and may not know the answer yet (the viewer asks
+// once more a moment later).
+type CodeIntelLocationsResult struct {
+	Locations []CodeIntelLocation `json:"locations"`
+	Word      string              `json:"word,omitempty"`
+	NoServer  string              `json:"no_server,omitempty"`
+	Warming   bool                `json:"warming,omitempty"`
+}
+
+// CodeIntelHoverResult: code_intel.hover's answer: text says what the name is (at most 16 000 characters), Markdown
+// when markdown is true; word, no_server and warming as in CodeIntelLocationsResult. An empty text says nothing is
+// known.
+type CodeIntelHoverResult struct {
+	Text     string `json:"text"`
+	Markdown bool   `json:"markdown,omitempty"`
+	Word     string `json:"word,omitempty"`
+	NoServer string `json:"no_server,omitempty"`
+	Warming  bool   `json:"warming,omitempty"`
+}
+
+// CodeIntelSymbol: one entry of a file's outline: depth 0 is top level, 1 inside it and so on; container the
+// enclosing symbol's name.
+type CodeIntelSymbol struct {
+	Name      string              `json:"name"`
+	Kind      CodeIntelSymbolKind `json:"kind"`
+	Detail    string              `json:"detail,omitempty"`
+	Container string              `json:"container,omitempty"`
+	Line      int                 `json:"line"`
+	Col       int                 `json:"col"`
+	Depth     int                 `json:"depth"`
+}
+
+// CodeIntelSymbolsResult: code_intel.symbols's answer: at most 500 symbols in the file's order; no_server and warming
+// as in CodeIntelLocationsResult.
+type CodeIntelSymbolsResult struct {
+	Symbols  []CodeIntelSymbol `json:"symbols"`
+	NoServer string            `json:"no_server,omitempty"`
+	Warming  bool              `json:"warming,omitempty"`
+}
+
+// CodeIntelUnavailableReason: why GET /api/v1/machines/{mid}/code-intel/status answered available false: no_provider
+// (no code_intelligence provider is on), not_on_machine (the provider's program does not run on this computer),
+// offline (the computer is not connected), failed (the provider did not answer).
+// A value this side does not know keeps its raw string and is not Valid.
+type CodeIntelUnavailableReason string
+
+const (
+	CodeIntelUnavailableReasonNoProvider   CodeIntelUnavailableReason = "no_provider"
+	CodeIntelUnavailableReasonNotOnMachine CodeIntelUnavailableReason = "not_on_machine"
+	CodeIntelUnavailableReasonOffline      CodeIntelUnavailableReason = "offline"
+	CodeIntelUnavailableReasonFailed       CodeIntelUnavailableReason = "failed"
+)
+
+// CodeIntelUnavailableReasons are the values of CodeIntelUnavailableReason, in order.
+var CodeIntelUnavailableReasons = []CodeIntelUnavailableReason{CodeIntelUnavailableReasonNoProvider, CodeIntelUnavailableReasonNotOnMachine, CodeIntelUnavailableReasonOffline, CodeIntelUnavailableReasonFailed}
+
+// Valid reports whether v is one of CodeIntelUnavailableReasons.
+func (v CodeIntelUnavailableReason) Valid() bool {
+	switch v {
+	case CodeIntelUnavailableReasonNoProvider, CodeIntelUnavailableReasonNotOnMachine, CodeIntelUnavailableReasonOffline, CodeIntelUnavailableReasonFailed:
+		return true
+	}
+	return false
+}
+
+// CodeIntelState: what GET /api/v1/machines/{mid}/code-intel/status answers, always with 200: whether the file viewer
+// offers code intelligence for this computer's files, from which provider, what it answers (capabilities), the
+// languages it knows there and the folders it reads. available false carries reason.
+type CodeIntelState struct {
+	Available    bool                           `json:"available"`
+	Reason       CodeIntelUnavailableReason     `json:"reason,omitempty"`
+	Extension    string                         `json:"extension,omitempty"`
+	Contribution CodeIntelligenceContributionID `json:"contribution,omitempty"`
+	Name         string                         `json:"name,omitempty"`
+	Capabilities []CodeIntelCapability          `json:"capabilities,omitempty"`
+	Languages    []CodeIntelLanguage            `json:"languages,omitempty"`
+	Roots        []string                       `json:"roots,omitempty"`
+}
+
+// CodeIntelQuery: the body of POST /api/v1/machines/{mid}/code-intel/definition, implementation, references and
+// hover: a place in a file, as in CodeIntelPositionParams.
+type CodeIntelQuery struct {
+	Path     string `json:"path"`
+	Repo     string `json:"repo,omitempty"`
+	Line     int    `json:"line"`
+	Col      int    `json:"col"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// CodeIntelFileQuery: the body of POST /api/v1/machines/{mid}/code-intel/symbols: a whole file, as in
+// CodeIntelFileParams.
+type CodeIntelFileQuery struct {
+	Path     string `json:"path"`
+	Repo     string `json:"repo,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+// CodeIntelRouteErrorCode: the code of a code-intel route's error: invalid (400), code_intel_unavailable (404: no
+// provider is on or ready), code_intel_not_on_machine (404), code_intel_machine_offline (409), code_intel_forbidden
+// (403: the provider does not read this path; the viewer quietly offers nothing), code_intel_not_found (404),
+// code_intel_unsupported (422), code_intel_stale (409: revision is the file's now), code_intel_timeout (504),
+// code_intel_failed (502).
+// A value this side does not know keeps its raw string and is not Valid.
+type CodeIntelRouteErrorCode string
+
+const (
+	CodeIntelRouteErrorCodeInvalid                 CodeIntelRouteErrorCode = "invalid"
+	CodeIntelRouteErrorCodeCodeIntelUnavailable    CodeIntelRouteErrorCode = "code_intel_unavailable"
+	CodeIntelRouteErrorCodeCodeIntelNotOnMachine   CodeIntelRouteErrorCode = "code_intel_not_on_machine"
+	CodeIntelRouteErrorCodeCodeIntelMachineOffline CodeIntelRouteErrorCode = "code_intel_machine_offline"
+	CodeIntelRouteErrorCodeCodeIntelForbidden      CodeIntelRouteErrorCode = "code_intel_forbidden"
+	CodeIntelRouteErrorCodeCodeIntelNotFound       CodeIntelRouteErrorCode = "code_intel_not_found"
+	CodeIntelRouteErrorCodeCodeIntelUnsupported    CodeIntelRouteErrorCode = "code_intel_unsupported"
+	CodeIntelRouteErrorCodeCodeIntelStale          CodeIntelRouteErrorCode = "code_intel_stale"
+	CodeIntelRouteErrorCodeCodeIntelTimeout        CodeIntelRouteErrorCode = "code_intel_timeout"
+	CodeIntelRouteErrorCodeCodeIntelFailed         CodeIntelRouteErrorCode = "code_intel_failed"
+)
+
+// CodeIntelRouteErrorCodes are the values of CodeIntelRouteErrorCode, in order.
+var CodeIntelRouteErrorCodes = []CodeIntelRouteErrorCode{CodeIntelRouteErrorCodeInvalid, CodeIntelRouteErrorCodeCodeIntelUnavailable, CodeIntelRouteErrorCodeCodeIntelNotOnMachine, CodeIntelRouteErrorCodeCodeIntelMachineOffline, CodeIntelRouteErrorCodeCodeIntelForbidden, CodeIntelRouteErrorCodeCodeIntelNotFound, CodeIntelRouteErrorCodeCodeIntelUnsupported, CodeIntelRouteErrorCodeCodeIntelStale, CodeIntelRouteErrorCodeCodeIntelTimeout, CodeIntelRouteErrorCodeCodeIntelFailed}
+
+// Valid reports whether v is one of CodeIntelRouteErrorCodes.
+func (v CodeIntelRouteErrorCode) Valid() bool {
+	switch v {
+	case CodeIntelRouteErrorCodeInvalid, CodeIntelRouteErrorCodeCodeIntelUnavailable, CodeIntelRouteErrorCodeCodeIntelNotOnMachine, CodeIntelRouteErrorCodeCodeIntelMachineOffline, CodeIntelRouteErrorCodeCodeIntelForbidden, CodeIntelRouteErrorCodeCodeIntelNotFound, CodeIntelRouteErrorCodeCodeIntelUnsupported, CodeIntelRouteErrorCodeCodeIntelStale, CodeIntelRouteErrorCodeCodeIntelTimeout, CodeIntelRouteErrorCodeCodeIntelFailed:
+		return true
+	}
+	return false
+}
+
+// CodeIntelError: A code-intel route's error body: message is one line for people, code what the app acts on,
+// revision the file's current revision with code_intel_stale.
+type CodeIntelError struct {
+	Message  string                  `json:"message"`
+	Code     CodeIntelRouteErrorCode `json:"code"`
+	Revision string                  `json:"revision,omitempty"`
+}
+
 type RoutineFactsParams struct {
 	Contribution RoutineContributionID `json:"contribution"`
 	// Calendar date in the routine's time zone.
@@ -9985,6 +10414,7 @@ var newDef = map[string]func() any{
 	"SecretProviderItem":             func() any { return new(SecretProviderItem) },
 	"RepositoryProviderItem":         func() any { return new(RepositoryProviderItem) },
 	"TextLookupItem":                 func() any { return new(TextLookupItem) },
+	"CodeIntelligenceItem":           func() any { return new(CodeIntelligenceItem) },
 	"DiskOffloadItem":                func() any { return new(DiskOffloadItem) },
 	"CloudHostItem":                  func() any { return new(CloudHostItem) },
 	"CloudCustomAction":              func() any { return new(CloudCustomAction) },
@@ -10220,6 +10650,7 @@ var newDef = map[string]func() any{
 	"ConnectorManifest":              func() any { return new(ConnectorManifest) },
 	"ConnectorParams":                func() any { return new(ConnectorParams) },
 	"ConnectorStatus":                func() any { return new(ConnectorStatus) },
+	"SyncHealth":                     func() any { return new(SyncHealth) },
 	"ConnectorTool":                  func() any { return new(ConnectorTool) },
 	"ConnectorTools":                 func() any { return new(ConnectorTools) },
 	"ConnectorCallParams":            func() any { return new(ConnectorCallParams) },
@@ -10574,6 +11005,21 @@ var newDef = map[string]func() any{
 	"CloudAuditEntry":                func() any { return new(CloudAuditEntry) },
 	"CloudAudit":                     func() any { return new(CloudAudit) },
 	"CloudError":                     func() any { return new(CloudError) },
+	"CodeIntelStaleData":             func() any { return new(CodeIntelStaleData) },
+	"CodeIntelLanguage":              func() any { return new(CodeIntelLanguage) },
+	"CodeIntelStatusParams":          func() any { return new(CodeIntelStatusParams) },
+	"CodeIntelStatusResult":          func() any { return new(CodeIntelStatusResult) },
+	"CodeIntelPositionParams":        func() any { return new(CodeIntelPositionParams) },
+	"CodeIntelFileParams":            func() any { return new(CodeIntelFileParams) },
+	"CodeIntelLocation":              func() any { return new(CodeIntelLocation) },
+	"CodeIntelLocationsResult":       func() any { return new(CodeIntelLocationsResult) },
+	"CodeIntelHoverResult":           func() any { return new(CodeIntelHoverResult) },
+	"CodeIntelSymbol":                func() any { return new(CodeIntelSymbol) },
+	"CodeIntelSymbolsResult":         func() any { return new(CodeIntelSymbolsResult) },
+	"CodeIntelState":                 func() any { return new(CodeIntelState) },
+	"CodeIntelQuery":                 func() any { return new(CodeIntelQuery) },
+	"CodeIntelFileQuery":             func() any { return new(CodeIntelFileQuery) },
+	"CodeIntelError":                 func() any { return new(CodeIntelError) },
 	"RoutineFactsParams":             func() any { return new(RoutineFactsParams) },
 	"RoutineReportSection":           func() any { return new(RoutineReportSection) },
 	"RoutineFactsResult":             func() any { return new(RoutineFactsResult) },
@@ -10710,5 +11156,11 @@ var Calls = map[string]Call{
 	"cloud.instance":                  {Name: "cloud.instance", From: "hub", Params: "CloudInstanceParams", Result: "CloudInstance"},
 	"cloud.action":                    {Name: "cloud.action", From: "hub", Params: "CloudActionParams", Result: "CloudActionResult"},
 	"cloud.snapshots":                 {Name: "cloud.snapshots", From: "hub", Params: "CloudSnapshotsParams", Result: "CloudSnapshotList"},
+	"code_intel.status":               {Name: "code_intel.status", From: "hub", Params: "CodeIntelStatusParams", Result: "CodeIntelStatusResult"},
+	"code_intel.definition":           {Name: "code_intel.definition", From: "hub", Params: "CodeIntelPositionParams", Result: "CodeIntelLocationsResult"},
+	"code_intel.implementation":       {Name: "code_intel.implementation", From: "hub", Params: "CodeIntelPositionParams", Result: "CodeIntelLocationsResult"},
+	"code_intel.references":           {Name: "code_intel.references", From: "hub", Params: "CodeIntelPositionParams", Result: "CodeIntelLocationsResult"},
+	"code_intel.hover":                {Name: "code_intel.hover", From: "hub", Params: "CodeIntelPositionParams", Result: "CodeIntelHoverResult"},
+	"code_intel.symbols":              {Name: "code_intel.symbols", From: "hub", Params: "CodeIntelFileParams", Result: "CodeIntelSymbolsResult"},
 	"routine_facts.collect":           {Name: "routine_facts.collect", From: "hub", Params: "RoutineFactsParams", Result: "RoutineFactsResult"},
 }

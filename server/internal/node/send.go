@@ -21,24 +21,47 @@ func a2aBusy() error {
 	return refusal("a2a_session_busy", "A2A delivery is waiting for a live, idle session", nil)
 }
 
-func (n *Node) a2aIdleSession(ctx context.Context, id string, wake, refresh bool) bool {
+func (n *Node) a2aSessionReady(ctx context.Context, id string, wake, refresh bool) error {
 	for _, sess := range n.sessionList(ctx, refresh) {
 		if sess.SessionID != id || sess.Archived || sess.Starting || len(sess.Queued) != 0 {
 			continue
 		}
 		if sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone {
-			return true
+			return nil
+		}
+		if !wake || sess.Status != proto.StatusOffline {
+			return a2aBusy()
 		}
 		caps := sess.Capabilities
-		return wake && sess.Status == proto.StatusOffline && sess.SourceKind == proto.SourceRuntime && caps != nil &&
-			caps.Send && caps.A2AWakeOnSend && (caps.StopCause == "" || caps.StopCause == proto.StopIdle || caps.StopCause == proto.StopRestart)
+		if n.isAssistantSession(id) {
+			if caps != nil && !caps.Send {
+				return a2aBusy()
+			}
+			cause := n.stopCause(id)
+			if caps != nil && caps.StopCause != "" {
+				cause = caps.StopCause
+			}
+			if cause != "" && cause != proto.StopIdle && cause != proto.StopRestart {
+				return n.stoppedRefusal(id)
+			}
+			return nil
+		}
+		if sess.SourceKind == proto.SourceRuntime && caps != nil &&
+			caps.Send && caps.A2AWakeOnSend && (caps.StopCause == "" || caps.StopCause == proto.StopIdle || caps.StopCause == proto.StopRestart) {
+			return nil
+		}
+		return a2aBusy()
 	}
-	return false
+	return a2aBusy()
+}
+
+func (n *Node) a2aIdleSession(ctx context.Context, id string, wake, refresh bool) bool {
+	return n.a2aSessionReady(ctx, id, wake, refresh) == nil
 }
 
 func (n *Node) a2aSendReady(ctx context.Context, id string) error {
-	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a && !n.a2aIdleSession(ctx, id, wake, false) {
-		return a2aBusy()
+	if wake, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
+		return n.a2aSessionReady(ctx, id, wake, false)
 	}
 	return nil
 }
@@ -233,6 +256,10 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		// A session of the desktop app's sidebar that nothing runs: the app opens it, and the message goes to its inbox,
 		// not to a claude --resume of ours (claudedesktop_open.go).
 		if handled, err := n.sendThroughDesktopApp(ctx, id, text, images); handled {
+			return err
+		}
+		ctx, err = n.forkTerminal(ctx, id)
+		if err != nil {
 			return err
 		}
 		// A session continuing in a runtime is taken over there (runtimecontrol.go).

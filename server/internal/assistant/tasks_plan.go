@@ -48,6 +48,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			raw, _ := json.Marshal(map[string]any{"warnings": schedulerWarnings})
 			result += "\n" + string(raw)
 		}
+		if returnErr != nil && scope == nil {
+			s.noteRoundOverlap(ctx, machine, sessionID, returnErr)
+		}
 	}()
 	wait, err := agentWaitDuration(args)
 	if err != nil {
@@ -142,7 +145,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		t.StartPermission = ""
 		t.RetryFromAgent, t.RetryFromAllowAll = "", false // a new plan cannot import another retry's provenance
 		t.normalizeReadonlyPermission(readonlyModeOf(s.settings(ctx)))
-		t.TodoID, t.Error, t.ErrorCode, t.ErrorArgs, t.RetryWith = "", "", "", nil, nil
+		t.TodoID, t.StartOpID, t.Error, t.ErrorCode, t.ErrorArgs, t.RetryWith = "", "", "", "", nil, nil
 		t.CoveredBy, t.Skipped = nil, false
 		t.HandoffID, t.HandoffOperationID, t.handoffLauncherSwitch = "", "", false
 		t.WorkspaceResolved, t.ReservedTodoID, t.WorkspaceInferred = nil, "", false

@@ -65,7 +65,7 @@ func (s *Service) triageTurnModel(ctx context.Context, v *workView, machine stri
 	in := prompts.AgentTriageInput{
 		Now: time.Now().In(s.location(ctx)).Format("2006-01-02 15:04 Mon"), Agent: agentLabel(c), Machine: name,
 		Cwd: c.Cwd, Ask: clipMiddleRunes(ask, 500), Reply: clipMiddleRunes(reply, 1500), Others: others,
-		Project: strings.Join(first(s.projectsFor(ctx, machine, c.Cwd), 3), "、"),
+		Project: strings.Join(first(s.projectsFor(ctx, machine, c.SessionID, c.Cwd), 3), "、"),
 	}
 	s.work.mu.Lock()
 	if a, ok := s.work.approved[[2]string{machine, c.SessionID}]; ok {
@@ -140,15 +140,15 @@ func triageAnswered(records []db.InteractionRecord) []prompts.AgentAnswerItem {
 	return answered
 }
 
-// projectsFor are the names of the knowledge base's projects whose directories hold cwd on machine (none when it
-// cannot say): the assistant's own knowledge base (kb.go).
-func (s *Service) projectsFor(ctx context.Context, machine, cwd string) []string {
+// projectsFor are the names of the knowledge base's projects the session on machine works for: the ones it was placed
+// in, else those whose directories hold cwd (none when it cannot say): the assistant's own knowledge base (kb.go).
+func (s *Service) projectsFor(ctx context.Context, machine, session, cwd string) []string {
 	e, err := s.kbGet(ctx)
 	if err != nil || e == nil {
 		return nil
 	}
 	var names []string
-	for _, p := range e.ProjectsForDir(machine, cwd) {
+	for _, p := range e.ProjectsForAgent(machine, session, cwd) {
 		names = append(names, p.Name)
 	}
 	return names

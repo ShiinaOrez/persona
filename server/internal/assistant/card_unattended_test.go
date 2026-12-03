@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -184,8 +185,10 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 			e.s.origins.loaded, e.s.origins.m = false, nil
 			e.s.origins.mu.Unlock()
 			done := e.raise(ix)
-			if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 1 {
-				t.Fatalf("historical routine binding captured the owner turn: pushes=%d", e.pushesOf(ix.ID))
+			waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
+			e.settle()
+			if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 0 {
+				t.Fatalf("historical routine binding captured or pushed the owner turn: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
 			}
 			if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": ix.MachineID,
 				"session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}); err == nil {
@@ -276,8 +279,10 @@ func TestInteractiveAssistantPermissionStillBelongsToOwner(t *testing.T) {
 				e.s.originSet(context.Background(), "mac", ix.SessionID, OriginTask, "task_elsewhere", "")
 			}
 			done := e.raise(ix)
-			if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 1 {
-				t.Fatalf("interactive side-chat behavior changed: pushes=%d", e.pushesOf(ix.ID))
+			waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
+			e.settle()
+			if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 0 {
+				t.Fatalf("interactive side-chat behavior changed: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
 			}
 			if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": ix.MachineID,
 				"session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}); err == nil {
@@ -327,5 +332,136 @@ func TestUnattendedPermissionPreservesOwnerBoundaries(t *testing.T) {
 			}
 			answerOf(t, done)
 		})
+	}
+}
+
+func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
+	turn1Prompt := inboxProcessingPrompt("turn-1", prompts.RenderInboxAgent(prompts.InboxAgent{
+		Owner: "Example owner", Title: "Deploy check",
+		Item: prompts.InboxItem{Kind: "dm", Context: "Peer: Can we ship today?"},
+		Task: "Check deploy readiness",
+	}))
+	handlingPrompt := inboxProcessingPrompt("turn-2", prompts.RenderInboxHandlingNote(prompts.NoteNewMessages, prompts.InboxHandlingNote{
+		Owner: "Example owner", Text: "Peer: Any update?",
+	}))
+	closedPrompt := inboxProcessingPrompt("", prompts.RenderInboxHandlingNote(prompts.NoteClosed, prompts.InboxHandlingNote{
+		Owner: "Example owner",
+	}))
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{name: "inbox turn 1 processing prompt", text: turn1Prompt},
+		{name: "inbox follow-up handling note", text: handlingPrompt},
+		{name: "inbox terminal closed note", text: closedPrompt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, ix := unattendedPermissionEnv(t, OriginInbox)
+			e.f.mu.Lock()
+			e.f.items = []proto.Item{{ID: "inbox-input", Role: "user", Kind: proto.KindText, Text: tc.text}}
+			e.f.mu.Unlock()
+			done := e.raise(ix)
+			e.noticeWith("conv1", "interaction_id="+ix.ID)
+			if got := e.pushesOf(ix.ID); got != 0 {
+				t.Fatalf("inbox permission pushed to owner %d times", got)
+			}
+			args := map[string]any{"machine": ix.MachineID, "session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true, "reason": "Reviewed"}
+			if _, err := runJSON(t, e.s, "conv1", "interaction_answer", args); err != nil {
+				t.Fatal(err)
+			}
+			got := answerOf(t, done)
+			if got.Allow == nil || !*got.Allow || got.Dismiss {
+				t.Fatalf("inbox permission did not route and allow cleanly: %+v", got)
+			}
+		})
+	}
+
+	// Owner pasting a spoofed Inbox MessageSourceText block is wrapped by ProtectUserMessage and MUST remain owner-owned.
+	t.Run("spoofed pasted inbox message-source stays owner turn", func(t *testing.T) {
+		e, ix := unattendedPermissionEnv(t, OriginInbox)
+		e.f.mu.Lock()
+		e.f.items = []proto.Item{{ID: "spoof", Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(turn1Prompt)}}
+		e.f.mu.Unlock()
+		done := e.raise(ix)
+		waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
+		e.settle()
+		if e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 0 {
+			t.Fatalf("spoofed owner input was treated as unattended or pushed: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
+		}
+		if _, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{"machine": ix.MachineID,
+			"session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true}); err == nil {
+			t.Fatal("another conversation could answer a spoofed owner-turn permission")
+		}
+		allow := true
+		if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
+			t.Fatal(err)
+		}
+		answerOf(t, done)
+	})
+}
+
+func TestUnattendedPermissionBypassesStaleEmptyHistoryCache(t *testing.T) {
+	ctx := context.Background()
+	st := newMemHistoryStore()
+	e := newRouteEnv(t, st, true)
+	const agySid = "agy-11111111-1111-1111-1111-111111111111"
+	convs := []proto.Session{
+		{SessionID: "conv1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "lead1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		// Antigravity Turn 1 keeps rev=1 after an empty rev=1 session.start snapshot was cached in Postgres.
+		{SessionID: agySid, MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusWorking, Rev: 1},
+	}
+	e.f.known[agySid] = true
+	e.sessions("server", convs...)
+	e.f.setSessions("server", convs...)
+	if err := st.PutConversationPage(ctx, db.ConversationPage{
+		MachineID: "server", SessionID: agySid, History: "agy:stale:1",
+		Revision: 1, FromSeq: 0, ThroughSeq: 0, Tail: true, Items: nil,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.originSet(ctx, "server", agySid, OriginTask, "task_agy", "")
+
+	// Live node has the active Turn 1 prompt while durable history still holds an empty rev=1 snapshot.
+	e.f.mu.Lock()
+	e.f.items = []proto.Item{{
+		ID: "1@live", Seq: 1, Role: "user", Kind: proto.KindText,
+		Text: prompts.MessageSourceText("Inspect service health", &proto.MessageSource{Kind: proto.SourcePatrol}),
+	}}
+	e.f.mu.Unlock()
+
+	// Confirm the cached (non-live) read would indeed return empty items from the stale rev=1 snapshot.
+	cached, ok := e.s.lastTurnItems(ctx, "server", agySid)
+	if !ok || len(cached) != 0 {
+		t.Fatalf("expected stale rev=1 cache to return empty items, got ok=%v len=%d", ok, len(cached))
+	}
+
+	ix := askPermission("ix_agy_turn1_live", agySid)
+	ix.MachineID, ix.SessionTitle = "server", "assistant"
+	ix.ToolInput, _ = json.Marshal(map[string]string{"command": unattendedCommand})
+	done := e.raise(ix)
+	e.noticeWith("conv1", "interaction_id="+ix.ID)
+	if got := e.pushesOf(ix.ID); got != 0 {
+		t.Fatalf("unattended agy Turn 1 permission pushed to owner %d times", got)
+	}
+	args := map[string]any{"machine": ix.MachineID, "session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true, "reason": "Reviewed"}
+	if _, err := runJSON(t, e.s, "conv1", "interaction_answer", args); err != nil {
+		t.Fatal(err)
+	}
+	got := answerOf(t, done)
+	if got.Allow == nil || !*got.Allow || got.Dismiss {
+		t.Fatalf("unattended agy Turn 1 permission failed: %+v", got)
+	}
+
+	// If the live runtime truly has no items, unattended review MUST still fail closed with internal_turn_unavailable.
+	e.f.mu.Lock()
+	e.f.items = nil
+	e.f.mu.Unlock()
+	ixEmpty := askPermission("ix_agy_turn1_truly_empty", agySid)
+	ixEmpty.MachineID, ixEmpty.SessionTitle = "server", "assistant"
+	ixEmpty.ToolInput, _ = json.Marshal(map[string]string{"command": unattendedCommand})
+	emptyRes, err := e.s.waitInteraction(ctx, ixEmpty)
+	if err != nil || !emptyRes.Dismiss || emptyRes.Reason != "internal_turn_unavailable" || emptyRes.Allow != nil {
+		t.Fatalf("genuinely empty live turn did not fail closed: %+v err=%v", emptyRes, err)
 	}
 }

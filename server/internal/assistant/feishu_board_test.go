@@ -111,9 +111,12 @@ func (e *boardEnv) tasks(cmd string) {
 	e.t.Helper()
 	e.s.larkModule().ForgetStatus()
 	before := len(sendOnces(e.f))
-	e.lastCmd = nextMessageID("om_cmd")
+	cmdID := nextMessageID("om_cmd")
+	e.mu.Lock()
+	e.lastCmd = cmdID
+	e.mu.Unlock()
 	// With the bot's status as the env answers it (e.features): read first, as for any message, so the pairing is kept.
-	feishuSay(e.t, e.s, e.f, nil, p2pText(e.lastCmd, cmd, "", ""), "")
+	feishuSay(e.t, e.s, e.f, nil, p2pText(cmdID, cmd, "", ""), "")
 	if sent := len(sendOnces(e.f)) - before; sent != 0 { // handled: nothing sent on into a conversation
 		e.t.Fatalf("%q went on into a conversation", cmd)
 	}
@@ -814,7 +817,10 @@ func TestBoardOffTasksIsTheSnapshotByteForByte(t *testing.T) {
 	}
 	for i, oc := range want {
 		got := e.posts[i]
-		if got["card"] != oc.card.JSON() || got["fallback"] != oc.fallback || got["reply_to"] != e.lastCmd {
+		e.mu.Lock()
+		lastCmd := e.lastCmd
+		e.mu.Unlock()
+		if got["card"] != oc.card.JSON() || got["fallback"] != oc.fallback || got["reply_to"] != lastCmd {
 			t.Fatalf("post %d differs from the snapshot:\n%v\nwant card %s", i, got, oc.card.JSON())
 		}
 		for k := range got {

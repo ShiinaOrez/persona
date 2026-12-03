@@ -2,7 +2,9 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -144,8 +146,8 @@ func stuckLater(a, b time.Time) time.Time {
 }
 
 // stuckOf says whether supervised to-do t is stuck now, and how. agents are its listed sessions (taskAgentsIn),
-// starting that a start of its Agent is queued or on its way, progressAt the latest real progress the hub saw of its
-// Agents (supervise_progress.go). Pure: the watch and the tests share it.
+// starting means a start of its Agent is queued or on its way. progressAt is the latest dispatch or real Agent
+// progress. The watch calls this for open to-dos with a dispatch or an Agent, and for failed starts.
 func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time.Time) (stuckCase, bool) {
 	v := t.Supervision
 	if v == nil || t.Cancelled() {
@@ -260,20 +262,56 @@ func (s *Service) realProgressAt(agents []proto.Session) time.Time {
 	return at
 }
 
-// stuckStartQueued: t's start waits in a queue (admission, a workspace, prerequisites, a gateway's quota) or is on its
-// way: not stuck, those waits are told by their own rules (tasks_orphan.go's queued orphan).
+// stuckStartQueued reports a start that is waiting or on its way. Its queue reports wait details independently.
 func (s *Service) stuckStartQueued(ctx context.Context, t Todo) bool {
+	if len(t.Agents) > 0 {
+		return s.taskStartOnWay(t.ID)
+	}
+	_, waiting := s.stuckStart(ctx, t, s.planExecutionHistory)
+	return waiting
+}
+
+// stuckStart checks a no-Agent to-do against the current execution binding. A reused to-do keeps its original
+// PlanID (possibly empty), and an open plan card has no execution binding.
+func (s *Service) stuckStart(ctx context.Context, t Todo, history func(context.Context) ([]*TaskPlan, error)) (dispatchedAt time.Time, waiting bool) {
 	if s.taskStartOnWay(t.ID) {
-		return true
+		return time.Time{}, true
 	}
-	if len(t.Agents) > 0 || t.PlanID == "" {
-		return false
+	p, i, err := s.currentPlanAssignmentIn(ctx, t, history)
+	if err != nil && (!errors.Is(err, errTaskNotInPlan) || t.PlanID != "") {
+		return time.Time{}, true // no reliable current assignment to diagnose
 	}
-	p, i, err := s.currentPlanAssignment(ctx, t)
-	if err != nil {
-		return true // unknown is not evidence of a task nobody started
+	var task PlanTask
+	if p != nil && p.State == planStarted && !p.Tasks[i].Skipped {
+		task = p.Tasks[i]
+		dispatchedAt = p.UpdatedAt
+		if brief, ok := s.briefOfTodo(t.ID); ok {
+			for _, event := range slices.Backward(brief.Log) {
+				if event.Kind == briefEventDispatch && event.Todo == t.ID && event.PlanID == p.ID {
+					dispatchedAt = event.At
+					break
+				}
+			}
+		}
 	}
-	return p.Tasks[i].Queue != nil
+	if task.Queue != nil {
+		return dispatchedAt, true
+	}
+	if len(t.After) > 0 || len(task.After) > 0 || task.RequestGate != "" {
+		readiness, err := s.readTodoReadiness(ctx, t, task, false)
+		if err != nil || !readiness.ready() {
+			return dispatchedAt, true
+		}
+	}
+	return dispatchedAt, false
+}
+
+// A grouping to-do's deadline waits on its unfinished children unless the parent has work of its own.
+func (s *Service) stuckParentWaiting(t Todo, dispatchedAt time.Time) bool {
+	return len(t.Agents) == 0 && dispatchedAt.IsZero() &&
+		slices.ContainsFunc(s.realPartOfChildren(t), func(child Todo) bool {
+			return !child.Cancelled() && !child.closedForGood()
+		})
 }
 
 // stuckWatch is one pass of the stuck watch (see above) at now, with the machines' lists read in this pass. It
@@ -294,9 +332,11 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, lists machineSe
 	var cases []found
 	open := map[string]bool{}
 	unread := map[string]bool{} // its machines could not be asked: its stretch, if any, is kept as it is
+	history := s.planHistoryOnce()
 	for _, t := range tasks {
 		open[t.ID] = true
 		var agents []proto.Session
+		var dispatchedAt time.Time
 		starting := false
 		if t.DoneAt == nil {
 			unknown := false
@@ -314,11 +354,17 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, lists machineSe
 			}
 			agents = s.taskAgentsIn(ctx, t, lists)
 			if len(t.Agents) == 0 {
+				dispatchedAt, starting = s.stuckStart(ctx, t, history)
+			} else {
 				starting = s.stuckStartQueued(ctx, t)
 			}
 		}
-		c, ok := stuckOf(t, agents, starting, s.realProgressAt(agents), now)
-		if due, has := t.dueBy(loc); !ok && has {
+		var c stuckCase
+		var ok bool
+		if t.failedStart() || len(t.Agents) > 0 || !dispatchedAt.IsZero() {
+			c, ok = stuckOf(t, agents, starting, stuckLater(dispatchedAt, s.realProgressAt(agents)), now)
+		}
+		if due, has := t.dueBy(loc); !ok && has && !now.Before(due) && !starting && !s.stuckParentWaiting(t, dispatchedAt) {
 			c, ok = overdueStuckOf(t, due, starting, now) // past its deadline and still open (plan_due.go)
 		}
 		if ok {
@@ -395,6 +441,8 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, lists machineSe
 // has not taken up since.
 func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool {
 	holds := false
+	var cause string
+	var wokeAt time.Time
 	s.readStuckLedger(ctx, func(doc *stuckLedger) {
 		inc := doc.Incidents[g.Todo]
 		if inc == nil {
@@ -406,6 +454,22 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 		case sigStuckEscalated:
 			holds = "escalated@"+inc.Key == g.Key && inc.HandledAt.IsZero()
 		}
+		cause, wokeAt = inc.Cause, inc.WokeAt
 	})
-	return holds
+	if !holds || cause != stuckNotStarted && cause != stuckOverdue {
+		return holds
+	}
+	// A signal restored from the outbox can reach delivery before the first watch pass prunes the old incident.
+	t, ok := s.todoNow(g.Todo)
+	if !ok || t.DoneAt != nil || t.Cancelled() {
+		return false
+	}
+	if len(t.Agents) != 0 {
+		return cause == stuckOverdue && !s.stuckStartQueued(ctx, t)
+	}
+	at, waiting := s.stuckStart(ctx, t, s.planExecutionHistory)
+	if cause == stuckOverdue {
+		return !waiting && !s.stuckParentWaiting(t, at)
+	}
+	return !at.IsZero() && !waiting && !at.After(wokeAt)
 }

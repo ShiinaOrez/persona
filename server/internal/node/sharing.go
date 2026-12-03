@@ -3,12 +3,31 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
+
+func creationFailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var re *rpc.Error
+	code := ""
+	if errors.As(err, &re) {
+		code = re.Code
+	}
+	return devicewire.ClassifyCreationFailureCode(
+		code,
+		errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, context.Canceled),
+		errors.Is(err, rpc.ErrClosed) || errors.Is(err, rpc.ErrDropped),
+	)
+}
 
 // creationResult covers synchronous terminal, async registration, launcher
 // runtimes and engine runtimes. Resume never establishes new ownership.
@@ -34,7 +53,7 @@ func (n *Node) creationResult(s *proto.Session, err error, resume, creation, inc
 				result = "receipt_not_requested"
 			}
 		}
-		devicewire.ShareCreationLog(n.logf, id, "node_receipt", result)
+		devicewire.ShareCreationLogWithReason(n.logf, id, "node_receipt", result, creationFailureReason(err))
 		return out, err
 	}
 	state, ok := n.state.get(s.SessionID)

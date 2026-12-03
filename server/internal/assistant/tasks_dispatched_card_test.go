@@ -142,7 +142,10 @@ func TestAutomaticReleaseUpdatesMatchingPendingCard(t *testing.T) {
 		reuse   bool
 	}{
 		{name: "matching brief with revised prompt", reuse: true},
-		{name: "different criteria", changed: map[string]any{"done_when": []string{"Verify a separate crash path"}}},
+		// Separate work has its own title: since #20861 the same title for the same request is the same work, and
+		// starting it covers the pending card.
+		{name: "different criteria", changed: map[string]any{"title": "verify the separate crash path",
+			"done_when": []string{"Verify a separate crash path"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, _ := briefService(t, "Please fix the login crash and add the regression test.")

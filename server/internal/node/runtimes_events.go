@@ -153,9 +153,10 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 	if label == "" {
 		label = rt
 	}
+	noSendReason := label + " 没有开放从手机发消息"
 	readOnly := ""
 	if !caps.Send {
-		readOnly = label + " 没有开放从手机发消息"
+		readOnly = noSendReason
 	}
 	// A row names the workspace it is in only for an engine runtime whose workspaces are the catalog's
 	// (runtimeworkspaces.go): the apps tie the session to that catalog row by it. Any other runtime's workspace_id is no
@@ -236,7 +237,7 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 		// Rename and rewind (#6294) are for the runtime's own top-level sessions, not a sub-Agent's row: a "<session>@<id>"
 		// is an agent inside a session, not one the runtime lists, and a session another one started folds under it.
 		sub := s.IsSubagent || strings.Contains(s.SessionID, subagentSep)
-		// A row may narrow what the runtime declared for its own session: its rewind, its modes and its model (what the
+		// A row may narrow what the runtime declared for its own session: sending, rewind, modes and model (what the
 		// agent behind it can do: Paseo's providers differ, and Paseo changes nothing of an agent it keeps archived,
 		// #8133). Only a row may offer to restore the files with a rewind. A row that says nothing keeps what the runtime
 		// declared (an older bridge's rows).
@@ -244,6 +245,13 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 		if s.Capabilities != nil {
 			own = *s.Capabilities
 		}
+		// An explicit read-only reason and read capability distinguish this restriction from older rows whose
+		// capabilities only describe another feature and whose Send field is consequently the zero value.
+		rowReadOnly := readOnly
+		if caps.Send && own.Read && !own.Send && s.ReadOnlyReason != "" {
+			rowReadOnly = noSendReason
+		}
+		canSend := caps.Send && rowReadOnly == ""
 		keeps := func(c *bool) bool { return c == nil || *c }
 		rewind := caps.Rewind && !sub && keeps(own.Rewind)
 		rewindCode := rewind && own.RewindCode != nil && *own.RewindCode
@@ -261,8 +269,8 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 		if !modes || (claudeModes && s.Agent != agyAgent && agent != agyAgent) {
 			permissionModes = 0
 		}
-		rowCaps := proto.SessionCapabilities{Read: true, Send: caps.Send, Interrupt: caps.Interrupt, Approve: true,
-			A2AWakeOnSend:     caps.Send && own.A2AWakeOnSend && !sub && !s.Archived,
+		rowCaps := proto.SessionCapabilities{Read: true, Send: canSend, Interrupt: caps.Interrupt, Approve: true,
+			A2AWakeOnSend:     canSend && own.A2AWakeOnSend && !sub && !s.Archived,
 			SupervisionPolicy: caps.Assistant && caps.SupervisionPolicy && !sub,
 			Close:             capBool(caps.Close), Rename: capBool(caps.Rename && !sub), Modes: capBool(claudeModes),
 			Rewind: capBool(rewind), RewindCode: capBool(rewindCode), EditInPlace: rewind, Fork: caps.Fork && !sub,
@@ -274,7 +282,7 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 			*s.Capabilities = rowCaps
 			capsByValue[rowCaps] = s.Capabilities
 		}
-		s.ReadOnlyReason, s.Attached, s.CodexRoute, s.CodexRouteNote = readOnly, false, "", ""
+		s.ReadOnlyReason, s.Attached, s.CodexRoute, s.CodexRouteNote = rowReadOnly, false, "", ""
 		// The pane is the engine's to show (pi.go joins it with the engine's pane), not part of the runtime's row.
 		if s.PaneID != "" && validPane(s.PaneID) {
 			panes[s.SessionID] = s.PaneID

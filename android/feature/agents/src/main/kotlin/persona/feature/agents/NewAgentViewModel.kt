@@ -554,18 +554,26 @@ internal class NewAgentViewModel(
                 val launchers = listed.launchers
                 val launcher = defaultLauncher(config, defaults, launchers)
                 hostLists[id to ""] = listed // the computer's default host's list (#19313)
-                mutable.update { it.copy(loading = false, launchers = launchers, unavailable = listed.unavailable,
-                    tiers = listed.tiers, profile = listed.tiersProfile, pickedTier = null, defaultOpens = listed.defaultOpens,
-                    recent = dirs.recent.take(6), modelConfig = config,
-                    selection = defaults.copy(cwd = it.space?.cwd ?: prefilledCwd ?: defaults.cwd.ifEmpty { dirs.recent.firstOrNull()?.path ?: dirs.path },
-                        launcher = launcher),
-                    model = RecentSetups.model(it.recentSetups, id, launcher),
-                    error = (config as? NewAgentModelConfig.Failed)?.let { failed -> AgentText(R.string.agents_new_error_model_config, failed.reason) })
-                    .let { next -> when {
-                        setup != null -> next.filled(setup)
-                        next.ompCli -> next.copy(model = "") // Only an explicitly chosen recent setup reuses its omp model.
-                        else -> next
-                    } } }
+                mutable.update {
+                    val fallbackCwd = defaults.cwd.takeIf { cwd -> cwd.isNotBlank() }
+                        ?: dirs.recent.firstOrNull { entry -> isValidStartDirectory(entry.path) }?.path
+                        ?: dirs.path.takeIf(::isValidStartDirectory)
+                        ?: it.startMachine?.home?.takeIf(::isValidStartDirectory)
+                        ?: dirs.recent.firstOrNull()?.path
+                        ?: dirs.path
+                    it.copy(loading = false, launchers = launchers, unavailable = listed.unavailable,
+                        tiers = listed.tiers, profile = listed.tiersProfile, pickedTier = null, defaultOpens = listed.defaultOpens,
+                        recent = dirs.recent.take(6), modelConfig = config,
+                        selection = defaults.copy(cwd = it.space?.cwd ?: prefilledCwd ?: fallbackCwd,
+                            launcher = launcher),
+                        model = RecentSetups.model(it.recentSetups, id, launcher),
+                        error = (config as? NewAgentModelConfig.Failed)?.let { failed -> AgentText(R.string.agents_new_error_model_config, failed.reason) })
+                        .let { next -> when {
+                            setup != null -> next.filled(setup)
+                            next.ompCli -> next.copy(model = "") // Only an explicitly chosen recent setup reuses its omp model.
+                            else -> next
+                        } }
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { mutable.update { it.copy(loading = false, error = AgentText(R.string.agents_new_error_load)) } }
             loadModels()
@@ -946,11 +954,7 @@ internal class NewAgentViewModel(
         if (!current.initialized || current.starting || current.loading || current.hostLoading || current.created != null || current.presetNeedsModels) return
         val previous = current.pending
         val agentType = current.agentType
-        if (previous == null && (current.selection.cwd.isBlank() || (current.selection.launcher.isBlank() && !current.following) ||
-                current.startMachine?.online != true ||
-                (current.space != null && current.space.machineId != current.machineId) ||
-                (current.promptRequired && current.prompt.isBlank() && usableForward(current.context) == null) ||
-                current.attachmentsHold != null || current.orchestratorProblem)) return
+        if (previous == null && firstStartBlocker(current, machines.value) != null) return
         mutable.update { it.copy(starting = true, error = null) }
         viewModelScope.launch {
             try {

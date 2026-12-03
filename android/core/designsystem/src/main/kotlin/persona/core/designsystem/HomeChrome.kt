@@ -58,6 +58,8 @@ class HomeChrome(
 
 val LocalHomeChrome = staticCompositionLocalOf<HomeChrome?> { null }
 val LocalHomeDrawer = staticCompositionLocalOf { false }
+/** True inside [JShellDrawer] and [JSidebarColumn], whose Brief/Board backing is [PersonaPalette.surfaceOpaque]. */
+internal val LocalSidebarSurface = staticCompositionLocalOf { false }
 /** Narrow non-merged sidebar drawer: keeps the assistant switcher header on one compact row across all styles. */
 val LocalCompactSidebarHeader = staticCompositionLocalOf { false }
 
@@ -191,7 +193,10 @@ fun JShellDrawer(
         HardwareShortcutHost(Modifier.fillMaxSize()) {
             if (showSidebar) {
                 Box(Modifier.width(drawerWidth).fillMaxHeight().then(sidebarLift).statusBarsPadding().navigationBarsPadding()) {
-                    androidx.compose.runtime.CompositionLocalProvider(LocalHomeDrawer provides (PersonaTheme.style == AppStyle.Glass)) { drawer() }
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalHomeDrawer provides (PersonaTheme.style == AppStyle.Glass),
+                        LocalSidebarSurface provides true,
+                    ) { drawer() }
                 }
             }
             Box(Modifier.fillMaxSize().then(pageMotion)) {
@@ -262,7 +267,10 @@ fun JSidebarColumn(
             .graphicsLayer { translationX = -(1f - progress) * width.toPx() }
             .background(sidebarBackground())) {
             Box(Modifier.fillMaxSize().then(if (insetSidebar) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalHomeDrawer provides (PersonaTheme.style == AppStyle.Glass)) { sidebar?.invoke() }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalHomeDrawer provides (PersonaTheme.style == AppStyle.Glass),
+                    LocalSidebarSurface provides true,
+                ) { sidebar?.invoke() }
             }
             Box(Modifier.align(Alignment.TopEnd).width(Tokens.Space.xxs / 2).fillMaxHeight().background(palette.line))
         }

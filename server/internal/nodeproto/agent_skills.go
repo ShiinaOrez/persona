@@ -16,12 +16,16 @@ const MethodAgentSkillsApply = "agent.skills.apply"
 // the node said it lacks the skill). Digest is the skill's program digest ("p2-…", ProgramSkillDigest in
 // assistantskills) over the files as this computer gets them; the node keeps files only when they hash to it.
 // Programs name the programs it carries for this computer's platform, each at bin/<name> (bin/<name>.exe on Windows).
+// Granted: the manager grants the skill the place of the built-in skill of its name (docs/assistant/office.md "From the
+// office extension"); the node takes it only for the extension and programs its own table names. A node before it
+// ignores the field and keeps the built-in.
 type AgentSkill struct {
 	Name      string            `json:"name"`
 	Extension string            `json:"plugin"`
 	Digest    string            `json:"digest"`
 	Files     map[string][]byte `json:"files,omitempty"`
 	Programs  []string          `json:"programs,omitempty"`
+	Granted   bool              `json:"granted,omitempty"`
 }
 
 // AgentSkillsApply is agent.skills.apply's params: every extension skill the computer's Agents get. A skill not

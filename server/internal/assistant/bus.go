@@ -60,6 +60,8 @@ type BusOptions struct {
 	// StopWhenRevoked: Run returns bus.ErrRevoked once the hub refuses the token (bus.Client.StopWhenRevoked);
 	// StopWhenRejected: any refusal counts (bus.Client.StopWhenRejected).
 	StopWhenRevoked, StopWhenRejected bool
+	// StopForRestart cancels a supervised manager's run. Nil means there is no safe remote restart.
+	StopForRestart func()
 	// Outbox keeps the pushes and the apps' live updates made while the hub is away, for when it is back
 	// (outbox.go); nil: they are lost then (tests).
 	Outbox OutboxStore
@@ -174,6 +176,7 @@ func NewBusHub(o BusOptions) *BusHub {
 			assistantwire.MethodApp:          true,
 			assistantwire.MethodDeviceRetire: true,
 			devicewire.MethodLinkSwitchBegin: true,
+			devicewire.MethodSSHProbe:        true,
 		},
 		Hub: o.Hub, Token: o.Token, HTTPClient: o.HTTPClient, Logf: o.Logf, Backoff: o.Backoff,
 		StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.StopWhenRejected,
@@ -187,11 +190,11 @@ func NewBusHub(o BusOptions) *BusHub {
 				assistantwire.CapabilityMeetingAttendance, assistantwire.CapabilityMeetingConversation, assistantwire.CapabilityMeetingPhotos, assistantwire.CapabilityMeetingLiveView,
 				assistantwire.CapabilityMeetingHighlights, assistantwire.CapabilityMeetingNotes, assistantwire.CapabilityMeetingEcho, assistantwire.CapabilityMeetingTranscription, assistantwire.CapabilityMeetingSpeakers,
 				assistantwire.CapabilityExecutionPools, assistantwire.CapabilityEntityLinks, assistantwire.CapabilityExecutionPoolReserve,
-				assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier,
+				assistantwire.CapabilityTaskInput, assistantwire.CapabilityRecordingDay, assistantwire.CapabilityAssistantSearch, assistantwire.CapabilityHealthIntake, assistantwire.CapabilityHealthItems, assistantwire.CapabilityHealthStrength, assistantwire.CapabilityHealthTell, assistantwire.CapabilityAssistantSegments, assistantwire.CapabilityAssistantDirectionClear, assistantwire.CapabilityDirectionSessions, assistantwire.CapabilityHTTPBodyStream, assistantwire.CapabilityAssistantStartServiceTier,
 				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
-				assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
+				assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityCriterionReview, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
 				assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityTaskContracts,
-				assistantwire.CapabilityTaskReadRoutes, assistantwire.CapabilityTaskWriteRoutes}
+				assistantwire.CapabilityTaskReadRoutes, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability}
 			if reviewEnabled {
 				capabilities = append(capabilities, assistantwire.CapabilityProjectReview)
 			}
@@ -233,7 +236,7 @@ func NewBusHub(o BusOptions) *BusHub {
 		},
 		OnHello: b.onHello,
 		// A node's tool call that its caller stopped waiting for ends at the hub too (fleet_tools.go).
-		OnRequest: b.answer,
+		OnRequest: b.answerFromHub,
 	}
 	return b
 }
@@ -254,6 +257,7 @@ func loopbackHub(hub string) bool {
 // Run keeps the connection to the hub up and serves it with svc, and runs svc's own work (its schedule) from when it
 // first connected (it needs the hub's hello: where it runs, the user's time zone), until ctx ends.
 func (b *BusHub) Run(ctx context.Context, svc *Service) error {
+	go svc.sourceSyncLoop(ctx)
 	go func() {
 		if b.client.Wait(ctx) == nil {
 			svc.Run(ctx)
@@ -326,13 +330,14 @@ func (b *BusHub) onHello(res json.RawMessage) error {
 	b.mu.Lock()
 	svc, ctx := b.svc, b.ctx
 	b.mu.Unlock()
-	keep := func() { h = b.setHello(h) }
+	keep := func() { h = b.storeHello(h) }
 	keepHello := func() {
 		if svc == nil {
 			keep()
 		} else {
 			svc.refreshToolVisibility(ctx, func() bool { return true }, keep)
 		}
+		b.markHelloed()
 	}
 	keepHello()
 	// The outbox waits until what follows has reported the manager's state on this connection (its extensions, its
@@ -419,6 +424,16 @@ func (b *BusHub) Client() *bus.Client { return b.client }
 // hand edit is taken up at the next hello) and returns what it kept. A manager.json that no longer reads keeps the
 // sections it last read (the manager started with them), not the hello's bare defaults.
 func (b *BusHub) setHello(h Hello) Hello {
+	out := b.storeHello(h)
+	b.markHelloed()
+	return out
+}
+
+func (b *BusHub) markHelloed() {
+	b.helloOnce.Do(func() { close(b.helloed) })
+}
+
+func (b *BusHub) storeHello(h Hello) Hello {
 	b.legacyMu.Lock()
 	if len(h.LegacyConfig) > 0 && b.opts.ConfigFile != "" {
 		b.legacy, b.legacySaid = h.LegacyConfig, false // kept until it is taken over (manager.updated does not carry it)
@@ -455,7 +470,6 @@ func (b *BusHub) setHello(h Hello) Hello {
 	b.mu.Lock()
 	b.hello = h
 	b.mu.Unlock()
-	b.helloOnce.Do(func() { close(b.helloed) })
 	return h
 }
 
@@ -932,7 +946,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			}
 			if devicewire.IsSessionStart(p.Method) {
 				finish := s.beginPlacementBind(ctx, machine, p.Params)
-				defer func() { raw, _ := reply.(json.RawMessage); finish(raw) }()
+				defer func() { raw, _ := reply.(json.RawMessage); finish(raw, requestErr) }()
 			}
 			if p.Method == assistantwire.DeviceSessionRewind && pre.Value(branchRewindInnerKey{}) == nil {
 				out, err := s.handleSessionRewind(pre, machine, p)
@@ -1247,10 +1261,11 @@ func (b *BusHub) event(ctx context.Context, ev busEvent) error {
 		var before []string
 		if !s.refreshToolVisibility(ctx, func() bool { return ev.conn == 0 || ev.conn == b.conns.Load() }, func() {
 			before = b.helloNow().Assistant.Machines
-			h = b.setHello(h)
+			h = b.storeHello(h)
 		}) {
 			return nil // a later connection's hello supersedes this update
 		}
+		b.markHelloed()
 		if e := b.opts.Extensions; e != nil { // the extensions go by the same sections (kb off, the owner's name)
 			if mine, err := json.Marshal(h); err == nil {
 				e.Hello(mine)
@@ -1381,4 +1396,42 @@ func entryDeadline(ctx context.Context, err error) error {
 		return err
 	}
 	return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
+}
+
+// ServingBuild reads only the configured hub's public health identity, never a caller-supplied URL.
+func (b *BusHub) ServingBuild(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(b.opts.Hub, "/")+"/api/v1/health", nil)
+	if err != nil {
+		return "", err
+	}
+	client := b.opts.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("health answered %d", response.StatusCode)
+	}
+	var value struct {
+		Build json.RawMessage `json:"build"`
+	}
+	if err = json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&value); err != nil {
+		return "", err
+	}
+	if len(value.Build) == 0 || string(value.Build) == "null" {
+		return "", nil
+	}
+	var text string
+	if json.Unmarshal(value.Build, &text) == nil {
+		return text, nil
+	}
+	var number json.Number
+	if err = json.Unmarshal(value.Build, &number); err != nil {
+		return "", err
+	}
+	return number.String(), nil
 }

@@ -117,6 +117,7 @@ async function openNewAgent(open = true) {
 
 async function openModelPanel() {
   act(() => pill().click());
+  await act(async () => { await vi.dynamicImportSettled(); }); for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click()); // four-dimension picker: New Agent opens on model + effort; these checks are of the engine & channel view
   await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(q("[data-model-panel]")).not.toBeNull();
@@ -186,6 +187,7 @@ describe("New Agent Follow model settings single source of truth (#12379)", () =
     // Close panel and click Start: launch payload keeps Follow mode (launcher: "") while
     // recording unified display metadata for the Starting placeholder and session handoff.
     act(() => pill().click());
+    await act(async () => { await vi.dynamicImportSettled(); }); for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click()); // four-dimension picker: New Agent opens on model + effort; these checks are of the engine & channel view
     act(() => button("启动").click());
     expect(launched).toHaveLength(1);
     expect(launched[0]).toMatchObject({
@@ -300,7 +302,7 @@ describe("New Agent Follow model settings single source of truth (#12379)", () =
     // Once the server reports an actual model, session.model takes over.
     act(() => root.render(<AgentModelPill session={{ ...session, model: "claude-sonnet-5-5" }} />));
     await flush();
-    expect(host.querySelector<HTMLButtonElement>("[data-model-pill]")!.title).toContain("sonnet 5.5");
+    expect(host.querySelector<HTMLButtonElement>("[data-model-pill]")!.title).toContain("Sonnet 5.5");
   });
 
   it("opens New Agent scrolled to the top so the Recent setups card is not clipped under the dialog header", async () => {

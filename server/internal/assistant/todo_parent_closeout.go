@@ -151,8 +151,8 @@ func (s *Service) parentCloseoutSupervisor(ctx context.Context, cfg Settings, pa
 		if s.isLeader(ctx, id) {
 			return true
 		}
-		if cfg.MachineID != "" {
-			if c, ok := s.session(ctx, cfg.MachineID, id); ok && c.Assistant {
+		if m := s.directionMachine(ctx, cfg, id); m != "" {
+			if c, ok := s.session(ctx, m, id); ok && c.Assistant {
 				return true
 			}
 		}

@@ -1,5 +1,5 @@
 {
-  "legacy_tip": "已不再推荐使用 SSH 方式。请在该电脑上安装 node 服务，通过「电脑主动连接」或「hub 主动连接」重新添加，确认在线后再删除此条目。",
+  "legacy_tip": "已有的 Tailcat 电脑仍可连接。设置新电脑请使用 Persona Link。",
   "title": "电脑",
   "subtitle": "管理连接到这台 hub 的电脑。通常只需部署这一台 hub，在其他电脑上安装 node 服务后在此添加即可。",
   "count": "{count} 台",
@@ -19,7 +19,7 @@
   "last_seen": "最后在线 {time}",
   "version_mismatch_hint": "这台电脑的 node 版本与 hub 不一致，请前往该电脑更新 node 服务",
   "version_mismatch": "版本不一致",
-  "legacy_tag": "不再推荐使用 SSH，迁移方式见文档",
+  "legacy_tag": "旧版 Tailcat",
   "member_only": "此电脑仅配置在成员 hub「{member}」上，中心 hub 会经由它进行连接。如需删除，请前往该成员 hub 的管理界面操作。",
   "repair": "重新配对",
   "pair_link_hint": "为此电脑上的 Persona Link 生成配对链接",

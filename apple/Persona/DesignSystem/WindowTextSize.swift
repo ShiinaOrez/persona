@@ -91,6 +91,7 @@ private struct AccessibleItemConfirmationDialog<Actions: View, Message: View, It
     let isPresented: Binding<Bool>
     let titleVisibility: Visibility
     let hasCancel: Bool
+    let requiresVisibleCancel: Bool
     let showsMessage: Bool
     let data: Item?
     let actions: (Item) -> Actions
@@ -98,10 +99,12 @@ private struct AccessibleItemConfirmationDialog<Actions: View, Message: View, It
     @State private var systemSize = WindowTextSize.system
 
     private var useAlert: Bool {
+        // A popover can hide its cancel button and rely on an outside tap instead.
+        if requiresVisibleCancel { return true }
         #if os(iOS)
-        systemSize > Theme.interfaceLargestTypeSize
+        return systemSize > Theme.interfaceLargestTypeSize
         #else
-        false
+        return false
         #endif
     }
 
@@ -161,11 +164,13 @@ extension View {
     }
 
     private func accessibleItemConfirmationDialog<Actions: View, Message: View, Item>(
-        title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility, hasCancel: Bool, showsMessage: Bool, data: Item?,
+        title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility, hasCancel: Bool,
+        requiresVisibleCancel: Bool = false, showsMessage: Bool, data: Item?,
         @ViewBuilder actions: @escaping (Item) -> Actions, @ViewBuilder message: @escaping (Item) -> Message
     ) -> some View {
         modifier(AccessibleItemConfirmationDialog(title: title, isPresented: isPresented, titleVisibility: titleVisibility,
-                                                  hasCancel: hasCancel, showsMessage: showsMessage, data: data, actions: actions, message: message))
+                                                  hasCancel: hasCancel, requiresVisibleCancel: requiresVisibleCancel,
+                                                  showsMessage: showsMessage, data: data, actions: actions, message: message))
     }
 
     func accessibleConfirmationDialog<Actions: View>(
@@ -264,13 +269,16 @@ extension View {
                                          hasCancel: hasCancel, showsMessage: true, data: data, actions: actions, message: message)
     }
 
+    /// An alert keeps the explicit cancel action visible even when a confirmation dialog would be a popover.
     func accessibleConfirmationDialog<Actions: View, Message: View, Item>(
         _ title: Text, isPresented: Binding<Bool>, titleVisibility: Visibility = .automatic,
-        hasCancel: Bool = false, presenting data: Item?, @ViewBuilder actions: @escaping (Item) -> Actions,
+        hasCancel: Bool = false, requiresVisibleCancel: Bool = false, presenting data: Item?,
+        @ViewBuilder actions: @escaping (Item) -> Actions,
         @ViewBuilder message: @escaping (Item) -> Message
     ) -> some View {
         accessibleItemConfirmationDialog(title: title, isPresented: isPresented, titleVisibility: titleVisibility,
-                                         hasCancel: hasCancel, showsMessage: true, data: data, actions: actions, message: message)
+                                         hasCancel: hasCancel, requiresVisibleCancel: requiresVisibleCancel,
+                                         showsMessage: true, data: data, actions: actions, message: message)
     }
 }
 

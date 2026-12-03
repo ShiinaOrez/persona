@@ -73,6 +73,8 @@ GENERATED = {
     "apple/PersonaSiriCalls.entitlements",  # written by xcodegen with app.siri_calls on (apple/siri-calls.yml), git-ignored
     "apple/Persona.xcodeproj",
     "android/app/build/outputs/apk/debug/app-debug.apk",
+    "android/spacepro/build/outputs/apk/debug/spacepro-debug.apk",
+    "android/spacepro/build/outputs/apk/release/spacepro-release-unsigned.apk",
     "android/local.properties",  # each machine's own SDK location (sdk.dir), git-ignored
     "web/dist",
     "web/public/pake/THIRD_PARTY_NOTICES.txt",  # written by web/scripts/build-pake.mjs (THIRD_PARTY_NOTICES.md)

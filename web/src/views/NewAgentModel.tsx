@@ -11,7 +11,7 @@ import type { PanelConfig } from "../lib/model-panel";
 import type { SpeedOption } from "../lib/session-speed";
 import { lazyPage } from "../lib/lazy-page";
 import { errorText } from "../lib/api";
-import { refreshExecutionChannelModels } from "../lib/execution";
+import { recommendedPicks, refreshExecutionChannelModels } from "../lib/execution";
 import { useExecutionCatalog } from "./execution/hooks";
 import { formChoice, newAgentPanel, newAgentPill, type ModelChoice } from "../lib/new-agent-panel";
 import { launcherBlock } from "../lib/launcher-health";
@@ -122,6 +122,9 @@ function NewAgentPanel({ mid, host, startHost, launchers, choice, runs, configur
     [launchers, mid, host, choice.launcher, choice.model, choice.effort, configured, runs, tiers, unavailable, version, startHost, catalog, choice.runtime, choice.channel],
   );
 
+  // four-dimension picker: opens on model + effort with the engine and channel matched by the hub's recommendations; the
+  // "Engine & channel" view lists the four dimensions as their own columns
+  const recommended = useMemo(() => recommendedPicks(catalog), [catalog]);
   const onPick = async (config: PanelConfig) => {
     onChoice(formChoice(config));
     return true;
@@ -161,6 +164,8 @@ function NewAgentPanel({ mid, host, startHost, launchers, choice, runs, configur
         onHelp(launcher);
       }}
       onConfigure={onConfigure}
+      initialView="models"
+      recommended={recommended}
     />
   );
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -258,6 +259,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		if a2aMachine != "" && active.MachineID != a2aMachine {
 			return logicalRefusal(ctx, "busy")
 		}
+		if clearIntent(current.Switch) != nil && method == "session.interrupt" {
+			return logicalSwitchingRefusal(ctx)
+		}
 		if current.Switch != nil && (method == "session.modes" || method == "session.switch" || method == "session.resume" || method == DeviceAssistantWarm) {
 			return logicalRefusal(ctx, "busy")
 		}
@@ -407,10 +411,22 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		if err := s.checkRoutedWake(ctx, method); err != nil {
 			return err
 		}
+		var directPolicyStore logicalSwitchStore
 		if active.Ordinal > 1 && (logicalSendMethod(method) || method == assistantwire.DeviceAssistantAnswerAgain) {
 			marker, ok := s.store().(logicalSegmentInputStore)
 			if !ok {
 				return logicalRefusal(ctx, "unavailable")
+			}
+			// A node send without a message ID bypasses the queue. Its first dispatch still uses the prepared policy.
+			client, _ := physical["client_msg_id"].(string)
+			if switches, ok := st.(logicalSwitchStore); ok && client == "" && logicalSendMethod(method) && s.isLeader(ctx, id) {
+				applied, err := s.applyPreparedPolicyToDirectInput(ctx, switches, current, active.ID, physical)
+				if err != nil {
+					return err
+				}
+				if applied {
+					directPolicyStore = switches
+				}
 			}
 			if err := marker.MarkConversationSegmentDispatched(ctx, machine, id, active.ID); err != nil {
 				return err
@@ -419,6 +435,14 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		var e error
 		dispatched = true
 		out, e = s.logicalPhysical(lease.physical(), active.MachineID, method, physical)
+		if e == nil && directPolicyStore != nil {
+			settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			err := directPolicyStore.ClearConversationPreparedSupervision(settle, machine, id, active.ID)
+			cancel()
+			if err != nil {
+				s.logf("logical input %s: settle prepared supervision policy: %v", short(id), err)
+			}
+		}
 		if e == nil && method == "session.modes" {
 			if modes, ok := s.store().(logicalModesStore); ok {
 				value := func(key string) *string {
@@ -473,6 +497,18 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	// Control replies may contain the physical session row. Only the public root
 	// is returned to the application; source references stay inside the manager.
 	return publicLogicalReply(out, c), true, nil
+}
+
+func (s *Service) applyPreparedPolicyToDirectInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, segment string, params map[string]any) (bool, error) {
+	raw, err := conversationInputHandoff(ctx, st, c, segment)
+	if err != nil || len(raw) == 0 {
+		return false, err
+	}
+	var h segmentHandoff
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return false, err
+	}
+	return s.applyPreparedLeadPolicy(ctx, c.SessionID, params, h), nil
 }
 
 // Automatic role context is resolved again at delivery and must not change a
@@ -624,7 +660,49 @@ func (s *Service) logicalSendModel(ctx context.Context, machine, session string,
 	if mode, _ := p["permission_mode"].(string); mode == "" {
 		p["permission_mode"] = a.PermissionMode
 	}
+	if err := s.finishLogicalSendModel(ctx, p, a, c.Route(a.ID)); err != nil {
+		return true, err
+	}
 	return true, nil
+}
+
+// finishLogicalSendModel checks and fingerprints the active segment's choice like a pick on a conversation that never
+// switched (applyPickFor). Without model_fingerprint a node keeps the effort it last recorded instead of the one sent
+// (UseEffort), so an effort or model changed after a cross-engine switch (epoch >= 2) was saved but did not run, and a
+// runtime and channel spec was never projected onto its channel's wire model. A binding already fingerprinted by its
+// caller (a Lark /agent purpose) is left as it is.
+func (s *Service) finishLogicalSendModel(ctx context.Context, p map[string]any, a conversationlog.Segment, route db.SegmentRoute) error {
+	if fp, _ := p["model_fingerprint"].(string); fp != "" {
+		return nil
+	}
+	launcher, _ := p["launcher"].(string)
+	if model, _ := p["model"].(string); launcher == a.Launcher && strings.TrimSpace(model) == a.Model && !proto.IsExternalLauncher(launcher) {
+		// The segment's own spec, projected as its preparation and queue project it (logical_switch.go).
+		effort, _ := p["effort"].(string)
+		s.withSwitchExec(ctx, p, logicalSwitchRequest{Runtime: route.Runtime, Channel: route.Channel, Model: a.Model, Effort: effort})
+	}
+	return s.fingerprintSegmentTurn(ctx, p)
+}
+
+// fingerprintSegmentTurn finishes params for a segment's process the way a pick's are (finishModel): the model and
+// effort as checked, and model_fingerprint / proc_fingerprint. The preparation, the queue and a direct send all go
+// through it, so the process a switch prepared is the one its first input runs in (no restart), and a model or effort
+// changed later reaches the node as the choice it runs (UseEffort) rather than being ignored. An external launcher only
+// runs inside its own scope and is left as it is.
+func (s *Service) fingerprintSegmentTurn(ctx context.Context, params map[string]any) error {
+	launcher, _ := params["launcher"].(string)
+	if launcher == "" || proto.IsExternalLauncher(launcher) {
+		return nil
+	}
+	model, had := params["model"].(string)
+	if strings.TrimSpace(model) == "" {
+		delete(params, "model")
+	}
+	err := preservePermissionMode(params, func() error { return s.applyPickedModel(ctx, params) })
+	if _, set := params["model"]; had && !set {
+		params["model"] = "" // the launcher's own default, sent as before
+	}
+	return err
 }
 
 // Execution controls may only refer to the active physical source. A retired

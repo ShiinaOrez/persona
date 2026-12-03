@@ -573,7 +573,11 @@ func (s *Service) machineLauncherRoutes() {
 			def = s.desktopDefaultHere(ctx, d, def, list) // no Claude desktop app here: what the start runs instead
 		}
 		keep, _ := def["provider"].(string)
-		shown, left := s.withHealth(ctx, mid, list, keep)
+		healthKeep := keep
+		if purpose == "assistant" {
+			healthKeep = "" // Assistant keeps failed defaults visible in unavailable, never as pickable launchers.
+		}
+		shown, left := s.withHealth(ctx, mid, list, healthKeep)
 		// A Persona-managed provider shows its display name over its ID (launcher_auto_name), and a runtime's provider the
 		// name the runtime gives it (Paseo's label, the node's display_name, #8261); tiers and default still name the
 		// ID, which clients look up here.
@@ -584,6 +588,9 @@ func (s *Service) machineLauncherRoutes() {
 			}
 			j := slices.IndexFunc(stored, func(m storedLauncher) bool { return m.Name == l.Name })
 			if j >= 0 && proto.CanonicalLauncherSource(l.Source) == "persona" {
+				if stored[j].channelAlias != "" {
+					return channelAliasTitle(stored[j])
+				}
 				return stored[j].DisplayName
 			}
 			return l.DisplayName
@@ -610,11 +617,15 @@ func (s *Service) machineLauncherRoutes() {
 			if p, tiers := s.pickerTiers(ctx, mid, usable); len(tiers) > 0 {
 				out["tiers"], out["tiers_profile"] = tiers, map[string]string{"id": p.ID, "name": p.Name}
 			}
-			// the launchers whose latest check failed here (#14535), and the providers left out here for their
+		}
+		if purpose == "" || purpose == "agent.new" || purpose == "assistant" || purpose == purposeSupervise {
+			// The launchers whose latest check failed, and the providers left out here for their
 			// own-service rule (#8109), as the main chat's has them: listed off, with why
 			lang := s.requestLang(r)
-			skipped := unhealthyUnavailable(lang, firstNonEmpty(d.Name, mid), left)
-			skipped = append(skipped, s.ownServiceSkipped(ctx, mid, list, lang)...)
+			skipped := append(unavailable, unhealthyUnavailable(lang, firstNonEmpty(d.Name, mid), left)...)
+			if purpose == "" || purpose == "agent.new" {
+				skipped = append(skipped, s.ownServiceSkipped(ctx, mid, list, lang)...)
+			}
 			if len(skipped) > 0 {
 				out["unavailable"] = skipped
 			}
@@ -637,7 +648,11 @@ func (s *Service) machineLauncherRoutes() {
 			writeLauncherModelsErr(w, err)
 			return
 		}
-		apierr.WriteJSON(w, s.withCustomModels(ctx, mid, r.PathValue("name"), res)) // the ids typed here before (#1644)
+		models := s.withCustomModels(ctx, mid, r.PathValue("name"), res)
+		apierr.WriteJSON(w, struct {
+			proto.LauncherModels
+			UnavailableModels map[string]*time.Time `json:"unavailable_models,omitempty"`
+		}{models, s.launcherModelQuotaView(ctx, mid, r.PathValue("name"), models)})
 	})
 	s.customModelRoutes()
 	s.handle("GET /api/v1/launchers/presets", func(w http.ResponseWriter, r *http.Request) {

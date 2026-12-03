@@ -87,7 +87,6 @@
   "trial_summary": "直近 {days} 日間：{dispatches} 件の振り分け中、{would_switch} 件でチャネル切替",
   "trial_definition": "定義：同じ振り分けで、この未使用プロファイルの試算結果が実際のランチャーまたはモデルと異なった件数です。",
   "tier_launcher": "ランチャー",
-  "tier_launcher_placeholder": "ランチャーを選択",
   "tier_speed": "起動速度",
   "tier_speed_default": "デフォルト",
   "tier_speed_fast": "高速",

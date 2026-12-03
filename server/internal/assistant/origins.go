@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -191,6 +192,23 @@ func (s *Service) inboxOrigin(ctx context.Context, machine, id string) (inbox, k
 	return o != nil && o.Origin == OriginInbox && (o.MachineID == "" || s.sameMachine(machine, o.MachineID)), true
 }
 
+// originMachine returns the computer recorded when conversation id was opened, or "" if unknown.
+func (s *Service) originMachine(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	b := &s.origins
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.originsLocked(ctx) {
+		return ""
+	}
+	if o := b.m[id]; o != nil {
+		return o.MachineID
+	}
+	return ""
+}
+
 // taskOwnOrigin verifies that the saved destination belongs to an ordinary task conversation.
 func (s *Service) taskOwnOrigin(ctx context.Context, t Task) bool {
 	b := &s.origins
@@ -293,8 +311,14 @@ func guessOrigin(id, title, by string, ev originEvidence) (origin, ref string) {
 		return OriginInbox, ""
 	}
 	raw := strings.TrimSpace(title)
+	body := raw
+	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: raw}); src != nil && src.Kind == proto.SourceNotice && src.Title == "Inbox" {
+		if blocks, _ := compat.FindLeadingContextBlocks(raw); len(blocks) > 0 && strings.Contains(blocks[0].Attrs(), `kind="message-source"`) {
+			body = strings.TrimSpace(raw[blocks[0].End():])
+		}
+	}
 	switch {
-	case strings.HasPrefix(raw, inboxFirst):
+	case strings.HasPrefix(body, inboxFirst):
 		return OriginInbox, ""
 	case strings.HasPrefix(raw, taskFirstPfx):
 		return OriginTask, ""

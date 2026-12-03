@@ -16,6 +16,22 @@ import type {
 import { parseCoreTaskPhase, parseTaskWaitKind } from "./types";
 
 export type TaskListFilter = "active" | "needs_you" | "done";
+export type TaskListApiFilter = "active" | "needs_you" | "closed";
+
+/** Maps a Core Tasks UI tab filter to the `/api/v1/tasks?filter=` query value. */
+export function taskListApiFilter(filter: TaskListFilter): TaskListApiFilter {
+  return filter === "done" ? "closed" : filter;
+}
+
+function normalizeListFilter(filter?: TaskListFilter | TaskListApiFilter): TaskListApiFilter | "" {
+  if (!filter) return "";
+  return filter === "done" ? "closed" : filter;
+}
+
+function scopeManagerOf(scopeKey: string): string {
+  const sep = scopeKey.indexOf("\u0000");
+  return sep >= 0 ? scopeKey.slice(0, sep) : scopeKey;
+}
 
 export interface TaskListCacheEntry {
   tasks: TaskSummary[];
@@ -45,9 +61,11 @@ export function taskCompositeKey(manager: string | undefined, id: string): strin
   return `${manager || defaultManager()}\u0000${id}`;
 }
 
-/** Scope key for a manager's flat list cache ("" = merged default scope). */
-export function listScopeKey(manager?: string): string {
-  return manager?.trim() || "";
+/** Scope key for a manager + filter flat list cache ("" = merged default scope). */
+export function listScopeKey(manager?: string, filter?: TaskListFilter | TaskListApiFilter): string {
+  const m = manager?.trim() || "";
+  const f = normalizeListFilter(filter);
+  return f ? `${m}\u0000${f}` : m;
 }
 
 export function subscribeTaskCache(listener: () => void): () => void {
@@ -57,16 +75,42 @@ export function subscribeTaskCache(listener: () => void): () => void {
   };
 }
 
-export function getCachedTaskList(manager?: string): TaskListCacheEntry | undefined {
-  return listCache.get(listScopeKey(manager));
+export function getCachedTaskList(
+  manager?: string,
+  filter?: TaskListFilter | TaskListApiFilter,
+): TaskListCacheEntry | undefined {
+  if (filter !== undefined) {
+    return listCache.get(listScopeKey(manager, filter));
+  }
+  const exact = listCache.get(listScopeKey(manager));
+  if (exact) return exact;
+  const active = listCache.get(listScopeKey(manager, "active"));
+  if (active) return active;
+  const targetManager = manager?.trim() || "";
+  for (const [scopeKey, entry] of listCache) {
+    if (scopeManagerOf(scopeKey) === targetManager) return entry;
+  }
+  return undefined;
+}
+
+/** Returns the most recently fetched task counts across any cached tab for a manager scope. */
+export function getCachedTaskCounts(manager?: string): TaskListCounts | undefined {
+  const targetManager = manager?.trim() || "";
+  let latest: TaskListCacheEntry | undefined;
+  for (const [scopeKey, entry] of listCache) {
+    if (scopeManagerOf(scopeKey) !== targetManager) continue;
+    if (!latest || entry.fetchedAt > latest.fetchedAt) latest = entry;
+  }
+  return latest?.counts;
 }
 
 export function setCachedTaskList(
   manager: string | undefined,
   entry: TaskListCacheEntry,
   mode: "replace" | "append" = "replace",
+  filter?: TaskListFilter | TaskListApiFilter,
 ): TaskListCacheEntry {
-  const key = listScopeKey(manager);
+  const key = listScopeKey(manager, filter);
   let next = entry;
   if (mode === "append") {
     const prev = listCache.get(key);
@@ -92,6 +136,34 @@ export function setCachedTaskList(
   listCache.set(key, next);
   notify();
   return next;
+}
+
+/**
+ * Invalidates cached task lists for one manager scope so switching tabs never shows stale pages.
+ * When `keepFilter` is passed, that tab retains its visible rows (avoiding a loading flash) while
+ * clearing its ETag so the immediate refresh fetches fresh data; all other filters for the same
+ * manager are evicted.
+ */
+export function invalidateCachedTaskLists(
+  manager?: string,
+  keepFilter?: TaskListFilter | TaskListApiFilter,
+): void {
+  const targetManager = manager?.trim() || "";
+  const keepKey = keepFilter !== undefined ? listScopeKey(manager, keepFilter) : undefined;
+  let changed = false;
+  for (const [scopeKey, entry] of [...listCache.entries()]) {
+    if (scopeManagerOf(scopeKey) !== targetManager) continue;
+    if (keepKey && scopeKey === keepKey) {
+      if (entry.etag !== undefined) {
+        listCache.set(scopeKey, { ...entry, etag: undefined });
+        changed = true;
+      }
+    } else {
+      listCache.delete(scopeKey);
+      changed = true;
+    }
+  }
+  if (changed) notify();
 }
 
 export function getCachedTaskDetail(manager: string | undefined, id: string): TaskDetailCacheEntry | undefined {
@@ -168,6 +240,7 @@ export function applyTaskWrittenToCache(written: TaskWritten): void {
       },
     });
   }
+  let terminalChanged = false;
   for (const [scopeKey, cachedList] of listCache) {
     const idx = cachedList.tasks.findIndex((row) => taskCompositeKey(row.manager, row.id) === key);
     if (idx >= 0) {
@@ -175,6 +248,9 @@ export function applyTaskWrittenToCache(written: TaskWritten): void {
       const nextPhase: CoreTaskPhase = written.done_at
         ? (prevRow.phase === "cancelled" ? "cancelled" : "done")
         : (prevRow.phase === "done" || prevRow.phase === "cancelled" ? "idle" : prevRow.phase);
+      if (isTerminalTaskPhase(prevRow.phase) !== isTerminalTaskPhase(nextPhase)) {
+        terminalChanged = true;
+      }
       const updatedTasks = cachedList.tasks.slice();
       updatedTasks[idx] = {
         ...prevRow,
@@ -182,7 +258,16 @@ export function applyTaskWrittenToCache(written: TaskWritten): void {
         updated_at: written.updated_at,
         phase: nextPhase,
       };
-      listCache.set(scopeKey, { ...cachedList, tasks: updatedTasks });
+      listCache.set(scopeKey, { ...cachedList, tasks: updatedTasks, etag: undefined });
+    }
+  }
+  if (terminalChanged) {
+    const affectedManager = written.manager?.trim() || "";
+    for (const [scopeKey, cachedList] of listCache) {
+      const scopeMgr = scopeManagerOf(scopeKey);
+      if ((scopeMgr === affectedManager || scopeMgr === "") && cachedList.etag !== undefined) {
+        listCache.set(scopeKey, { ...cachedList, etag: undefined });
+      }
     }
   }
   notify();
@@ -191,10 +276,14 @@ export function applyTaskWrittenToCache(written: TaskWritten): void {
 export function removeTaskFromCache(manager: string | undefined, id: string): void {
   const key = taskCompositeKey(manager, id);
   detailCache.delete(key);
+  const affectedManager = manager?.trim() || "";
   for (const [scopeKey, cachedList] of listCache) {
     const nextTasks = cachedList.tasks.filter((row) => taskCompositeKey(row.manager, row.id) !== key);
+    const scopeMgr = scopeManagerOf(scopeKey);
     if (nextTasks.length !== cachedList.tasks.length) {
-      listCache.set(scopeKey, { ...cachedList, tasks: nextTasks });
+      listCache.set(scopeKey, { ...cachedList, tasks: nextTasks, etag: undefined });
+    } else if ((scopeMgr === affectedManager || scopeMgr === "") && cachedList.etag !== undefined) {
+      listCache.set(scopeKey, { ...cachedList, etag: undefined });
     }
   }
   notify();
@@ -216,8 +305,7 @@ export function isTerminalTaskPhase(phase: string): boolean {
 }
 
 export function isNeedsYouTaskPhase(phase: string): boolean {
-  const parsed = parseCoreTaskPhase(phase);
-  return parsed === "needs_you" || parsed === "pending_review";
+  return parseCoreTaskPhase(phase) === "needs_you";
 }
 
 /** Filters flat Core task summaries by filter bucket and search text. */
@@ -266,4 +354,42 @@ export function taskWaitKey(wait: CoreTaskWait | undefined): string | null {
   if (!wait) return null;
   const parsed = parseTaskWaitKind(wait.kind);
   return typeof parsed === "string" ? parsed : "unknown";
+}
+
+/**
+ * Decides whether auto-pagination should request another cursor page.
+ * - On upgraded servers that honor `?filter=` (including rolling-upgrade empty filtered pages where
+ *   `tasks` is empty and `nextCursor` is present), `mixedResponse` is false and `nextCursor` is authoritative.
+ * - On older servers that ignore `?filter=` and return mixed-phase pages:
+ *   - `active` stops once `counts.open` open tasks have been collected.
+ *   - `needs_you` NEVER stops early based on `counts.needs_you` (older servers exclude deferred items
+ *     such as `can_wait` from `counts.needs_you`); because every `needs_you` task is open and
+ *     `counts.open` is consistent across server versions, it stops only once all `counts.open` open
+ *     tasks have been scanned.
+ *   - `done` stops once `counts.closed` terminal tasks have been collected.
+ */
+export function shouldContinueTaskPaging({
+  filter,
+  tasks,
+  counts,
+  nextCursor,
+}: {
+  filter: TaskListFilter;
+  tasks: readonly TaskSummary[];
+  counts: TaskListCounts;
+  nextCursor?: string;
+}): boolean {
+  if (!nextCursor) return false;
+  const matchedCount = filterTaskSummaries(tasks, filter, "").length;
+  const mixedResponse = matchedCount < tasks.length;
+  if (!mixedResponse) return true;
+
+  if (filter === "active") {
+    return counts.open > 0 && matchedCount < counts.open;
+  }
+  if (filter === "needs_you") {
+    const openScanned = tasks.filter((item) => !isTerminalTaskPhase(item.phase)).length;
+    return counts.open > 0 && openScanned < counts.open;
+  }
+  return counts.closed > 0 && matchedCount < counts.closed;
 }

@@ -18,31 +18,50 @@ import { useStore } from "../lib/store";
 import { rowCards } from "../lib/supervisor-held";
 import type { Session } from "../lib/types";
 import { NAV_RAIL_METRICS } from "../ui/nav-rail-metrics";
+import { Icon, type IconName } from "../ui/icons";
 import { StatusMark } from "../ui/StatusMark";
 import type { RowHover, RowHoverDetail } from "./SidebarRowHover";
 
-function Detail({ label, children }: { label: string; children: ReactNode }) {
+// The card is read at a glance (the owner, 2026-12-02: the label column read as a lump of text): the state, the tool
+// and the model as chips under the preview, then one line each with its mark, the labels kept for screen readers.
+function Detail({ label, icon, children }: { label: string; icon: IconName; children: ReactNode }) {
   if (!children) return null;
-  return <>
-    <dt className="text-ink-3">{label}</dt>
-    <dd className="min-w-0 wrap-anywhere text-ink-2">{children}</dd>
-  </>;
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <Icon name={icon} size={13} className="mt-0.5 shrink-0 text-ink-3" />
+      <dt className="sr-only">{label}</dt>
+      <dd className="min-w-0 wrap-anywhere text-ink-2">{children}</dd>
+    </div>
+  );
+}
+
+/** A chip under the preview: what the Agent is (its state, its tool, its model). */
+function Chip({ label, icon, children }: { label: string; icon?: IconName; children: ReactNode }) {
+  if (!children) return null;
+  return (
+    <span className="flex max-w-full min-w-0 items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-ink-2">
+      {icon && <Icon name={icon} size={12} className="shrink-0 text-ink-3" />}
+      <span className="sr-only">{label}</span>
+      <span className="min-w-0 truncate">{children}</span>
+    </span>
+  );
 }
 
 function Activity({ at }: { at?: string }) {
   const exact = exactTime(at).slice(0, -3);
   if (!exact) return null;
-  return <Detail label={t("sidebar-row-hover.active")}>
+  return <Detail label={t("sidebar-row-hover.active")} icon="clock">
     <time dateTime={at} className="tabular-nums">{relativeTime(at, Date.now(), true)} <span className="text-ink-3">· <span className="whitespace-nowrap">{exact}</span></span></time>
   </Detail>;
 }
 
-function CardContent({ title, titleDetail, preview, children }: { title: string; titleDetail?: string; preview?: string; children: ReactNode }) {
+function CardContent({ title, titleDetail, preview, chips, children }: { title: string; titleDetail?: string; preview?: string; chips?: ReactNode; children: ReactNode }) {
   return <>
     <p className="wrap-anywhere text-sm font-semibold leading-snug text-ink">{title}</p>
     {titleDetail && <p className="mt-1 wrap-anywhere text-submeta text-ink-3">{titleDetail}</p>}
     {preview && <p data-sidebar-hover-preview className="mt-2 line-clamp-3 wrap-anywhere text-meta leading-snug text-ink-2">{preview}</p>}
-    <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-t border-line pt-3 text-submeta leading-snug">{children}</dl>
+    {chips && <div data-sidebar-hover-chips className="mt-3 flex flex-wrap gap-1.5 text-submeta">{chips}</div>}
+    <dl className="mt-3 flex flex-col gap-1.5 border-t border-line pt-3 text-submeta leading-snug">{children}</dl>
   </>;
 }
 
@@ -76,19 +95,23 @@ function SessionDetails({ detail, row }: { detail: Extract<RowHoverDetail, { ses
   const origin = row.querySelector("[data-origin-mark]")?.getAttribute("aria-label");
   const sourceDetail = s.source_kind && !sessionCan(s, "send") ? sourceSubtitle(s) : origin || (source && sourceName(source));
   const workspace = s.workspace_cwd || s.cwd || s.worktree || s.space_name;
-  return <CardContent title={detail.title} titleDetail={detail.titleDetail} preview={preview}>
-    <Detail label={t("sidebar-row-hover.status")}>
-      <span className="flex items-center gap-1.5"><StatusMark state={state} size="sm" label={false} awaiting={awaiting} finished={finished} waiting={waiting} />{stateName(status)}</span>
-    </Detail>
-    <Detail label={t("sidebar-row-hover.tool")}>{launcher ? <Launcher session={s} launcher={launcher} tool={tool} /> : tool}</Detail>
-    <Detail label={t("sidebar-row-hover.model")}>{model && modelLabel(model)}</Detail>
+  const chips = <>
+    <span className="flex items-center gap-1.5 rounded-full bg-hover px-2 py-0.5 text-ink-2">
+      <span className="sr-only">{t("sidebar-row-hover.status")}</span>
+      <StatusMark state={state} size="sm" label={false} awaiting={awaiting} finished={finished} waiting={waiting} />{stateName(status)}
+    </span>
+    <Chip label={t("sidebar-row-hover.tool")} icon="tool">{launcher ? <Launcher session={s} launcher={launcher} tool={tool} /> : tool}</Chip>
+    <Chip label={t("sidebar-row-hover.model")} icon="sparkles">{model && modelLabel(model)}</Chip>
+  </>;
+  // where it runs, on one line: the tab, then where it came from
+  const where = [detail.tab, sourceDetail].filter(Boolean).join(" · ");
+  return <CardContent title={detail.title} titleDetail={detail.titleDetail} preview={preview} chips={chips}>
     <Activity at={s.updated_at} />
-    <Detail label={t("sidebar-row-hover.computer")}>{machine}</Detail>
-    <Detail label={t("sidebar-row-hover.workspace")}>{workspace}</Detail>
-    <Detail label={t("sidebar-row-hover.branch")}>{s.branch}</Detail>
-    <Detail label={t("sidebar-row-hover.tab")}>{detail.tab}</Detail>
-    <Detail label={t("sidebar-row-hover.source")}>{sourceDetail}</Detail>
-    <Detail label={t("sidebar-row-hover.todo")}>{s.todo?.title}</Detail>
+    <Detail label={t("sidebar-row-hover.computer")} icon="machine">{machine}</Detail>
+    <Detail label={t("sidebar-row-hover.workspace")} icon="folder">{workspace}</Detail>
+    <Detail label={t("sidebar-row-hover.branch")} icon="branch">{s.branch}</Detail>
+    <Detail label={`${t("sidebar-row-hover.tab")} · ${t("sidebar-row-hover.source")}`} icon="terminal">{where}</Detail>
+    <Detail label={t("sidebar-row-hover.todo")} icon="todo">{s.todo?.title}</Detail>
   </CardContent>;
 }
 
@@ -109,9 +132,11 @@ function PersonalDetails({ title, agent }: { title: string; agent: AgentSession 
     return () => controller.abort();
   }, [agent.id, hasDraft]);
   const at = new Date(agent.rankTimeMs);
-  return <CardContent title={title} preview={draft ? draft.lead + draft.text : latest}>
-    <Detail label={t("sidebar-row-hover.status")}>{stateName(agent.unreadCount > 0 ? "unread" : "idle")}</Detail>
-    <Detail label={t("sidebar-row-hover.source")}>{providerLabel(agent.provider)}</Detail>
+  const chips = <>
+    <Chip label={t("sidebar-row-hover.status")}>{stateName(agent.unreadCount > 0 ? "unread" : "idle")}</Chip>
+    <Chip label={t("sidebar-row-hover.source")} icon="link">{providerLabel(agent.provider)}</Chip>
+  </>;
+  return <CardContent title={title} preview={draft ? draft.lead + draft.text : latest} chips={chips}>
     <Activity at={agent.rankTimeMs > 0 && Number.isFinite(at.getTime()) ? at.toISOString() : undefined} />
   </CardContent>;
 }

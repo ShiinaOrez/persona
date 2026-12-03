@@ -1,18 +1,22 @@
 // The shell's live panel for a meeting recorded in this browser (core/ShellSlots.tsx `shell.live`, docs/web/web.md
 // "Meetings"): away from the Meetings page, the sidebar's foot (and a strip over a narrow screen's page, a button on the
-// folded rail) says the meeting records, with Pause and Back to Meeting; the page has the rest.
+// folded rail) says the meeting records, with Pause and Back to Meeting; the page has the rest. Mounted wherever the
+// recording module's code is loaded, it also starts finishing the meetings this browser kept and did not finish.
+import { useEffect } from "react";
 import type { ShellLivePlace } from "../../../core/module-host";
 import { t } from "../../../i18n";
 import { navigate, useRoute } from "../../../lib/router";
 import { Button } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { pauseRecording } from "./recorder";
+import { finishKeptMeetings, pauseRecording } from "./recorder";
 import { liveClock } from "./meeting-parts";
 import { useRecording } from "./MeetingsPage";
 
 export function LiveRecording({ place }: { place: ShellLivePlace }) {
   const rec = useRecording();
   const route = useRoute();
+  // the module's code is in: a meeting this browser did not finish goes up now, on whichever page
+  useEffect(() => void finishKeptMeetings(), []);
   if (!rec || (rec.phase !== "recording" && rec.phase !== "paused")) return null;
   if (route.name === "module" && route.base === "meetings") return null;
   const paused = rec.phase === "paused";

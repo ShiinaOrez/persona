@@ -573,4 +573,44 @@ describe("CommentMarks multi-instance CSS.highlights coordination", () => {
       window.requestAnimationFrame = origRaf;
     }
   });
+  it("hands the focus to the composer, caret at the end, once a comment is saved with a pointer", async () => {
+    await preloadCommentBar();
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(any-pointer: fine)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    const origRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    };
+    const dock = document.createElement("div");
+    dock.setAttribute("data-chat-dock", "");
+    const composer = document.createElement("textarea");
+    composer.setAttribute("data-composer-input", "");
+    composer.value = "Words typed before the comment";
+    composer.getClientRects = () => [new DOMRect(0, 700, 600, 40)] as unknown as DOMRectList;
+    dock.append(composer);
+    document.body.append(dock);
+    try {
+      const key = "test-save-focuses-composer";
+      const entry = mountPane(<ChatPane draftKey={key} itemId="m1" text="A passage to comment on." />);
+      seedComment(key, "m1", "A passage to comment on.", "passage");
+      act(() => entry.host.querySelector<HTMLButtonElement>('[data-comment-pin="1"]')!.click());
+      const save = document.querySelector<HTMLButtonElement>("[data-comment-bar] [data-comment-save]")!;
+      expect(document.activeElement).not.toBe(composer);
+      act(() => save.click());
+      expect(document.querySelector("[data-comment-bar]")).toBeNull();
+      expect(document.activeElement).toBe(composer);
+      expect(composer.selectionStart).toBe(composer.value.length);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      dock.remove();
+    }
+  });
 });

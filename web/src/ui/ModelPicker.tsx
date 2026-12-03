@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { ModelBinding } from "../lib/model-config";
 import { exactModelMatch, foldLauncherModels, type LauncherModelOption } from "../lib/launcher-model-binding";
 import { customModel, defaultDetail, defaultModel, LAUNCHER_DEFAULT_MODEL_ID, listedModel, matches, modelDetail, modelName, modelRows, type AgentModel, type LauncherModels } from "../lib/launcher-models";
+import { localizeModelDescription, localizeModelName } from "../lib/model-copy";
 import { cleanModelId } from "../lib/model-id";
 import { suggestModelId, typedModelProblem } from "../lib/model-id-input";
 import { Collapse, cx, IconButton, Spinner } from "./atoms";
@@ -81,9 +82,9 @@ export function ModelPicker({ models, model, followed = {}, defaultLabel, ownMod
     else if (rows[0]) onPick(rows[0].id);
     else if (typed) onPick(typed);
   };
-  const label = picked ? modelName(picked) : unlisted ? modelName({ id: unlisted }) : followLabel;
+  const label = picked ? localizeModelName(modelName(picked), picked.id) : unlisted ? modelName({ id: unlisted }) : followLabel;
   const detail = picked ? (picked.variants ? model : picked.custom ? t("ui-modelpicker.typed") : modelDetail(picked)) : unlisted ? (typing ? t("ui-modelpicker.typed") : t("ui-modelpicker.not_in_list")) : locked ? (ownModel ?? "") : defaultDetail(all, followed);
-  const fallbackDescription = (picked ?? (locked ? undefined : defaultModel(all)))?.description;
+  const fallbackDescription = localizeModelDescription((picked ?? (locked ? undefined : defaultModel(all)))?.description);
   const hasTriggerSecondary = Boolean((loading && !all.length) || (models.status === "error" && !unlisted && !typing) || detail || fallbackDescription);
   const otherLabel = all.some((m) => m.id !== LAUNCHER_DEFAULT_MODEL_ID && !m.custom) ? t("ui-modelpicker.other") : t("ui-modelpicker.enter_id");
   const typedRow = (m: AgentModel) => (
@@ -101,7 +102,7 @@ export function ModelPicker({ models, model, followed = {}, defaultLabel, ownMod
         aria-label={ariaLabel ? `${ariaLabel} · ${label}` : undefined}
         aria-expanded={open}
         onClick={onToggle}
-        title={picked?.description ?? (picked || unlisted ? undefined : defaultModel(all)?.description)}
+        title={localizeModelDescription(picked?.description ?? (picked || unlisted ? undefined : defaultModel(all)?.description))}
         className="flex h-9 w-full items-center gap-2 rounded-control bg-inset px-3 text-left shadow-hairline outline-none transition-colors enabled:hover:bg-hover focus-visible:shadow-[0_0_0_1px_var(--line-strong)] disabled:cursor-not-allowed"
       >
         <span className={cx("min-w-0 truncate text-[12.5px]", hasTriggerSecondary && "max-w-[60%]", locked ? "text-ink-3" : "text-ink", unlisted && "font-mono")}>{label}</span>
@@ -152,15 +153,16 @@ export function ModelPicker({ models, model, followed = {}, defaultLabel, ownMod
           </div>
           {/* the rows' 4 px corners: the box's 8 px less the list's 4 px padding (concentric) */}
           <div role="listbox" aria-label={t("ui-modelpicker.list_label")} className="max-h-[min(50vh,360px)] overflow-y-auto p-1">
-            {showDefault && <ModelRow name={followLabel} detail={defaultDetail(all, followed)} note={defaultModel(all)?.description} selected={!picked && !unlisted} onPick={() => onPick("")} />}
+            {showDefault && <ModelRow name={followLabel} detail={defaultDetail(all, followed)} note={localizeModelDescription(defaultModel(all)?.description)} selected={!picked && !unlisted} onPick={() => onPick("")} />}
             {unlisted && !query.trim() && <ModelRow name={modelName({ id: unlisted })} note={typing ? t("ui-modelpicker.typed") : t("ui-modelpicker.current_unlisted")} selected onPick={() => onPick(unlisted)} mono />}
             {own.map((m) => (
               <ModelRow
                 key={m.id}
-                name={modelName(m)}
+                name={localizeModelName(modelName(m), m.id)}
                 detail={modelDetail(m)}
-                note={m.description}
+                note={localizeModelDescription(m.description)}
                 badge={isCurrentDefault(m) ? t("ui-modelpicker.current_default") : undefined}
+                bridgeTier={m.edge_tier === "bridged_stable" || m.edge_tier === "bridged_experimental" ? m.edge_tier : undefined}
                 selected={m === picked}
                 onPick={() => onPick(m.id)}
               />
@@ -222,7 +224,7 @@ export function ModelPicker({ models, model, followed = {}, defaultLabel, ownMod
 
 // A row of the list: the model's name, then the id / concrete model it stands for, or its description when the name
 // already says that (Codex's GPT-5.5-Mini), plus an optional restrained badge for the launcher's current default model.
-function ModelRow({ name, detail, note, badge, selected, onPick, mono }: { name: string; detail?: string; note?: string; badge?: string; selected: boolean; onPick: () => void; mono?: boolean }) {
+function ModelRow({ name, detail, note, badge, bridgeTier, selected, onPick, mono }: { name: string; detail?: string; note?: string; badge?: string; bridgeTier?: "bridged_stable" | "bridged_experimental"; selected: boolean; onPick: () => void; mono?: boolean }) {
   const hasSecondary = Boolean(detail || note);
   return (
     <button
@@ -235,6 +237,14 @@ function ModelRow({ name, detail, note, badge, selected, onPick, mono }: { name:
     >
       <span className={cx("min-w-0 truncate text-[12.5px]", hasSecondary && "max-w-[60%]", selected ? "font-medium text-accent-ink" : "text-ink", mono && "font-mono")}>{name}</span>
       {detail ? <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">{detail}</span> : note ? <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3">{note}</span> : <span className="min-w-0 flex-1" />}
+      {bridgeTier && (
+        <span
+          data-bridge-badge={bridgeTier}
+          className="shrink-0 whitespace-nowrap rounded-full bg-orange-tint px-1.5 py-0.5 text-submeta font-medium text-orange"
+        >
+          {t(bridgeTier === "bridged_experimental" ? "ui-modelpanel.bridged_experimental" : "ui-modelpanel.bridged")}
+        </span>
+      )}
       {badge && (
         <span
           data-current-default-badge=""

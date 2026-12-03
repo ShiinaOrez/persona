@@ -86,7 +86,7 @@ export struct AssistantWelcome {
     if (id === 'today' || id === 'agenda') return Symbols.calendar;
     if (id === 'connect_mail' || id === 'mail') return Symbols.inbox;
     if (id === 'largest_folders') return Symbols.folder;
-    if (id === 'agents') return Symbols.device;
+    if (id === 'agents') return Symbols.machine;
     if (id === 'how_to_connect_model') return Symbols.gear;
     if (id === 'what_can_you_do') return $r('sys.symbol.questionmark_circle');
     return Symbols.persona;
@@ -190,15 +190,8 @@ export struct AssistantWelcome {
   build() {
     Column({space: this.environment.isCompactSlab ? 16 : 20}) {
       Column({space:12}) {
-        Stack({ alignContent: Alignment.Center }) {
-          Image(this.environment.dark ? $r('app.media.welcome_app_icon_dark') : $r('app.media.welcome_app_icon'))
-            .width(52).height(52).borderRadius(14).objectFit(ImageFit.Cover)
-        }
-          .width(56)
-          .height(56)
-          .borderRadius(16)
-          .backgroundColor(Colors.surface)
-          .border({ width: PhoneStyle.surfaceEdgeWidth(0.75), color: PhoneStyle.cardBorder(this.environment.dark), radius: 16 })
+        Image(this.environment.dark ? $r('app.media.welcome_app_icon_dark') : $r('app.media.welcome_app_icon'))
+          .width(52).height(52).borderRadius(14).objectFit(ImageFit.Cover)
           .shadow(PhoneStyle.cardElevation(this.environment.dark))
           .accessibilityLevel('no')
         Column({space:Tokens.spaceSm}) {

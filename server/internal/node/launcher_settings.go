@@ -69,7 +69,7 @@ func claudeAliasRequest(execution modelExecution, managed proto.ManagedLauncher,
 // servesClaudeIDs reports whether managed launcher l runs Claude model IDs: its own default model is one.
 // A tier alias (opus, sonnet…) counts as the model its tier runs, as the launcher resolves it.
 func servesClaudeIDs(l proto.ManagedLauncher) bool {
-	model := claudeLauncherDefaultModel(l.Model, managedEnv(l))
+	model := claudeLauncherDefaultModelFor(l.Model, managedEnv(l), l.DisableOneMillionSuffix)
 	if isTierAlias(model) {
 		model = providerAliasModel(l, model)
 	}
@@ -126,10 +126,12 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 	model, _ := merged["model"].(string)
 	var defaults map[string]string
 	var launcherDefault string
+	var disableSuffix bool
 	if managed, ok := n.managedLauncher(launcher); ok {
+		disableSuffix = managed.DisableOneMillionSuffix
 		launchEnv := managedEnv(managed)
 		defaults = managedClaudeModelDefaults(managed, launchEnv)
-		launcherDefault = claudeLauncherDefaultModel(managed.Model, launchEnv)
+		launcherDefault = claudeLauncherDefaultModelFor(managed.Model, launchEnv, disableSuffix)
 	}
 	settingsInherited, previous := claudeSettingsRouteHistory(env, model, launcherDefault)
 	explicit := aliases.Env()
@@ -142,18 +144,18 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 		}
 	}
 	configured := dispatchClaudeEnv(env, aliases, model, launcherDefault, defaults)
-	selected := resolveTier(planTier(requested), get)
+	selected := resolveTierFor(planTier(requested), get, disableSuffix)
 	if selected == "" || isTierAlias(selected) || strings.EqualFold(proto.TrimModelWindow(selected), "claude") {
-		selected = withMarker(requested, configured)
+		selected = withMarkerFor(requested, configured, disableSuffix)
 	}
 	if requested != "" && !isDefaultAlias(requested) {
-		for key, value := range claudeOverrideEnv(selected, get, func(key string) bool {
+		for key, value := range claudeOverrideEnvFor(selected, get, func(key string) bool {
 			if defaults != nil || settingsInherited != nil {
 				return slices.Contains(inherited, key)
 			}
 			_, set := explicit[key]
 			return !set && get(key) == configured
-		}) {
+		}, disableSuffix) {
 			env[key] = value
 		}
 	}
@@ -180,8 +182,12 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 }
 
 func claudeLauncherDefaultModel(model string, env []string) string {
+	return claudeLauncherDefaultModelFor(model, env, false)
+}
+
+func claudeLauncherDefaultModelFor(model string, env []string, disableSuffix bool) string {
 	get := func(key string) string { return envValue(env, key) }
-	return resolveTier(cmp.Or(model, get("ANTHROPIC_MODEL")), get)
+	return resolveTierFor(cmp.Or(model, get("ANTHROPIC_MODEL")), get, disableSuffix)
 }
 
 func claudeSettingsRouteHistory(env map[string]any, model, launcherDefault string) (inherited, previous []string) {
@@ -239,8 +245,12 @@ func managedClaudeModelDefaults(l proto.ManagedLauncher, env []string) map[strin
 // claudeOverrideEnv moves the model and its inherited routes together. For a native tier request, Claude keeps
 // its tier definitions and subagents follow the selected tier through its own inherit setting.
 func claudeOverrideEnv(model string, get func(string) string, inherits func(string) bool) map[string]string {
+	return claudeOverrideEnvFor(model, get, inherits, false)
+}
+
+func claudeOverrideEnvFor(model string, get func(string) string, inherits func(string) bool, disableSuffix bool) map[string]string {
 	nativeTier := isTierAlias(model) && anthropicEndpoint(get("ANTHROPIC_BASE_URL"))
-	model = resolveTier(model, get)
+	model = resolveTierFor(model, get, disableSuffix)
 	out := map[string]string{"ANTHROPIC_MODEL": model}
 	for _, key := range overrideModelEnvVars {
 		if key == "ANTHROPIC_MODEL" || !inherits(key) {
@@ -262,6 +272,10 @@ func claudeOverrideEnv(model string, get func(string) string, inherits func(stri
 // managedClaudeLaunchOverride aligns the child's environment and Persona's final settings before exec. Resume
 // commands can still refer to a shared settings file written before the model override was applied.
 func managedClaudeLaunchOverride(args, env []string, defaultModel string, defaults map[string]string, nodeDir string) ([]string, []string, error) {
+	return managedClaudeLaunchOverrideFor(args, env, defaultModel, defaults, false, nodeDir)
+}
+
+func managedClaudeLaunchOverrideFor(args, env []string, defaultModel string, defaults map[string]string, disableSuffix bool, nodeDir string) ([]string, []string, error) {
 	model := modelArg(args)
 	if model == "" || isDefaultAlias(model) {
 		return args, env, nil
@@ -270,14 +284,14 @@ func managedClaudeLaunchOverride(args, env []string, defaultModel string, defaul
 	get := func(key string) string { return envValue(env, key) }
 	// Older nodes still send the launcher Model separately from its env. The settings main model may already have
 	// been rewritten by a previous start, and the launcher's Env may independently override ANTHROPIC_MODEL.
-	launcherDefault := claudeLauncherDefaultModel(defaultModel, env)
+	launcherDefault := claudeLauncherDefaultModelFor(defaultModel, env, disableSuffix)
 	var settingsInherited []string
 	legacyModels := []string{launcherDefault}
 	inherits := func(key string) bool {
 		return claudeRouteInherits(key, get(key), defaults, settingsInherited, legacyModels)
 	}
 	if filepath.Dir(path) != filepath.Join(nodeDir, "launcher-settings") {
-		return args, identity.Environment(env, envList(claudeOverrideEnv(model, get, inherits))...), nil
+		return args, identity.Environment(env, envList(claudeOverrideEnvFor(model, get, inherits, disableSuffix))...), nil
 	}
 	settings, err := readLauncherSettings(path, "", "")
 	if err != nil {
@@ -295,10 +309,15 @@ func managedClaudeLaunchOverride(args, env []string, defaultModel string, defaul
 	}
 	settingsModel, _ := settings["model"].(string)
 	settingsInherited, legacyModels = claudeSettingsRouteHistory(settingsEnv, settingsModel, launcherDefault)
-	models := claudeOverrideEnv(model, get, inherits)
+	nativeTier := isTierAlias(model) && anthropicEndpoint(get("ANTHROPIC_BASE_URL"))
+	models := claudeOverrideEnvFor(model, get, inherits, disableSuffix)
+	effectiveModel := model
+	if !nativeTier && !isTierAlias(models["ANTHROPIC_MODEL"]) {
+		effectiveModel = models["ANTHROPIC_MODEL"]
+	}
 	changed := false
-	if current, ok := settings["model"].(string); ok && current != model {
-		settings["model"] = model
+	if current, ok := settings["model"].(string); ok && current != effectiveModel {
+		settings["model"] = effectiveModel
 		changed = true
 	}
 	for key, value := range models {

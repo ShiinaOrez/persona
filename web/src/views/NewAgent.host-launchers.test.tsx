@@ -74,7 +74,7 @@ beforeEach(() => {
     const url = String(input);
     asked.push(url);
     if (url.includes("/execution/catalog")) return json(null);
-    if (url.endsWith("/workspaces")) return json({ workspaces: [] });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: [] });
     if (url.includes("/model-config/purposes/")) return json(PURPOSE);
     const list = /\/machines\/[^/]+\/launchers\/([^/?]+)\/models/.exec(url);
     if (list) return json(LISTS[decodeURIComponent(list[1])] ?? { models: [] });
@@ -106,6 +106,7 @@ async function open() {
 
 async function openPanel() {
   await act(async () => pill().click());
+  await act(async () => { await vi.dynamicImportSettled(); }); for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click()); // four-dimension picker: New Agent opens on model + effort; these checks are of the engine & channel view
   await act(async () => vi.dynamicImportSettled());
   await flush();
   expect(panel()).not.toBeNull();
@@ -137,6 +138,7 @@ describe("New Agent's list follows Open in (#19313)", () => {
     expect(row("model:claude-sub\ndefault")).toBeDefined();
     expect(row("model:codex\ngpt-5.5")).toBeUndefined();
     act(() => pill().click());
+    await act(async () => { await vi.dynamicImportSettled(); }); for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); act(() => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click()); // four-dimension picker: New Agent opens on model + effort; these checks are of the engine & channel view
     await flush();
     // Orca again (the default, read already) and an explicit pick of it: no read of their own
     await openIn("Orca");

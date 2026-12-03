@@ -153,6 +153,7 @@ What an extension contributes where is written in the manifest's `contributes`: 
 | `memory_sources` (version 1, #13532, #13586) | `memory.` | `id`, `name` (1–80 characters, not only spaces, no control characters: what settings call the source); one per extension | Process speaks the protocol | The extension's memory, entry by entry: the manager reads it with `memory.entries` (`schema/extension/memory.schema.json`) and grades each entry by scene itself, and stops delivering the extension's own text outlets directly; the install page says so, the permission digest does not change; see "Memory sources" below |
 | `disk_offload` (version 1, #14576) | `offload.` | `id`, `name` (1–40 characters: the disk map offers "Offload to <name>"), `kinds?` (1–3 of `file`, `dir`, `app`, each once; omitted means `file`, `dir`), `restore?` (items can be brought back) | Process speaks the protocol | A provider for a computer's disk usage map: the map lists the enabled contributions, draws what the provider already holds of that computer beside the local map (`offload.inventory`), and, after the user confirmed and the computer's own protection rules agreed to every path, starts an offload or restore (`offload.run`, followed with `offload.job`, the optional `offload.cancel`; `schema/extension/offload.schema.json`). Asked by the manager only, each answer held to the schema; see "Disk offload" below |
 | `cloud_hosts` (version 1) | `cloud.` | `id`, `name` (1–40 characters: what the apps call the provider), `vendor` (a short lowercase id the apps draw as text), `custom_actions?` (at most 8, each id once: `id`, `title` (1–40 characters), `safety` (`read`, `confirm` or `destructive`), `confirm` (the confirmation's sentence, required unless `safety` is `read`)) | Process speaks the protocol; a sandboxed program reaches the vendor's API only through `permissions.network` | A provider for rented computers: the manager lists the instances of the user's accounts (`cloud.instances`, `cloud.instance`), binds a computer to its instance at the user's word, and, after the hub's safety gate passed, asks for an action (`cloud.action`: start, stop, reboot, hard reset, force stop, read the addresses back, snapshot, console, or a declared custom action; the optional `cloud.snapshots`; `schema/extension/cloud.schema.json`). Asked by the manager only, each answer held to the schema and re-checked; see "Cloud hosts" below |
+| `code_intelligence` (version 1) | `code_intel.` | `id` (`^[a-z0-9][a-z0-9_-]{0,63}$`), `name?` (1–80 characters), `capabilities` (at least one, each once: `definition`, `implementation`, `references`, `hover`, `symbols`; `workspace_symbols` and `call_hierarchy` are reserved and not asked yet), `languages?` (Language Server Protocol ids, each once, at most 64) | Process speaks the protocol | Code intelligence for the built-in file viewer: where a name is defined or implemented, where it is used, what it is, and a file's outline (`code_intel.status`, `code_intel.definition`, `code_intel.implementation`, `code_intel.references`, `code_intel.hover`, `code_intel.symbols`; `schema/extension/code_intelligence.schema.json`); see "Code intelligence for the file viewer" below |
 | `track_kinds` (version 1, #14574) | `track_kinds.` | `id`, `title`, `config` (`schema: 1`, the declarative `assistantwire.TrackKindConfig`: template, context, categories, rhythms, attention, supervision, usage, assembly, capture target, channels and sidebar) | Declarative only; the manager validates every field and option | The headless assistant track registry and execution policy. The optional `space-conversations` extension contributes the `space` kind. An extension-provided kind is read-only through the custom-kind API; disabling its provider hides its surface but preserves existing records and conversations. |
 | `web_shells` (version 1, #15396) | — | `id` (`a-z0-9_-`, not `builtin` / `default`), `name` (1–40 characters), `description?` (≤ 200 characters), `dir` (a directory in the package containing `index.html`) | Declarative is enough; every file stays inside `dir` (no symlinks or hidden files, ≤ 512 files, ≤ 8 MiB per file, ≤ 16 MiB total) | Opt-in custom Web/Desktop frontend shells served on the hub origin (**Settings › Advanced › Appearance**, `GET /api/v1/extensions/-/web-shells`), with a guaranteed `?shell=builtin` escape hatch and `/pake/*` fallback to the built-in OPAQUE assets; see "Web shells" below |
 
@@ -176,6 +177,57 @@ The apps do not call the program. They call the manager, and any of the user's d
 | DELETE | `/api/v1/text-lookup/words/{word}` | — | `{saved}` |
 
 The hub lists the feature `text_lookup`. When the dictionary comes or goes (the extension is installed, removed, enabled or disabled, or its contribution is switched) and when a save or remove succeeds, the manager sends `text_lookup_changed` with no fields; clients then read `GET /api/v1/text-lookup` again.
+
+### Code intelligence for the file viewer
+
+A `code_intelligence` contribution answers questions the built-in file viewer (the web's file view and the iPhone's
+file viewer) asks about a computer's source files: where a name is defined or implemented, where it is used, what it
+is, and the file's outline. The manager picks the first enabled, compatible extension with an enabled contribution
+whose program is running, by extension id then contribution id. When that extension also has a program on the
+computers, it is asked only about a computer its program runs on (`not_on_machine`) and only while that computer is
+connected (`machine_offline`). The manager calls the extension's program on the hub; reaching the computer (through
+`nodes.call` to its program there) is the provider's business.
+
+Every call carries `contribution` and `machine` (the computer's id). A position is a 1-based `line` and a 1-based
+`col` counted in Unicode code points, never UTF-16 units or bytes. `revision` is the viewer's `FileContent.revision`:
+a provider whose file changed since answers `stale` with the current revision in the error's `data`, and an empty
+revision is not checked. The provider decides which paths it reads (its repositories, never secrets) and answers
+`forbidden` for the rest; the manager only checks that a path is absolute, has no NUL and is at most 4096 bytes.
+
+- `code_intel.status` `{contribution, machine, ui_lang?}` → `{available, languages?: [{lang, status: ok|missing|disabled, binary?}], roots?}` (5 seconds).
+- `code_intel.definition`, `code_intel.implementation`, `code_intel.references` `{contribution, machine, path, repo?, line, col, revision?, ui_lang?}` → `{locations: [{path, repo?, rel?, line, col, preview?}], word?, no_server?, warming?}` (30 seconds).
+- `code_intel.hover` (the same parameters) → `{text, markdown?, word?, no_server?, warming?}`.
+- `code_intel.symbols` `{contribution, machine, path, repo?, revision?, ui_lang?}` → `{symbols: [{name, kind, detail?, container?, line, col, depth}], no_server?, warming?}`.
+
+`repo` names the repository a file belongs to when the provider cannot tell from the path (a toolchain's file an
+earlier answer pointed at: the viewer sends that answer's `repo` back). `no_server` names the language whose server is
+not installed: not an error, the viewer offers to install it. `warming` says the language's server just started and
+may not know the answer yet; the viewer asks once more a moment later. A program fails a call with one of the codes
+`invalid`, `not_found`, `forbidden`, `unsupported`, `stale`, `machine_offline` or `unavailable` (`CodeIntelErrorCode`).
+The manager keeps at most 200 locations with previews of at most 300 characters, 500 symbols and 16 000 characters of
+hover text.
+
+The apps do not call the program. They call the manager, and only a device with full credentials may (an answer-only
+device gets 403; no extension scope opens these routes):
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/v1/machines/{mid}/code-intel/status` | — | `{available, reason?, extension?, contribution?, name?, capabilities?, languages?, roots?}` (`CodeIntelState`). `available: false` is still 200, with `reason` `no_provider`, `not_on_machine`, `offline` or `failed` |
+| POST | `/api/v1/machines/{mid}/code-intel/definition` | `{path, line, col, repo?, revision?}` | the locations |
+| POST | `/api/v1/machines/{mid}/code-intel/implementation` | the same | the locations |
+| POST | `/api/v1/machines/{mid}/code-intel/references` | the same | the locations |
+| POST | `/api/v1/machines/{mid}/code-intel/hover` | the same | the hover |
+| POST | `/api/v1/machines/{mid}/code-intel/symbols` | `{path, repo?, revision?}` | the symbols |
+
+Errors are `{message, code, revision?}` (`CodeIntelError`): `400` `invalid` (a malformed body, a relative path, a line or
+column under 1), `404` `code_intel_unavailable` (no provider is on or running) or `code_intel_not_on_machine`, `409`
+`code_intel_machine_offline`, `403` `code_intel_forbidden` (the viewer quietly offers nothing), `404`
+`code_intel_not_found`, `422` `code_intel_unsupported` (also for a capability the manifest does not declare), `409`
+`code_intel_stale` with `revision`, `504` `code_intel_timeout`, `502` `code_intel_failed`. An unknown `{mid}` is 404.
+
+The hub lists the feature `code_intelligence`. When a provider comes or goes (its extension is installed, removed,
+enabled or disabled, or its contribution switched) or its settings are saved (the computers it runs on may have
+changed), the manager sends `code_intelligence_changed` with no fields; the viewer then reads the status again.
 
 ## Manifest `persona-extension.json`
 
@@ -585,7 +637,7 @@ To call the hub's HTTP API, an extension lists the scopes it uses in `permission
 | `sent.read` | Identify messages Persona sent as you in the knowledge base | No HTTP route: adds provenance to `kb.day`; also requires `kb.read` |
 | `kb.import_status` | Read progress for the selected Knowledge import | No HTTP route: the `kb.import_checkpoint` and (with `sent.read`) `kb.sent_markers` RPCs, for the one installation `kb.import_provider` binds ([knowledge.md](../assistant/knowledge.md) "Reading a selected import from an extension"). Granted by name only, not by the legacy `hub_api` or every-scope grant |
 | `kb.read` | Read the knowledge base | `GET /api/v1/kb/…`, `GET /api/v1/kb-search` |
-| `kb.write` | Change entries in the knowledge base | `PUT /api/v1/kb/{kind}/{id}`, not with terminal control characters (see below) |
+| `kb.write` | Change entries in the knowledge base | `PUT /api/v1/kb/{kind}/{id}`, not with terminal control characters (see below); with kind `agent-projects` it places an Agent session in projects ([knowledge.md](../assistant/knowledge.md), "Placing Agent sessions in projects") |
 | `inbox.read` | Read the Inbox | `GET /api/v1/inbox`, `/inbox/{id}`, `/inbox/mutes`, `/inbox/policies` |
 | `inbox.write` | Handle the Inbox | Mark as handled, draft, reply (text only: replies with `changes` or `/agent` still require full access), document status, mute, set policies, refresh |
 | `agents.read` | See the Agents and chats on your computers | `GET /api/v1/sessions…` (list, info, items, images, screen), `/interactions`, `/interactions/history` (paged by time, see "Question history"), `/agents…` (personal Agents), `/workspaces`, `/workspace-board`, `GET /api/v1/agents/triage` (the triage's switches, read-only: the PUT stays with full credentials, and a scoped device's `agents.read` does not open it); never the health space's chats or a private card (see "Never shown to extensions") |
@@ -2749,6 +2801,9 @@ The [source handler contract](source-api-handlers.md) defines the separate typed
 
 - `skills`: skill directories in the package (each with a `SKILL.md`). The hub brings them in `assistant.prepare` to the computer that runs the assistant (each skill's files only once per computer, after that only a digest;
   those the node reports as "missing" are brought again next time). The assistant's check of its directories every minute compares the skills' digests as well as the CLAUDE.md, so a skill that an upgrade changes reaches that computer within a minute even when the CLAUDE.md stays the same (#4256). The node puts them in `~/.persona/plugin-skills/<name>` and copies them into the assistant directory like built-in skills; the user's own skill with the same name takes precedence; they are removed from the assistant directory when the extension is disabled or uninstalled.
+  A skill named like a built-in that does not give way to extensions (`persona-office`) is not sent, with one exception: the
+  official office package's skill, which the hub sends with `granted` and which then takes the place of the built-in and of a
+  user's skill of that name (`docs/assistant/office.md` "From the office extension").
   In the skill list their source is `plugin`. One extension's skills total at most 8 MB.
 - `instructions`: a markdown file in the package, appended after the assistant's CLAUDE.md (starting with `<!-- plugin <id> -->`).
 - `gate`: a JSON file in the package, a **command gate** (#1468): a command in the extension's skills that calls an HTTP API as the user (`<command> METHOD PATH [BODY] [curl args]`; the command carries its own credentials).
@@ -2852,7 +2907,11 @@ skills; nothing else changes for them.
 - **Names**: a skill named like a built-in skill that does not give way to extensions (for example `persona-office`)
   is left out, so the built-in keeps its name and its no-ask rule. Between extensions, the first in the registry's
   order keeps a name and the others' skill of that name is left out (logged). An extension's skill never gets a no-ask
-  rule: its commands ask like any other.
+  rule: its commands ask like any other. The one exception is a built-in's place the host's own table grants
+  (`assistantskills` `builtinRules`, not the manifest): the official office package's `persona-office`, with its
+  program `office`, takes the built-in's place (sent with `granted`), and that program runs without a card at the path
+  the node wrote it to; every other skill of the name is left out
+  (`docs/assistant/office.md` "From the office extension").
 - **Delivery**: the manager sends each computer the whole set with `agent.skills.apply`
   (`docs/protocol/protocol.md`), first every skill's digest only, then, one skill per call, the files of each skill the
   node says it lacks. Every skill's digest is its `p2-` digest ("Programs in a skill", "Checked before use") over the

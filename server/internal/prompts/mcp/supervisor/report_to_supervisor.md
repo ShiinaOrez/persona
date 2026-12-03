@@ -29,6 +29,21 @@ Use phase when the task changes state. For a wait, supply wait_state with its sp
       "type": "string",
       "enum": ["preparing", "working", "waiting", "reviewing", "done"]
     },
+    "watch": {
+      "type": "object",
+      "required": ["condition", "until", "target", "wake"],
+      "description": "blocked reports only: park your own task with a bounded command watch; same risk admission and owner approval as task_review",
+      "properties": {
+        "condition": {"type": "object", "required": ["machine", "command", "trigger"], "properties": {
+          "machine": {"type": "string"}, "command": {"type": "string", "maxLength": 4096},
+          "interval_s": {"type": "integer", "minimum": 60, "default": 300},
+          "timeout_s": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
+          "trigger": {"type": "string", "enum": ["exit_code", "changed", "match"]},
+          "exit_code": {"type": "integer", "enum": [0, 1]}, "match": {"type": "string", "maxLength": 2048}
+        }},
+        "until": {"type": "string"}, "target": {"type": "string"}, "wake": {"type": "string"}
+      }
+    },
     "wait_state": {
       "type": "object",
       "required": ["waiting_on", "wait_target", "reason"],
@@ -84,7 +99,8 @@ Use phase when the task changes state. For a wait, supply wait_state with its sp
         "properties": {
           "number": { "type": "integer", "minimum": 1, "description": "one-based position in the task's done_when" },
           "state": { "type": "string", "enum": ["pending", "met", "not_met"] },
-          "evidence": { "type": "string", "maxLength": 600, "description": "required for met/not_met; command + output, link, or what is missing" }
+          "evidence": { "type": "string", "maxLength": 600, "description": "required for met/not_met; command + output, link, or what is missing" },
+          "artifacts": {"type":"array","maxItems":8,"description":"Optional proof. PR head_oid/deploy build identify the checked version; live fields are server-only.","items":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["pr","file","image","url","deploy"]},"url":{"type":"string"},"machine_id":{"type":"string"},"path":{"type":"string"},"label":{"type":"string"},"head_oid":{"type":"string"},"build":{"type":"string"}}}}
         }
       }
     },

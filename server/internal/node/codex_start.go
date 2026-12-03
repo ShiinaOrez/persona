@@ -376,14 +376,14 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	shells := n.startPaneShells(ctx, launch, created)
 	cmd := n.agentStartCommand(shellQuote(n.bin)+" codex-start "+shellQuote(file), shellQuote, shells...) // agentenv.go
-	done, err := n.runAgentCommand(ctx, launch, created, ws, "", cmd, shells...)                          // typedstart.go
+	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", cmd, shells...)                         // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
 			return nil, unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
 		}
 		return nil, err
 	}
-	defer done()
+	defer typed.done()
 	exited := paneStartExit{file: file}
 	var id string
 	if prepared != nil {
@@ -405,6 +405,17 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		if strings.TrimSpace(shown) == "" { // a screen Codex draws from the top of a tall pane: the bottom rows are blank
 			shown, _ = n.readPane(ctx, pane, "visible", 30)
 		}
+		// Preserve the self-deleting start script and the pane at the failure before cleanup can close it (#21297).
+		scriptName, scriptContent := typed.preserveScript()
+		var failCode string
+		var coded0 *rpc.Error
+		if errors.As(err, &coded0) {
+			failCode = coded0.Code
+		}
+		n.saveStartEvidence(startEvidenceRecord{
+			Engine: "Codex", Pane: pane, Workspace: ws, Cwd: cwd, Launcher: launcher,
+			Code: failCode, Error: err.Error(),
+		}, scriptName, scriptContent, shown)
 		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
 			// A switch's message (engine_switch.go) may be in the Codex the line started: no other start may get it too.
 			return nil, unconfirmedStart(fmt.Errorf("%v\n%s", err, lastLines(shown, 12)))
@@ -472,16 +483,24 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	n.joinCodexPanes(ctx)
 	if prepared != nil {
 		keep = true
+		// This route can still withhold the first message if the terminal is in
+		// the wrong directory. Creation itself already produced a native thread.
+		if b := backendLaunchFrom(ctx); b != nil && host.ParsePane(pane).Kind == host.Orca {
+			a := n.codexStartAgent(ctx, id, pane, cwd, proto.StatusWorking)
+			if n.backendAgentCwd(ctx, a, true) != b.executor.journal.Plan.RootPath {
+				if err := b.executor.recordLaunchSession(id); err != nil {
+					return nil, err
+				}
+				return nil, b.cwdMismatch()
+			}
+		}
 		if prompt != "" {
 			if err := n.sendCodex(ctx, id, prompt, nil); err != nil {
 				return nil, err
 			}
 		}
 	}
-	a, ok := n.agent(id)
-	if !ok {
-		a = host.Agent{Agent: "codex", PaneID: pane, Cwd: cwd, AgentStatus: proto.StatusWorking}
-	}
+	a := n.codexStartAgent(ctx, id, pane, cwd, proto.StatusWorking)
 	s := n.sessionFor(id, a)
 	s.Agent = "codex"
 	if host.ParsePane(pane).Kind != host.Botmux {
@@ -489,6 +508,20 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 		n.codexPaneControls(s, n.metaOf(id))
 	}
 	return s, nil
+}
+
+func (n *Node) codexStartAgent(ctx context.Context, id, pane, cwd, status string) host.Agent {
+	backendOrca := backendLaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca
+	if a, ok := n.agent(id); ok && (!backendOrca || a.PaneID == pane) {
+		return a
+	}
+	if backendOrca {
+		if a, err := n.paneAgent(ctx, pane); err == nil && a != nil && a.Agent == "codex" {
+			return *a
+		}
+		cwd = "" // A requested directory cannot verify an unobserved backend launch.
+	}
+	return host.Agent{Agent: "codex", PaneID: pane, Cwd: cwd, AgentStatus: status}
 }
 
 // codexOnRemote: the launcher attaches to an app-server of its own (--remote).

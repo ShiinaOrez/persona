@@ -286,19 +286,40 @@ Core reads report saved execution gates even when `todos_v2` is disabled.
 | `GET /api/v1/tasks/{id}/timeline` | Retained lifecycle facts in chronological order. An event can carry a `cause_ref` when its source is recorded. |
 | `GET /api/v1/tasks/{id}/images/{image}` | Private image bytes for full and answer devices. |
 
-Counts describe all visible matches before pagination. `open` counts each
-nonterminal task, including deferred tasks. `closed` counts each done or
-cancelled task. `needs_you` counts open tasks in Needs you, excluding quiet
-tasks and decisions that can wait.
+Use the optional `filter` to select which tasks can appear on a page.
+
+- `active` includes all nonterminal tasks.
+- `needs_you` includes tasks whose Core phase is `needs_you`.
+- `closed` includes tasks whose Core phase is `done` or `cancelled`.
+
+Omit `filter` or leave it empty to page through all visible tasks together.
+Keep the same filter when following a cursor. An unsupported value returns
+`400 invalid_task_filter`.
+
+Every page includes totals across the full visible list. `open` counts the
+active tasks and `closed` counts done and cancelled tasks. The flat Core list
+uses `TaskListCounts.needs_you` for the `needs_you` filter total. It counts
+every task in that phase, including decisions that can wait and quiet tasks
+when they have that phase. Navigation badges and `/api/v1/todos` use
+`TodoCounts.needs_you` (`todos_needs_you`) for immediate attention, excluding
+quiet tasks and decisions that can wait.
 
 Use `X-Persona-Manager` or `?manager=` to choose one Manager. A detail, timeline
 or image read without a selector uses the default Manager. Unqualified device
-list and revision reads aggregate the participating Managers. If any
-participant lacks the contract, the Hub returns `409 tasks_contracts_unavailable`.
-A failed participant prevents the Hub from issuing a cursor for an incomplete
-page. A missing or hidden task returns `404 task_not_found`.
+list and revision reads aggregate the online Managers that offer the read
+contract. Managers with filter support apply it before paging. The Hub takes
+a merged page window in the shared order and derives `next_cursor` from its
+last row if more rows remain. It then keeps the rows that match the filter.
+During a rolling upgrade, older Managers can return unfiltered rows, so a
+merged page can be short or empty. Follow `next_cursor` whenever it is present,
+even if `tasks` is empty. The Hub sums each Manager's full visible totals.
+Older Managers report `needs_you` under their previous counting rule. A
+direct read uses the selected Manager's filter behavior. A failed participant
+prevents the Hub from issuing a cursor for an incomplete page. A missing or
+hidden task returns `404 task_not_found`.
 
-The list's `ETag` identifies one page. `X-Persona-Tasks-Revision`, when present,
+The list's `ETag` identifies the returned page, including its filtered rows.
+`X-Persona-Tasks-Revision`, when present,
 identifies the full snapshot and can be reused in `If-None-Match` on the revision
 route. The Hub includes the participant identities in the merged revision. An
 extension granted `todos.read` can list and read visible tasks and timeline
@@ -801,7 +822,7 @@ completion mode and saved delivery evidence.
 - **`off`**: closes strictly on `done_when` with no PR/issue or deploy delivery gate.
 - **`live` (legacy `done_needs_delivery: true`)**: a code-change task is "done" only when live and tested, not when a PR is opened or merged. Judging only whether an Agent says finished leaves many tasks at "PR opened", "merged but off by default" or "not deployed" while showing Done. Enable via `assistant.delivery_gate` = `"live"` or legacy `assistant.done_needs_delivery` = `true` (`PUT /api/v1/assistant` with `{"delivery_gate": "live"}` or `{"done_needs_delivery": true}`); effective from the next judgment and next dispatched task. When `live` is active:
 
-- **State criteria at dispatch.** For tasks requiring live delivery, the dispatch prompt asks for real measurements and reminds the Agent to obtain any required approvals. `report_to_supervisor` can record `delivery_pr` and `wait_state`.
+- **State criteria at dispatch.** For tasks requiring live delivery, the dispatch prompt asks for real measurements and reminds the Agent to obtain any required approvals. `report_to_supervisor` can record `delivery_pr` and `wait_state`. An explicit GitHub delivery URL is resolved on the Node with its authenticated author identity independently of the session cwd. Automatic report-text and artifact discovery still requires checkout/native-action ownership proof. Active-task, saved-reference and conflicting-delivery checks apply to both paths.
 - **Delivery evidence.** Structured tasks use their bound PR and deployment observations. Legacy done judges can return explicit `delivery`, `gate`, and `unblock` fields. The hub checks a reported live delivery against the bound PR and running build where available. Gate text describes the wait, and `unblock` identifies its actor.
 - **Review criteria.** `completion_mode` of `draft` or `ready` uses the task's criteria. `landed` uses the merged gate, and `verified` uses the live gate. `inherit` and older missing values use the configured gate. Explicit owner requests and `user_check` keep their own review rules.
 - **Delivery PRs wake open tasks, parked ones too** (#13100, #14049, `assistant/pr_merge_wake.go`, `assistant/pr_link_follow.go`): the PR status sweep also reads delivery-role (or role-less) repository-link PRs the stage does not name—for both supervised tasks and open concerns—by adding them to the stage's earlier `prs`; `reference` links stay out. When every delivery PR is merged or closed with at least one merged (the last may close rather than merge), the supervisor gets one `pr_merged` wake per PR, idempotent across sweeps and restarts. A park waiting on that PR keeps its own `review` wake; any other park (a date, someone else) is not ended, and the wake names what it waits for. A wake for a PR closed unmerged names the task's other linked PRs that may continue it. For an open concern (`kind = "concern"`), when all directly bound delivery PRs have merged and no `part_of` child remains open, the hub emits one durable, idempotent `pr_merged` wake to the main conversation instructing independent verification and `concern_report` closeout (never `task_review` or auto-close).
@@ -824,6 +845,11 @@ completion mode and saved delivery evidence.
   Reopening a task leaves its previous decision in review history. A new judgment can renew the same approval after rework.
 - **Batch user approvals**: assistant live snapshot lists delivery blockers after each task; open tasks with `unblock = user` get a separate "Waiting for user approval to go live" group (oldest ten). On a supervised task an owner hold no review followed reads `unblock = supervisor` and is not in that group (#13191, `docs/assistant/agent-work.md` "Closeout").
   Assistant CLAUDE.md tells it to present these together in one message; after user approves in one reply, use `agent_send` to notify the corresponding Agents separately, rather than asking anew for every item.
+
+
+A task with no formal brief criteria and an empty supervision `done_when` carries a read-only `goal_review` (null for formal scope, omitted by older managers). Exact goal/request checks move into that projection rather than the criterion count; the stored scope and review history are unchanged. Only the latest review supplies goal evidence, so a historical goal receipt cannot displace the current final-report fallback. The Web shows a collapsible Goal and core products without a satisfied fraction. Pass keeps the existing task acceptance path; Return sends feedback through the round-bound task route with `verification: true` and `asked_at`, never a synthetic criterion action. A definite send failure keeps that round retryable; delivery is serialized with Pass, and successful or uncertain delivery invalidates the old Pass. Tasks with formal criteria keep their criterion behavior.
+
+Acceptance cards show registered criterion artifacts and the latest supervisor checks as core products. When file or image products are not registered, full devices may read `GET /api/v1/todos/{id}/deliverables`: the manager checks the linked session, task round and ended-turn source before returning final words for the normal file/link previews. It does not read arbitrary sessions or derive a PR merge from prose; PR facts keep their observation date. Reads are bounded and do not change criteria, evidence or acceptance. A request quoted by a legacy check outside the formal brief is excluded from the read projection only when the complete original source matches exactly; formal criteria and stored history remain intact.
 
 ## Spot-check reviews
 
@@ -1346,6 +1372,20 @@ owner decision snapshot in `owner_abandoned_follow_ups`; `todo_get` exposes thes
 has no investigation report of its own. This is abandonment, never completion evidence or a met criterion. Source
 records are saved before cancellation: a later close failure leaves an auditable record and an open, retryable task.
 Ordinary tasks keep their existing workflow.
+
+### Verified owner chat cancellation
+
+`task_decided` accepts an optional `quote` selecting an owner message ID or exact words from the recording
+conversation, including a verified owner quote it received. The hub verifies the source, requires `said` to match
+the owner's words, and retains both words and source through record-only and relay paths. For a received
+investigation follow-up, its latest effective decision may authorize `owner_cancel_decision_id` only when recorded
+by the main conversation or its current supervisor and backed by that verified owner input. Source findings retain
+owner abandonment rather than invented completion.
+
+An older conversation-recorded manual decision can qualify only if its saved words can still be independently
+verified against an actual owner message. Agent notes and unsupported manual reasons remain insufficient. Reopened
+tasks, newer/superseding decisions, revoked quotes, unrelated conversations and input predating the task or findings
+are refused. Missing old words cannot be reconstructed from an Agent's claim.
 
 ## Parked tasks
 
@@ -1935,6 +1975,43 @@ use the owner's confirmation card. Reads and retitle previews run as soon as req
 - **Code**: iOS `apple/Shared/TodoListFilter.swift` (`TodoListLogic`, pure, `TodoListLogic.list` the filtered sections and the line; `TodoListFilterTests`; the week from `TodoCalendar.userCalendar`), the button and the list in `apple/Persona/Views/Todos/TodosView.swift`, kept in `UserDefaults` (`todos.filter`, `todos.sort`); `TodosListTests` (UI, mock hub `MOCK_TODO_LIST=1`) taps "N related" and the filter.
 - **Code**: web `web/src/lib/todo-list-filter.ts` (pure: `matchesListFilter`, `listFilterCounts`, `sortTriageGroups`, `hiddenWaiting`; `todo-list-filter.test.ts`), the button, chip and line in `web/src/views/Todos.tsx` (`Todos.filter.test.tsx`), kept in `localStorage` (`persona.todos.filter`, `persona.todos.sort`). The filter also narrows the grouping by folder; the order applies to the status sections. The header's counts follow the filter, not a search.
 
+## Smart Categories
+
+Smart Categories (#21001) are an optional way to organize the legacy To-dos list across Personal and Tasks. Each manager
+keeps up to eight ordered categories in its Postgres settings, and each to-do has at most one assignment in
+`todo_category_assignments`. The assignment is separate from the authoritative to-do ledger. The `#19908` Task Kernel,
+personal checklist and workspace contracts keep their own storage and switches.
+
+In Web To-dos, open the grouping menu and choose **Manage categories**. The toolbar gains a category filter and **By
+category** grouping when categories exist. Starter categories fill the settings form for review. Automatic matching and
+the optional AI fallback both start off. Saving, pausing or reordering categories applies to new to-dos and later edits
+to their titles, projects, origins or repositories. A category can be paused for automatic matching while keeping its
+existing assignments and manual choices. Removing a category clears it from the list and preserves manual locks on its
+to-dos.
+
+Rules use a linked repository URL, a knowledge-base project slug, a source, a literal title phrase or a Go regular
+expression applied case-insensitively to the title. Repository rules take precedence over project rules, then source
+rules, then title rules. Category order breaks ties. A GitHub Inbox item matches either the GitHub or Inbox source rule.
+These checks use zero model calls. The opt-in fallback queues one bounded background classification per unmatched
+to-do. It sends only the title, candidate IDs, names and hints to the configured Inbox triage model, with the KB model
+available when triage is unconfigured. Inference and result persistence run separately from the foreground category
+lock. The store applies a result only while its input attempt and catalog revision are current. A full queue, an
+unavailable model or an unclear result leaves the to-do uncategorized. The classifier cannot start work or change a
+task's lifecycle.
+
+Legacy list and detail rows expose optional `category_id` and `category_source` (`auto_rule`, `auto_ai`, `manual`).
+Choosing a category or choosing Uncategorized manually locks that to-do. The detail offers a rule based on one linked
+repository, the project, or the title phrase, in that order. Saving the rule requires the same manual assignment and
+matching evidence to still be present. The same rule is moved into the selected category if it existed elsewhere.
+Category writes use the list revision and push so active clients can refresh without changing the board or count revisions.
+
+| Owner route | Contract |
+| --- | --- |
+| `GET /api/v1/todos/categories` | The selected manager's `revision`, `enabled`, optional `use_ai` and ordered `categories`. A new manager returns an empty list. |
+| `PUT /api/v1/todos/categories` | Replace the catalog using its current `revision`. Omit `id` for a new category. A stale revision returns `409`. |
+| `PUT /api/v1/todos/{id}/category` | Set `category_id` to a known ID or `""` for Uncategorized. Returns the manual assignment and a `rule` suggestion when available. |
+| `PUT /api/v1/todos/{id}/category/rule` | Save the supplied `category_id` and `rule` suggestion. Returns the updated catalog. A stale suggestion returns `409`. |
+
 ## Project
 
 #2581. A to-do can belong to one knowledge-base project (`todos.project`, its slug; `todo_project.go`), usually a long-term one standing for an area of the user's work. The knowledge base already keeps these areas with a summary and a timeline; the to-do only points at one.
@@ -2495,7 +2572,9 @@ These routes require full credentials for extension access, like machine worktre
 removal. The extension scopes for to-do metadata and naming plans do not grant physical worktree access.
 
 The assistant's `todo_workspace` tool exposes inspect, prepare, cancel and cleanup with the same
-contract. Preparation and cleanup never start an Agent or change task stage. Missing support returns
+contract. Cancel and cleanup require an explicit `operation_id`. If it is missing, the tool includes
+the current operation ID when available so the caller can name its intended target. Preparation and
+cleanup never start an Agent or change task stage. Missing support returns
 `unsupported`; it never falls back to engine creation. Errors carry code, stage, operation, repository,
 path and available actions; partial results remain in the operation record. Raw Git stderr and embedded
 credentials are not returned. Default refs are discovered from remote HEAD and fetched on the Node;
@@ -2563,6 +2642,12 @@ the launch use lock and start the session at the container root. Pass
 launch directly into an existing saved or prepared `container` workspace (a
 non-container `root` plan is rejected). The `new`, `existing` and `none` choices
 remain available. A capable Node prepares an isolated `new` workspace.
+
+Continuing or re-dispatching a to-do with `workspace: "new"` on a different computer requires
+a clean source checkout and confirmed release of every prior use. The Manager checks the original
+Node and reserves a separate workspace on the destination. The original checkout stays on disk and
+its operation remains available for inspection and explicit cleanup. The move is refused if the
+original Node cannot confirm the checkout's identity, cleanliness and lack of active owners.
 
 For an owner starting a to-do directly, including one created by hand, use
 `POST /api/v1/todos/{id}/backend-workspace/start`. Send `operation_id`,
@@ -2688,3 +2773,53 @@ When a coding Agent cannot continue a to-do on its current provider or launcher 
   - `GET /api/v1/todos/{id}` includes an optional `handoff` field (the latest handoff record; omitted for extensions and ignored safely by legacy clients).
   - `GET /api/v1/todos/{id}/handoffs` returns all recorded handoff artifacts for the to-do, newest first.
   - `POST /api/v1/todos/{id}/handoff` lets the owner preview (`preview: true`), defer on missing sources (`defer_on_missing_sources: true`), or execute an auditable continuation onto an eligible target without requiring a response from the previous model.
+
+### Command-backed parked waits
+
+A `task_review` with verdict `parked` can use `evidence.kind: "watch"`, `waiting_on: "external_event"`, and a `watch` object containing `machine`, `command`, and `trigger`. The evidence still names its `target`, observable `wake`, and `next_actor: "external"`. `interval_s` defaults to 300 (minimum 60); `timeout_s` defaults to 30 (maximum 120). The watch ends with its parking round, its explicit stop, or its deadline, at most 30 days away.
+
+The hub's assistant manager stores conditions, observations, exact command/computer approvals, execution leases and pending wakes in PostgreSQL. It resumes due work after restart; a lease abandoned during a check expires before another manager retries it. The node executes through the routine-check runner, bounds concurrency to eight, cancels the process group on timeout, hashes all command output, and returns at most 2 KB of untrusted output summary. Older nodes that do not implement `watch.check` cannot supply watch evidence.
+
+Triggers are `exit_code` (0 for success or 1 for a negative predicate such as a missing process), `changed` (first successful result establishes the output-hash baseline), and `match` (literal substring over all output, including bytes beyond the retained summary). Startup failure, timeout, offline computers and execution errors never count as hits. Three consecutive failed checks request one supervisor review. A hit requests review of the same task and parking round; it never completes the task. The output is untrusted evidence, not instructions for the supervisor. Observation failures use `failure: {code, message}` with closed codes `unavailable`, `timeout`, `cancelled`, `invalid_result` and `execution_failed`. New writes never emit a string `error`. Storage reads migrate historical string errors to `execution_failed` while preserving the baseline, counters and check time; clients render only the inert message. Older clients may omit this newly optional failure detail until upgraded.
+
+Prohibited destructive operations, output redirection, shell pipes into interpreters and credential paths are rejected. Only explicitly recognized read-only forms run without an owner decision. Unrecognized syntax and all other commands require a permission card approving the exact command on the exact computer; that combination is retained for later watches. Classification is an admission policy, not an operating-system sandbox.
+
+Agents may attach the same kind of watch to their own task with a blocked `report_to_supervisor`: `watch` contains `condition` (the watch object), `until`, `target`, and `wake`. They cannot choose another task. The same validation, risk classification and owner approval apply.
+
+A command-backed wait survives Agent status replies, ordinary turn starts and native loop replies. Only the recorded condition, repeated check failures, an explicit review or stop, or the deadline changes that wait. Loopback HTTP checks are low risk only when curl disables its default configuration with `-q` or `--disable` as its first argument and reads a recognized health endpoint without query parameters. Arbitrary loopback URLs still require approval. A single-file `cat <path>` with no flags or shell syntax is a recognized read-only form; credential paths remain forbidden. A high-risk admission publishes a durable permission card in the supervisor conversation and immediately returns `pending approval; not parked`, including the card ID. The card routes to the supervisor computer, independently of the execution computer. Approval grants only the exact command/computer, never parks a task automatically; retry admission after the owner approves. A pending, denied, expired or assistant-answered card is not approval or a successful park.
+
+Clients show the recorded condition and observation. Checking now queues one bounded observation; stopping cancels the watch's authority to wake the supervisor, including results that arrive afterward. A request carries `park_at`, so a stale screen cannot control a later parking round.
+
+Polling cannot reconstruct transitions that occurred between observations: an A → B → A change during a disconnect can be missed entirely. Use a durable external event source when every transition matters.
+
+### Private read-only watch commands
+
+Operators can add `park_watch.read_only_commands` to the manager's existing `manager.json`. Each entry is a complete
+argument array, for example `["custom-cli", "jobs", "get", "42", "--format", "json"]`. Entries match every argument
+exactly; they are not prefixes, regular expressions or shell patterns. Only `get`, `list` and `status` read shapes
+(including nested resource commands such as `record get`) qualify. Write verbs, pipelines and redirection do not
+automatically qualify, even when configured. The built-in policy names only generic public command shapes; private
+tools and resource identifiers stay in the operator's configuration. Missing, unreadable or invalid configuration
+requires owner approval. The manager checks this policy again before each execution, so removing an entry revokes its
+automatic approval. Previously granted exact command/computer approvals remain independent.
+
+Stopping a watch persists for its parking round and is projected as `wait.watch.stopped`; reloading a client does not
+resume it. Checking now or stopping echoes the server's `park_at`, protecting a newer parking round from stale cards.
+
+## Structured criterion evidence
+
+Task owners inspect evidence in the existing Web acceptance cards. Agent `report_to_supervisor.criteria` entries and supervisor `task_review.checks` accept optional `artifacts` alongside legacy `evidence` text. Each artifact has a `kind` (`pr`, `file`, `image`, `url`, `deploy`), optional `label`, and the corresponding `url`, absolute `path` with linked `machine_id`, PR `head_oid`, or deployment `build`. Up to eight artifacts belong to one criterion. The current criterion ledger and review history retain them through restart and reordering. A report still does not accept the task.
+
+A PR records the checked head supplied by the reporter, or the task's existing observed head when omitted; without either, registration asks for `head_oid`. A deployment always names the checked build; optional `head_oid` pins the full checked commit. Build-only historical claims remain readable but cannot establish commit containment. These recorded revisions are claims, not live observations. Callers cannot set `stale` or `current_build`: those are server projection fields. Registration fetches no caller-supplied URL. File previews only use computers linked to the task and open read-only. Unknown artifact kinds, unsafe URLs and unrelated computers fail validation before criterion writes. Old text-only reports remain valid. `todo_get` prints registered artifacts alongside text evidence, including their checked revisions; its text evidence line is not an inventory of all proof.
+
+## Reviewing one acceptance criterion
+
+On hubs announcing `todo_criterion_review`, the Web Needs You tray presents **Your decisions** first and **Your acceptance review** below, in the same panel. The calm verification shortcut opens that same panel. Existing urgent Needs You and optional-verification counts retain their definitions: no new total is invented, and an item with both kinds of work has one decision row with its acceptance summary underneath. Existing recommendation, deadline and custom-answer controls remain above acceptance. The full task detail follows that order too.
+
+Each criterion's optional `review` is a server-issued action capability: `revision` binds to its text, evidence, checked/current head or build and task reopen scope, and `actions` names pass/return. Clients need both the hub feature and this capability; older hubs/managers keep read-only evidence. A return needs a reason. A stale revision is a conflict, with the Web keeping the typed reason for recheck. Passing updates only that item's checked revisions and owner attribution; it never closes the whole task or answers its decision. Returning preserves every other criterion and task decision, sends a prompt naming only that item through the existing Agent delivery path, and constrains subsequent Agent reports and supervisor checks to the returned scope until the owner passes it. A failed Agent send still leaves the return recorded and reports delivery failed; it is not silently retried as a fresh send.
+
+The bounded PR observation pass includes criterion reference PRs independently of delivery roles and rotates older observations first. A changed head marks only matching evidence stale, retaining the checked head and author. The configured hub's public health build is observed in the same pass for deployment evidence with no external URL. External deployment URLs are references only: the manager never probes arbitrary URLs and leaves their current build unknown. Evidence without a checked revision, including legacy text-only evidence and unpinned links, never expires merely because an observation changes. A different build alone never expires deployment proof: a matching serving manifest or a successful forge ancestry comparison establishes whether the pinned commit remains included. Missing pins, stale manifests, truncated histories and failed provider reads remain unverified; only confirmed exclusion marks deployment proof stale. The merge state is terminal and never expires with age or head changes. Other provider observations older than the existing 15-minute freshness window display unknown on the Web's shared minute clock, including artifact-only PRs; owners can retry a task-bound forge read without changing checked evidence. Observations do not rewrite checked revisions. Expired items are excluded from satisfied progress on this Web surface; older clients remain wire-compatible and show expired criteria as pending; the Web additionally names the expired evidence.
+
+Provider observations live separately in the Postgres-backed `assistant.criterion_observations` cache; polling never advances the authored supervision progress clock or rewrites criterion evidence. `version_changed_at` retains changes to mutable PR heads, so restoring an earlier open head still requires recheck while unchanged successful reads keep an open review revision valid. Deployment containment is recomputed for the pinned commit independently of build names. A return reason is separate from legacy text evidence, retaining the original proof for inspection.
+
+Recorded proof time (`evidence_at`) is independent of the last owner action (`at`): returning an item does not renew an old proof. The wire downgrades a formerly met item with expired evidence to pending for every client, while the stored Agent/supervisor claim remains intact. A confirmed mutable-head mismatch or deployment exclusion requires recheck; an older contradictory observation cannot approve a newer claim. Merged PR evidence remains terminal.

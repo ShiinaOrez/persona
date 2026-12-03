@@ -276,13 +276,54 @@ struct AssistantModelChoiceTests {
         #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "codex-cli", launcherAgent: "claude-code"))
         #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "codex", launcherAgent: nil))
         #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "claude", launcherAgent: "claudecode"))
-        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "dsh", launcherAgent: "codex"))
-        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "claude", launcherAgent: "dsh"))
+        // All server-recognized assistantKind runtimes are detected, including agy / antigravity and dsh.
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "agy", launcherAgent: "claude"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "antigravity", launcherAgent: "codex"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "claude", launcherAgent: "antigravity"))
+        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "agy", launcherAgent: "antigravity"))
+        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "antigravity-cli", launcherAgent: "agy"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "dsh", launcherAgent: "codex"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "claude", launcherAgent: "dsh"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "pi", launcherAgent: "claude"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "cursor", launcherAgent: "gemini"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "opencode", launcherAgent: "qwen"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "kimi", launcherAgent: "trae-cli"))
+        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "trae-cli", launcherAgent: "traex"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "omp", launcherAgent: "grok"))
+        #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "droid", launcherAgent: "claude"))
+        // Truly unknown runtimes and omitted session agents remain selectable so nothing is refused on a guess.
+        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "custom-unknown", launcherAgent: "codex"))
+        #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: "claude", launcherAgent: "custom-unknown"))
         #expect(!AssistantModelChoice.isOtherEngine(sessionAgent: nil, launcherAgent: "codex"))
         #expect(AssistantModelChoice.isOtherEngine(sessionAgent: "", launcherAgent: "codex"))
         #expect(AssistantModelChoice.otherEngineName("codex-cli") == "Codex")
         #expect(AssistantModelChoice.otherEngineName("Codex") == "Codex")
         #expect(AssistantModelChoice.otherEngineName("claude") == "Claude Code")
+        #expect(AssistantModelChoice.otherEngineName("agy") == "Antigravity CLI")
+        #expect(AssistantModelChoice.otherEngineName("antigravity") == "Antigravity CLI")
+        #expect(AssistantModelChoice.otherEngineName("gemini-cli") == "Gemini CLI")
+        #expect(AssistantModelChoice.otherEngineName("cursor-agent") == "Cursor")
+        #expect(AssistantModelChoice.otherEngineName("omp") == "Oh My Pi")
+        #expect(AssistantModelChoice.otherEngineName("trae-cli") == "TRAE CLI")
+        #expect(AssistantModelChoice.otherEngineName("dsh") == "DSH")
+        #expect(AssistantModelChoice.otherEngineName("custom-unknown") == "custom-unknown")
+    }
+
+    @Test func agyRuntimeAliasMatchesInSwitchNeededAndKeepsOwnEffectiveWhenMainDefaultIsClaude() throws {
+        let agyNameless = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"box","session_id":"s-agy","agent":"agy","source_kind":"runtime","source_instance_id":"agy","model":"gemini-3-pro","effort":"high"}"#.utf8))
+        let agyTarget = Launcher(name: "agy", model: "gemini-3-pro", agent: "antigravity", assistant: true, source: "agy")
+        let claudeTarget = Launcher(name: "claude", model: "claude-opus-5-5", agent: "claude", source: "builtin")
+        #expect(!AssistantModelChoice.switchNeeded(session: agyNameless, target: agyTarget))
+        #expect(AssistantModelChoice.switchNeeded(session: agyNameless, target: claudeTarget))
+
+        // Main Chat default is Claude, but the running conversation is on AGY: effective stays on AGY (.own).
+        let catalog = response(
+            launchers: [claudeTarget, agyTarget],
+            default: def(launcher: "claude", model: "claude-opus-5-5", effort: "high")
+        )
+        let effective = AssistantModelChoice.effective(session: agyNameless, response: catalog, rule: .main)
+        #expect(effective == AssistantModelChoice.Effective(launcher: "agy", model: "gemini-3-pro", effort: "high", source: .own))
     }
 
     @Test func codexSourceAlsoDrivesTheConversationEngine() throws {

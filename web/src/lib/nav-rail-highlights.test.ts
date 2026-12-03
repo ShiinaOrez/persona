@@ -193,10 +193,28 @@ describe("nav-rail-highlights", () => {
     const interactions: Interaction[] = [
       { id: "ix1", machine_id: "m1", session_id: "s1", kind: "question", tool_use_id: "call_live", created_at: "2026-11-30T00:00:00Z" } as Interaction,
       { id: "ix_folded", machine_id: "m1", session_id: "s1", kind: "permission", folded_under: "main", created_at: "2026-11-30T00:00:00Z" } as Interaction,
+      { id: "ix_delegating", machine_id: "m1", session_id: "s1", kind: "question", delegating: true, created_at: "2026-11-30T00:00:01Z" } as Interaction,
+      { id: "ix_mirror", machine_id: "m1", session_id: "s1", kind: "question", mirror_of: "ix_other", created_at: "2026-11-30T00:00:02Z" } as Interaction,
     ];
     const out = overlayLocalHighlights(ticks, lines, items, "m1", "s1", starredRows, interactions);
     expect(out[0].marks).toEqual(["starred"]);
     expect(out[1].marks).toEqual(["needs_you"]);
+
+    // Supervisor-held delegating and mirrored display-copy interactions must NOT mark any turn as needs_you.
+    const nonOwnerOnly = overlayLocalHighlights(
+      [{ id: "seg:u1#0", lineId: lines[0].id, seq: 1, ordinal: 1, preview: "First question" }],
+      lines,
+      items,
+      "m1",
+      "s1",
+      new Map(),
+      [
+        { id: "ix_delegating", machine_id: "m1", session_id: "s1", kind: "question", delegating: true, created_at: "2026-11-30T00:00:01Z" } as Interaction,
+        { id: "ix_mirror", machine_id: "m1", session_id: "s1", kind: "question", mirror_of: "ix_other", created_at: "2026-11-30T00:00:02Z" } as Interaction,
+      ],
+    );
+    expect(nonOwnerOnly[0].marks).toBeUndefined();
+    expect("pulse" in HIGHLIGHT_TIER_STYLE.needs_you).toBe(false);
   });
 
   it("maps unloaded cold-session stars by direct item ID and additive star.seq with optimistic add/remove", () => {

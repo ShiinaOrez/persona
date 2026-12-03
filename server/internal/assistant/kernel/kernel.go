@@ -267,6 +267,21 @@ func (k *Kernel) Modules() []modapi.Info {
 	return slices.Clone(k.loaded)
 }
 
+// MatchesSwitch compares the desired switch with the loaded set for this build.
+func (k *Kernel) MatchesSwitch(off []string) bool {
+	for _, m := range k.loaded {
+		if slices.Contains(off, m.ID) {
+			return false
+		}
+	}
+	for id := range k.skipped {
+		if !slices.Contains(off, id) {
+			return false
+		}
+	}
+	return true
+}
+
 // OptIn are the ids of the valid built-in modules handed to NewWithOptions whose manifest declares "default": "off",
 // in input order.
 func (k *Kernel) OptIn() []string {

@@ -504,12 +504,18 @@ func (h *hubFixture) hubUpload(id string, rev int, fields map[string]any) map[st
 // open opens recording id's socket and starts it at at: ready is its first frame.
 func (h *hubFixture) open(id string, at float64, timeline any) (*testPhone, map[string]any) {
 	h.t.Helper()
-	p := dialPhone(h.t, h.sockets, id)
 	start := map[string]any{"type": "start", "at": at}
 	if timeline != nil {
 		start["timeline"] = timeline
 	}
-	p.send(start)
+	raw, err := json.Marshal(start)
+	if err != nil {
+		h.t.Fatalf("marshal start: %v", err)
+	}
+	p := dialPhone(h.t, h.sockets, id)
+	if err := p.c.Write(context.Background(), websocket.MessageText, raw); err != nil {
+		h.t.Fatalf("send start: %v", err)
+	}
 	ready := p.wait("ready", 1)
 	return p, ready
 }

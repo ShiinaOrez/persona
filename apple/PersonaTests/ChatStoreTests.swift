@@ -843,4 +843,85 @@ struct TurnTests {
         let adjacent = ContextRef.parse("<persona-context kind=\"doc\" title=\"A\">a</persona-context>\n<persona-context kind=\"context\" title=\"B\">b</persona-context>\n问题")
         #expect(adjacent.refs.map(\.title) == ["A", "B"] && adjacent.rest == "问题")
     }
+
+    @Test func historyChangeFromZeroMultiFrameReplayKeepsVisiblePageAndRequestsReload() {
+        let s = store()
+        var fold = item(4901, .fold)
+        fold.id = "fold:4901#0"
+        fold.fold = Fold(items: 98, tools: 4, thoughts: 1, until: nil, throughSeq: 4999, throughID: "4999#0")
+        let initial = [item(4900, .text, role: "user", text: "Today prompt"), fold, item(5000, .text, text: "Today reply")]
+        #expect(s.apply(initial, span: ItemSpan(history: "v1", from: nil, to: 5000), backlog: true, hasMore: true) == .none)
+        let resetsBefore = s.resets
+
+        // Multi-frame from_seq: 0 replay with a new history must keep visible items intact and ask for .reload once.
+        let frame1 = [item(1, .text, role: "user", text: "Yesterday prompt"), item(100, .text, text: "Yesterday reply")]
+        #expect(s.apply(frame1, span: ItemSpan(history: "v2", from: 0, to: 100)) == .reload)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+        #expect(s.resets == resetsBefore)
+        #expect(s.isReloadingHistory)
+
+        // Further replay frames while GET /items is in flight do not reset or trigger duplicate reloads.
+        let frame2 = [item(101, .text, role: "user", text: "Yesterday prompt 2"), item(200, .text, text: "Yesterday reply 2")]
+        #expect(s.apply(frame2, span: ItemSpan(history: "v2", from: 100, to: 200)) == .none)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+
+        // Authoritative folded latest page commits the new history cleanly.
+        s.replace(with: initial, hasMore: true, span: ItemSpan(history: "v2", from: nil, to: 5000))
+        #expect(s.history == "v2")
+        #expect(!s.isReloadingHistory)
+        #expect(s.hasMore)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+
+        // Post-reload early and straddling replay chunks must not prepend items or break the fold.
+        #expect(s.apply([item(201, .text, text: "Early chunk")], span: ItemSpan(history: "v2", from: 200, to: 300)) == .none)
+        #expect(s.apply([item(401, .text, text: "Skipped early chunk")], span: ItemSpan(history: "v2", from: 400, to: 500)) == .none)
+        #expect(s.apply([item(4801, .text, text: "Pre-window"), item(4910, .toolUse, text: "Read")],
+                        span: ItemSpan(history: "v2", from: 4800, to: 4950)) == .none)
+        #expect(s.apply([item(5000, .text, text: "Today reply")], span: ItemSpan(history: "v2", from: 4950, to: 5000)) == .none)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+        #expect(s.items[1].kind == .fold)
+
+        // Genuine live tail pushes continue normally after replay finishes.
+        #expect(s.apply([item(5001, .text, role: "user", text: "Live follow-up")],
+                        span: ItemSpan(history: "v2", from: 5000, to: 5001)) == .none)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000, 5001])
+    }
+
+    @Test func sameHistoryEarlyReplayChunksDoNotOpenGapsWhileHasMore() {
+        let s = store()
+        var fold = item(4901, .fold)
+        fold.id = "fold:4901#0"
+        fold.fold = Fold(items: 98, tools: 4, thoughts: 1, until: nil, throughSeq: 4999, throughID: "4999#0")
+        let window = [item(4900, .text, role: "user", text: "Latest prompt"), fold, item(5000, .text, text: "Latest answer")]
+        #expect(s.apply(window, span: ItemSpan(history: "v1", from: nil, to: 5000), backlog: true, hasMore: true) == .none)
+
+        // Both a from_seq: 0 replay and a standalone gapped early continuation are ignored while hasMore == true.
+        #expect(s.apply([item(1, .text, role: "user", text: "Old")], span: ItemSpan(history: "v1", from: 0, to: 100)) == .none)
+        #expect(s.apply([item(101, .text, role: "user", text: "Old 2")], span: ItemSpan(history: "v1", from: 100, to: 200)) == .none)
+        #expect(s.apply([item(301, .text, role: "user", text: "Old 3")], span: ItemSpan(history: "v1", from: 300, to: 400)) == .none)
+        #expect(s.items.map(\.seq) == [4900, 4901, 5000])
+
+        // Manual prepend and live tail append remain unaffected.
+        s.prepend([item(4850, .text, role: "user", text: "Earlier loaded turn")], hasMore: true)
+        #expect(s.apply([item(5001, .text, text: "New live line")], span: ItemSpan(history: "v1", from: 5000, to: 5001)) == .none)
+        #expect(s.items.map(\.seq) == [4850, 4900, 4901, 5000, 5001])
+    }
+
+    @Test func promptMarkersTrackIndexedUserInputsAndClearOnEmptyReplace() {
+        let s = store()
+        let user1 = item(1, .text, role: "user", text: "First question")
+        let loopTick = item(2, .text, role: "user", text: "/loop check status")
+        #expect(s.apply([user1, loopTick], span: ItemSpan(history: "h1", from: 0, to: 2)) == .none)
+        #expect(s.lastPromptID == "2#0")
+        #expect(s.latestIndexedInputID == "1")
+
+        var photo = item(3, .image, role: "user", text: nil)
+        photo.id = "3#1"
+        #expect(s.apply([photo], span: ItemSpan(history: "h1", from: 2, to: 3)) == .none)
+        #expect(s.latestIndexedInputID == "3")
+
+        s.replace(with: [], hasMore: false, span: ItemSpan(history: "h2", from: nil, to: 0))
+        #expect(s.lastPromptID == nil)
+        #expect(s.latestIndexedInputID == nil)
+    }
 }

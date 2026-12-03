@@ -12,9 +12,9 @@ const mailNoticeFailures = 3
 
 // recordMailReads updates visible notices under b.mu. Polls without mail preserve
 // state; a complete mail round replaces it, clearing recovered or removed accounts.
-// Counts are bounded, memory-only, and independent of connector read diagnostics.
+// Older source managers omit Notice, so those rounds still use the legacy local grace counter.
 func (b *inboxBook) recordMailReads(r assistantwire.InboxRound) bool {
-	if _, there := r.Names["mail"]; r.Mail == nil && (r.Names == nil || there) {
+	if _, there := r.Names["mail"]; r.MailReadError != "" || r.Mail == nil && (r.Names == nil || there) {
 		return false
 	}
 	notices := map[string]assistantwire.InboxMailFailed{}
@@ -22,6 +22,13 @@ func (b *inboxBook) recordMailReads(r assistantwire.InboxRound) bool {
 	if r.Mail != nil {
 		for _, f := range r.Mail.Failed {
 			if f.ID == "" || f.ReadError == "" {
+				continue
+			}
+			switch f.Notice {
+			case assistantwire.MailReadVisible:
+				notices[f.ID] = f
+				continue
+			case assistantwire.MailReadPending:
 				continue
 			}
 			n := min(b.mailReadFailures[f.ID]+1, mailNoticeFailures)

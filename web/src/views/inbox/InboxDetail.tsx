@@ -321,7 +321,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
         ) : showEvent ? <EventBody item={item} onSource={setSource} /> : !event && place ? <InboxExtensionBody key={`${itemKey(item)}/${place.extension}/${place.id}`} item={item} place={place} own={own} onOwn={setOwnShown} /> : own()}
         <InboxHandOffBar item={item} page={page} handOff={handOff} draft={draftChip} field={field} control={bar} />
         {dialog === "draft" && <DraftDialog item={item} onClose={() => setDialog("")} />}
-        {dialog === "handoff" && <HandOffDialog item={item} onClose={() => setDialog("")} presets={presets.map((p) => p.ask)} />}
+        {dialog === "handoff" && <HandOffDialog item={item} page={page} onClose={() => setDialog("")} presets={presets.map((p) => p.ask)} />}
         {bindingSource && <InboxExternalSourceDialog item={item} source={bindingSource} onClose={() => setBindingSource(undefined)} />}
         <SameMatterDialog open={dialog === "same"} item={item} onClose={() => setDialog("")} />
       </div>

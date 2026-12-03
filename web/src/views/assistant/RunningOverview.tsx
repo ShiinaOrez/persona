@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { t } from "../../i18n";
-import type { AssistantEntries } from "../../lib/assistant-entries";
+import type { AssistantEntries, RunningTask } from "../../lib/assistant-entries";
 import {
   buildRunningOverview,
   type OverviewGroup,
@@ -18,7 +18,7 @@ import type { PlanStep, Session } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
-import { ProgressTaskRow } from "./TaskRows";
+import { ProgressTaskRow, taskMeterLabel } from "./TaskRows";
 import { TaskSourceLabel } from "./TaskSourceLabel";
 
 /** Compact segmented control for switching the In progress tray between Overview and Details. */
@@ -29,16 +29,16 @@ export function RunningModeToggle({
   mode: RunningTrayMode;
   onChange: (next: RunningTrayMode) => void;
 }) {
-  const options: { value: RunningTrayMode; label: string }[] = [
-    { value: "overview", label: t("assistant-tasks.tray_view_overview") },
-    { value: "details", label: t("assistant-tasks.tray_view_details") },
+  const options: { value: RunningTrayMode; label: string; hint: string }[] = [
+    { value: "overview", label: t("assistant-tasks.tray_view_overview"), hint: t("assistant-tasks.tray_view_overview_hint") },
+    { value: "details", label: t("assistant-tasks.tray_view_details"), hint: t("assistant-tasks.tray_view_details_hint") },
   ];
   return (
     <div
       role="radiogroup"
       aria-label={t("assistant-tasks.tray_view_mode")}
       data-running-view-toggle
-      className="flex h-7 shrink-0 items-center rounded-control bg-field p-0.5"
+      className="flex h-7 shrink-0 items-center rounded-control bg-field p-0.5 @max-sm/running-tray:mr-auto"
     >
       {options.map((opt) => (
         <button
@@ -46,6 +46,8 @@ export function RunningModeToggle({
           type="button"
           role="radio"
           aria-checked={mode === opt.value}
+          aria-description={opt.hint}
+          title={opt.hint}
           data-running-view={opt.value}
           onClick={() => onChange(opt.value)}
           className={cx(
@@ -195,7 +197,7 @@ function OverviewGroupRow({
 }) {
   const sourceTodo = todo && taskSourceId(todo, conversation) ? todo : undefined;
   const progressLabel = group.progress
-    ? t("assistant-tasks.progress_count", { value: group.progress.done, total: group.progress.total })
+    ? taskMeterLabel(group.progress.source, group.progress.done, group.progress.total)
     : undefined;
   const groupState = group.externalWaiting ? "external" : group.queued ? "queued" : "active";
   const hasChildSteps = group.steps.length > 0;
@@ -370,6 +372,27 @@ function StandaloneAgentRow({ session, activity }: { session: Session; activity?
   );
 }
 
+export function RunningNotStartedSection({ items, conversation }: { items: readonly RunningTask[]; conversation: string }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  return (
+    <div data-running-not-started className="divide-y divide-line">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink-2 hover:bg-hover"
+      >
+        <Icon name={open ? "chevron" : "chevronRight"} size={12} className="shrink-0" />
+        <span>{t("assistant-tasks.tray_not_started", { count: items.length })}</span>
+      </button>
+      {open && items.map((item) => (
+        <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} countsOpen={item.countsOpen} />
+      ))}
+    </div>
+  );
+}
+
 export function RunningOverviewList({
   entries,
   todos,
@@ -524,6 +547,7 @@ export function RunningOverviewList({
               />
             ),
         )}
+      <RunningNotStartedSection items={overview.notStarted} conversation={conversation} />
     </div>
   );
 }

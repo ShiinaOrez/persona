@@ -19,11 +19,11 @@ function pageOf(module: string, tab: string): LazyPageComponent<ModuleSettingsPr
   return page;
 }
 
-export function ModuleSettingsPage({ tab }: { tab: string }) {
+export function ModuleSettingsPage({ tab, manager }: { tab: string; manager?: string }) {
   useModuleStates();
   const at = enabledSettingsTabs().find((m) => m.key === tab);
   if (!at) return null;
-  return <Suspense fallback={<Loading />}>{createElement(pageOf(at.module, tab), { tab })}</Suspense>;
+  return <Suspense fallback={<Loading />}>{createElement(pageOf(at.module, tab), { tab, manager })}</Suspense>;
 }
 
 /** Tests only. */

@@ -14,8 +14,9 @@ import (
 // The admission queue. A start the admission gate refuses because the machine is briefly full (a stale 30-second
 // sample, a load spike, the direction cap) is not a failed start: the task stays open, its card reads as waiting with
 // the gate's reason, and this loop retries it on a timer until it starts or the bounds below are reached. Only the
-// hub retries these; no supervisor turn is involved. A full launcher group (admissionGroupFullKey) has no bounds: the
-// task waits for the shared pool as long as it takes, and the bounds apply again from the moment another line holds it.
+// hub retries these. A pinned task under sustained resource pressure can notify its supervisor while retries continue.
+// A full launcher group (admissionGroupFullKey) has no bounds: the task waits for the shared pool as long as it takes,
+// and the bounds apply again from the moment another line holds it.
 
 const (
 	// admissionQueueSweep is how often the loop looks for due retries.
@@ -86,28 +87,36 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 	if denied.reason != nil {
 		key = denied.reason.Key
 	}
+	var q TaskQueue
+	before := t.Queue
 	if t.claimedGatewayStart() {
 		// A peer can finish the task and clear this claim during the start's
 		// preflight. Only the exact claim may become an ordinary resource wait.
-		q := admissionQueueEntry(now, reason, key, retry, t.Queue)
-		if s.replaceTaskQueue(ctx, t, &q, queueQuotaStart) {
-			s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
+		q = admissionQueueEntry(now, reason, key, retry, before)
+		if !s.replaceTaskQueue(ctx, t, &q, queueQuotaStart) {
+			return
 		}
-		return
-	}
-	attempt := 1
-	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
-		q := admissionQueueEntry(now, reason, key, retry, pt.Queue)
-		attempt = q.Attempt
+	} else if err := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
+		before = pt.Queue
+		q = admissionQueueEntry(now, reason, key, retry, before)
 		pt.run = t.run
 		pt.Queue = &q
 		pt.Placement = queuedPlacement(t, &q)
 		pt.Error = ""
 		pt.ErrorCode, pt.ErrorArgs = "", nil
-	}); perr != nil {
-		s.logf("task %s: admission queue: persist: %v", t.TodoID, perr)
+	}); err != nil {
+		s.logf("task %s: admission queue: persist: %v", t.TodoID, err)
+		return
 	}
-	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, attempt, reason)
+	if q.Attempt == 0 {
+		return // the plan was no longer started
+	}
+	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
+	// The current refusal and the last saved refusal must both be resource lines. The notice's durable
+	// fingerprint covers the entire queue stretch, so changed readings or a restart cannot repeat it.
+	if before != nil && admissionResourceRefusal(before.Key) && admissionResourceRefusal(q.Key) && denied.recommended != "" && !t.canReroute() {
+		s.noticeAdmissionWait(ctx, planID, t, q, now)
+	}
 }
 
 func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *TaskQueue) TaskQueue {
@@ -120,6 +129,42 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 		}
 	}
 	return q
+}
+
+func admissionResourceRefusal(key string) bool {
+	switch key {
+	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load":
+		return true
+	}
+	return false
+}
+
+func admissionWaitKey(planID string, q *TaskQueue) string {
+	return planID + "@" + q.QueuedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func (s *Service) noticeAdmissionWait(ctx context.Context, planID string, t PlanTask, q TaskQueue, at time.Time) {
+	todo, ok := s.todoNow(t.TodoID)
+	if !ok || todo.Supervision == nil || todo.DoneAt != nil || todo.Cancelled() {
+		return
+	}
+	s.signal(superviseSignal{Todo: t.TodoID, Kind: sigAdmissionWait, Machine: t.Machine,
+		Key: admissionWaitKey(planID, &q), At: at,
+		Detail: i18n.T(s.lang(ctx), "assistant-tasks.admission_queue_supervision", i18n.Args{"reason": q.Reason}),
+	})
+}
+
+func (s *Service) admissionWaitSignalHolds(ctx context.Context, t Todo, g superviseSignal) (holds bool, err error) {
+	p, i, err := s.currentPlanAssignment(ctx, t)
+	if errors.Is(err, errTaskNotInPlan) || errors.Is(err, errPlanNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	task := p.Tasks[i]
+	return p.State == planStarted && task.Queue != nil && !task.canReroute() && task.Machine == g.Machine &&
+		(t.ReopenedAt == nil || !t.ReopenedAt.After(task.Queue.QueuedAt)) && admissionWaitKey(p.ID, task.Queue) == g.Key, nil
 }
 
 // admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds.
@@ -254,14 +299,25 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 		s.logf("task %s: admission queue: fail: %v", pt.TodoID, err)
 		return
 	}
+	var failedPlacement *placement
 	if err := s.patchPlanTask(ctx, p.ID, i, func(t *PlanTask) {
 		t.Queue = nil
 		t.Error = reason
+		if t.Placement != nil {
+			cp := *t.Placement
+			cp.Candidates = t.Placement.cloneCandidates()
+			cp.markFailed(firstNonEmpty(t.Machine, cp.Target), reason)
+			t.Placement = &cp
+			failedPlacement = t.Placement
+		}
 		if remedied && t.Start != nil {
 			t.Start.State, t.Start.Pane, t.Start.At = remedyFailed, "", time.Now().UTC()
 		}
 	}); err != nil {
 		s.logf("plan %s: task %d's queue timeout: %v", p.ID, i, err)
+	}
+	if failedPlacement != nil {
+		s.savePlacement(ctx, failedPlacement)
 	}
 	s.tasks.mu.Lock()
 	s.tasks.receipted[pt.TodoID] = time.Now()

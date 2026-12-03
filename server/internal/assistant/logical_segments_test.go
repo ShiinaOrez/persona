@@ -622,7 +622,7 @@ func TestLogicalPreparationRecoversTheDurablePositiveReceipt(t *testing.T) {
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "recover", json.RawMessage(`{"summary":"saved summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if won, err := d.ClaimConversationPreparation(ctx, "server", "side-chat", "recover"); err != nil || !won {
+	if won, err := d.ClaimConversationPreparation(ctx, "server", "side-chat", "recover", ""); err != nil || !won {
 		t.Fatalf("claim: %v %v", won, err)
 	}
 	if err := d.RecordConversationPreparedCandidate(ctx, db.ConversationPreparedCandidate{MachineID: "server", SessionID: "recovered-target", LogicalMachine: "server", LogicalSession: "side-chat", OperationID: "recover"}); err != nil {
@@ -1761,5 +1761,116 @@ func TestLogicalHistoryFoldRangeFinishesFrozenSegmentBeforeSuccessor(t *testing.
 	}
 	if !slices.Equal(called, []string{"side-chat"}) || len(page.Items) != 1 || page.Items[0].Seq != 2 || !page.More {
 		t.Fatalf("incomplete frozen fold page = %+v, calls = %v", page, called)
+	}
+}
+
+func TestLogicalMultiSegmentActiveSendsPassRestoreAndQueueWithoutUndelivered(t *testing.T) {
+	seg1 := placeholderSegment("seg-1", 1, "server", "side-chat", "claude", "retired")
+	seg1.Launcher, seg1.SourceHistory = "claude", "h1"
+	seg2 := placeholderSegment("seg-2", 2, "server", "target-chat", "codex", "active")
+	seg2.Launcher, seg2.SourceHistory = "codex", "h2"
+	st := newLogicalHistoryMemStore(db.LogicalConversation{
+		MachineID: "server", SessionID: "side-chat", Epoch: 2, History: "logical-multi", Revision: 2,
+		Segments: []conversationlog.Segment{seg1, seg2},
+	})
+	s, f := newQuietServiceOn(t, st)
+	ctx := t.Context()
+	f.setSessions("server",
+		proto.Session{SessionID: "side-chat", MachineID: "server", Assistant: true, Agent: "claude", Status: proto.StatusIdle, Rev: 10},
+		proto.Session{SessionID: "target-chat", MachineID: "server", Assistant: true, Agent: "codex", Status: proto.StatusWorking, Rev: 11},
+	)
+
+	c, err := st.LogicalConversation(ctx, "server", "side-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Epoch != 2 || len(c.Segments) != 2 || c.Switch != nil || !logicalSourceMayBeRetired(c) {
+		t.Fatalf("unexpected steady-state multi-segment conversation: %+v", c)
+	}
+
+	firstInFlight := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	var restoreEpochs []float64
+	var sentTexts []string
+
+	// beforeSend runs outside fakeHub.mu so concurrent restore + send calls proceed while first-active is in flight.
+	f.mu.Lock()
+	f.beforeSend = func() {
+		close(firstInFlight)
+		<-releaseFirst
+	}
+	f.mu.Unlock()
+
+	f.answerNode("assistant.segment.restore", func(_ string, raw json.RawMessage) (any, error) {
+		var p map[string]any
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p["session_id"] != "target-chat" {
+			return nil, fmt.Errorf("restore targeted %v, want target-chat", p["session_id"])
+		}
+		ep, _ := p["segment_epoch"].(float64)
+		mu.Lock()
+		restoreEpochs = append(restoreEpochs, ep)
+		mu.Unlock()
+		return map[string]bool{"ok": true}, nil
+	})
+	f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
+		var p map[string]any
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p["session_id"] != "target-chat" {
+			return nil, fmt.Errorf("send targeted %v, want target-chat", p["session_id"])
+		}
+		if ep, _ := p["segment_epoch"].(float64); ep != 2 {
+			return nil, fmt.Errorf("send segment_epoch = %v, want 2", p["segment_epoch"])
+		}
+		text, _ := p["text"].(string)
+		mu.Lock()
+		sentTexts = append(sentTexts, text)
+		mu.Unlock()
+		if text == "second-active" {
+			return map[string]bool{"ok": true, "queued": true}, nil
+		}
+		return map[string]bool{"ok": true}, nil
+	})
+
+	type callResult struct {
+		handled bool
+		err     error
+	}
+	firstDone := make(chan callResult, 1)
+	go func() {
+		_, handled, err := s.logicalCall(ctx, "server", DeviceSessionSend, json.RawMessage(`{"session_id":"side-chat","text":"first-active","client_msg_id":"active-1"}`))
+		firstDone <- callResult{handled: handled, err: err}
+	}()
+	<-firstInFlight
+
+	// While first-active is in flight, a concurrent follow-up send on the multi-segment conversation
+	// passes assistant.segment.restore at epoch 2 and enters session.send cleanly without dropping to undelivered.
+	if _, handled, err := s.logicalCall(ctx, "server", DeviceSessionSend, json.RawMessage(`{"session_id":"side-chat","text":"second-active","client_msg_id":"active-2"}`)); !handled || err != nil {
+		close(releaseFirst)
+		t.Fatalf("second active send while first in flight: handled=%v err=%v", handled, err)
+	}
+
+	close(releaseFirst)
+	if res := <-firstDone; !res.handled || res.err != nil {
+		t.Fatalf("first active send: %+v", res)
+	}
+
+	mu.Lock()
+	gotRestores := slices.Clone(restoreEpochs)
+	gotSent := slices.Clone(sentTexts)
+	mu.Unlock()
+	if !slices.Equal(gotRestores, []float64{2, 2}) {
+		t.Fatalf("restore epochs = %v, want [2 2]", gotRestores)
+	}
+	if len(gotSent) != 2 || !slices.Contains(gotSent, "first-active") || !slices.Contains(gotSent, "second-active") {
+		t.Fatalf("sent texts = %v, want first-active and second-active", gotSent)
+	}
+	if kept := undeliveredOf(t, s, "side-chat"); len(kept) != 0 {
+		t.Fatalf("undelivered queue = %+v, want empty", kept)
 	}
 }

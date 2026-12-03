@@ -189,7 +189,10 @@ type syncBinding struct {
 	// them among the binding's missing scopes. A run without such a gap or a new authorization clears them.
 	SkippedScopes []string `json:"skipped_scopes,omitempty"`
 	// Failures counts the consecutive failed runs (the circuit, failBackoff).
-	Failures int `json:"failures,omitempty"`
+	Failures        int                      `json:"failures,omitempty"`
+	OutageSince     time.Time                `json:"outage_since,omitzero"`
+	FullSync        connectorwire.SyncHealth `json:"full_sync,omitzero"`
+	IncrementalSync connectorwire.SyncHealth `json:"incremental_sync,omitzero"`
 	// BackfillVersion records the highest completed one-time data repair version for this binding (backfillVersion).
 	BackfillVersion int `json:"backfill_version,omitempty"`
 	// LinksBackfillVersion records the highest completed one-time dropped-links remediation version (linksBackfillVersion).
@@ -472,6 +475,17 @@ func (s *Service) changeAnd(ctx context.Context, fn func(st *syncState) error, a
 	before := st.clone()
 	if err := fn(&st); err != nil {
 		return before, err
+	}
+	at := s.clock()
+	for i := range st.bindings {
+		binding := &st.bindings[i]
+		old := before.binding(binding.Key)
+		var prior []connectorwire.SyncIncident
+		if old != nil {
+			prior = before.bindingIncidents(*old, at)
+		}
+		binding.OutageSince = time.Time{}
+		binding.OutageSince = connectorwire.SyncOutageStart(prior, st.bindingIncidents(*binding, at), at)
 	}
 	if !s.host.HasSettings() {
 		s.last, s.haveLast = st.clone(), true

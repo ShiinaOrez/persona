@@ -28,6 +28,7 @@ export interface EvidenceAuthorContext {
 export function evidenceAuthorLabel(by: string | undefined, ctx: EvidenceAuthorContext = {}): string | undefined {
   const raw = by?.trim();
   if (!raw) return undefined;
+  if (raw === "user") return t("criterion-review.acceptance_user");
 
   if (raw.startsWith("supervisor:")) {
     const id = raw.slice("supervisor:".length).trim();

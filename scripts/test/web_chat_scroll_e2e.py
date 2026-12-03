@@ -137,6 +137,48 @@ def composer_grows(page, what):
     page.wait_for_timeout(300)
 
 
+JUMP_TO_END_MONOTONIC = """async () => {
+  const sc = document.querySelector('[data-chat-scroll]');
+  const btn = document.querySelector('[data-jump-pill]');
+  if (!sc || !btn) return { clicked: false };
+  const frame = () => new Promise((f) => requestAnimationFrame(() => f()));
+  const tops = [sc.scrollTop];
+  let reversals = 0;
+  let beforeSeqFetches = 0;
+  const origFetch = window.fetch;
+  window.fetch = (...args) => {
+    if (String(args[0]).includes('before_seq=')) beforeSeqFetches++;
+    return origFetch(...args);
+  };
+  try {
+    btn.click();
+    for (let i = 0, still = 0; i < 120 && still < 5; i++) {
+      await frame();
+      const cur = sc.scrollTop;
+      const prev = tops[tops.length - 1];
+      if (cur < prev - 2) reversals++;
+      tops.push(cur);
+      const gap = Math.abs(sc.scrollHeight - cur - sc.clientHeight);
+      if (gap <= 2 && !document.querySelector('[data-jump-pill]')) still++;
+      else still = 0;
+    }
+    return { clicked: true, reversals, beforeSeqFetches, finalTop: sc.scrollTop, frames: tops.length };
+  } finally {
+    window.fetch = origFetch;
+  }
+}"""
+
+
+def jump_to_end_holds(page, what):
+    j = page.evaluate(JUMP_TO_END_MONOTONIC)
+    if not j.get("clicked"):
+        fail(f"{what}: [data-jump-pill] was missing before jump")
+    if j["reversals"] > 0:
+        fail(f"{what}: jumping to end reversed upward {j['reversals']} times ({j})")
+    if j["beforeSeqFetches"] > 0:
+        fail(f"{what}: jumping to end unexpectedly triggered {j['beforeSeqFetches']} before_seq fetches ({j})")
+
+
 def scrolled_up_stays(page, what):
     sc = page.locator(SCROLL)
     sc.hover()
@@ -149,9 +191,8 @@ def scrolled_up_stays(page, what):
     if abs(after["top"] - m["top"]) > 2:
         fail(f"{what}: a reader who scrolled up was moved from {m['top']} to {after['top']}")
     ok(f"{what}: scrolled up, content landing does not pull the reader back")
-    down = page.locator("[data-jump-pill]")  # "Jump to bottom" ("New messages" once something came in)
-    down.wait_for(state="visible")
-    down.click()
+    page.locator("[data-jump-pill]").wait_for(state="visible")
+    jump_to_end_holds(page, what + ", jump to bottom")
     at_end(page, what + ", 跳到底部")
 
 
@@ -226,7 +267,7 @@ def offscreen_exchanges(page, what, windowed=False):
         fail(f"{what}: scrolling up, what is on screen moved {d['worst']:.1f} px in a frame ({d})")
     ok(f"{what}: scrolling up, what is on screen moves at most {d['worst']:.1f} px a frame beyond the scroll")
 
-    page.locator("[data-jump-pill]").click()
+    jump_to_end_holds(page, what + ", offscreen back to the end")
     at_end(page, what + ", back to the end")
     if not page.evaluate("() => !document.querySelector('[data-chat-scroll] section.seg-cv')?.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })"):
         fail(f"{what}: the first exchange is drawn while off screen")

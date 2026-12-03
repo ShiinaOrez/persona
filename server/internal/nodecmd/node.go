@@ -234,7 +234,7 @@ func runResident(ctx context.Context, b Build, supervised, macService bool) erro
 			case <-ctx.Done():
 				return
 			}
-			files, ok, stopWorker := plan.run(ctx, reason, updateID)
+			files, ok, stopWorker := plan.attempt(ctx, reason, updateID)
 			if stopWorker {
 				return
 			}
@@ -313,7 +313,41 @@ type residentHandoverPlan struct {
 	announce    func(context.Context) error
 }
 
-func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) (files *node.ResidentFiles, handover, stop bool) {
+// attempt is one idle handover, and for a deployment or tailcat request whose acknowledgement was
+// dropped, the same drain again once the hub connection is serving. An update id still rolls back inside run.
+func (p residentHandoverPlan) attempt(ctx context.Context, reason, updateID string) (files *node.ResidentFiles, handover, stop bool) {
+	gen := uint64(0)
+	if p.reload != nil {
+		gen = p.reload.ServingGen()
+	}
+	for {
+		var announceErr error
+		files, handover, stop, announceErr = p.run(ctx, reason, updateID)
+		if stop || handover || updateID != "" || !node.HandoverAckAbandoned(announceErr) {
+			return
+		}
+		if p.logger != nil {
+			p.logger.Printf("resident reload: handover was abandoned; retrying once the hub connection is serving (%s)", reason)
+		}
+		if p.reload == nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return nil, false, true
+			}
+			return
+		}
+		if !p.reload.ServingAfter(gen) {
+			if err := p.reload.WaitServingAfter(ctx, gen); err != nil {
+				return nil, false, true
+			}
+		}
+		if p.logger != nil {
+			p.logger.Printf("resident reload: retrying the idle restart (%s)", reason)
+		}
+		gen = p.reload.ServingGen()
+	}
+}
+
+func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) (files *node.ResidentFiles, handover, stop bool, announceErr error) {
 	if updateID != "" {
 		target := p.updater.PendingTarget(updateID)
 		if err := p.updater.BeginDrain(updateID); err != nil {
@@ -344,7 +378,7 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) 
 	check, err := preflightFn(ctx, p.logger, p.updater.Executable(), p.program)
 	if err != nil {
 		abortKeepCurrent(err)
-		return nil, false, false
+		return nil, false, false, nil
 	}
 	p.logger.Printf("restart asked for (%s): draining idle work while attach remains available", reason)
 	prepareFn := p.prepare
@@ -353,7 +387,7 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) 
 	}
 	if err := prepareFn(ctx); err != nil {
 		abortKeepCurrent(nil)
-		return nil, false, true
+		return nil, false, true, nil
 	}
 	// Windows hands nothing over: its supervisor starts the new program as a new process (nodeupdate.Restart).
 	if node.ResidentHandoverSupported {
@@ -366,13 +400,13 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) 
 			p.reload.Resume()
 			abortKeepCurrent(err)
 			p.logger.Printf("resident reload: cannot retain the attach listener; keeping the current node")
-			return nil, false, false
+			return nil, false, false, nil
 		}
 	}
 	if ctx.Err() != nil {
 		files.Close()
 		abortKeepCurrent(nil)
-		return nil, false, true
+		return nil, false, true, nil
 	}
 	announceFn := p.announce
 	if announceFn == nil {
@@ -388,9 +422,9 @@ func (p residentHandoverPlan) run(ctx context.Context, reason, updateID string) 
 		handoverErr := fmt.Errorf("resident reload handover was not acknowledged: %w", err)
 		abortKeepCurrent(handoverErr)
 		p.logger.Printf("resident reload: handover was not acknowledged; keeping the current node: %v", err)
-		return nil, false, false
+		return nil, false, false, err
 	}
-	return files, true, false
+	return files, true, false, nil
 }
 
 // markRestart leaves the restart mark for a node that starts again as a new process (no exec keeps its sockets):

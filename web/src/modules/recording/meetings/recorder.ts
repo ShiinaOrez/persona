@@ -8,8 +8,16 @@
 // (`line`) come back. The last 60 seconds stay in memory and are sent again after a reconnect (1, 4, 10, 30 s). A web
 // recording has no text of its own: the hub's transcription is all it has, so a hub that would not take it in hub mode
 // fails the start.
+//
+// Every second is also kept on this computer until the hub has it (kept-sound.ts): dropped as the hub's `ack` passes it
+// with no hole before; a hole (the hub's `ready.gaps`, or what a reconnect after a long outage skips) goes up over
+// `PUT …/audio`; at the end what is kept goes up before the complete upload. A meeting this browser did not finish (a
+// tab closed, a crash, the hub out of reach at the end) is finished the next time this code loads (`finishKeptMeetings`).
+import { t } from "../../../i18n";
 import { api, getToken } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
+import { setDesktopRecording } from "../../../lib/desktop-live";
+import { browserKeptSound, finishKept, RATE, sendKept, uploadBody, type FinishOutcome, type KeptMeeting, type KeptSound } from "./kept-sound";
 import { openMeetingAudio, type MeetingAudio, type MeetingSource } from "./recorder-audio";
 
 export type { MeetingSource } from "./recorder-audio";
@@ -30,6 +38,8 @@ export interface Recording {
   source: MeetingSource;
   /** The shared tab's or screen's sound is recorded too. */
   shared: boolean;
+  /** A tab or the screen is shared: its picture can be taken as a meeting photo. */
+  screen: boolean;
   /** When it started (ms), for the clock. */
   startedAt: number;
   /** Seconds recorded (paused time left out): the recording's own clock. */
@@ -50,6 +60,8 @@ export interface Recording {
 interface Socket {
   binaryType: string;
   readyState: number;
+  /** Bytes sent but not yet out (absent: none). */
+  bufferedAmount?: number;
   onopen: ((e: unknown) => void) | null;
   onmessage: ((e: { data: unknown }) => void) | null;
   onclose: ((e: unknown) => void) | null;
@@ -61,31 +73,46 @@ export interface RecorderDeps {
   openAudio: (source: MeetingSource) => Promise<MeetingAudio>;
   socketURL: (id: string) => string;
   openSocket: (url: string) => Socket;
-  upload: (id: string, body: Record<string, unknown>) => Promise<{ transcription?: string; transcription_problem?: string }>;
+  upload: (id: string, body: Record<string, unknown>, opts?: { keepalive?: boolean }) => Promise<{ transcription?: string; transcription_problem?: string }>;
   now: () => number;
   uuid: () => string;
   setTimer: (f: () => void, ms: number) => unknown;
   clearTimer: (t: unknown) => void;
+  /** Where the sound is kept until the hub has it. */
+  kept: KeptSound;
+  /** `PUT …/audio?at=`: sound for a gap → the gaps the hub still has. */
+  uploadAudio: (id: string, at: number, pcm: Int16Array) => Promise<{ gaps?: [number, number][] }>;
+  /** The browser's locks: the tab recording a meeting holds its name, so another tab never finishes it. */
+  locks: Pick<LockManager, "request"> | null;
 }
 
-const RATE = 16_000;
 /** 100 ms frames, as the phone sends. */
 const FRAME = RATE / 10;
 /** What stays in memory for a reconnect: the last 60 seconds. */
 const KEEP = 600;
 const UPLOAD_MS = 30_000;
 const RETRY_MS = [1_000, 4_000, 10_000, 30_000];
+/** Frames to a kept chunk: one second. */
+const CHUNK = 10;
+/** Without the browser's locks, a meeting not ended and kept this recently may still be recording in another tab. */
+const RECENT_MS = 10 * 60_000;
 
 const browserDeps: RecorderDeps = {
   openAudio: openMeetingAudio,
   socketURL: (id) => socketURL(id),
   openSocket: (url) => new WebSocket(url) as unknown as Socket,
-  upload: (id, body) => api(`/recordings/${id}`, { method: "PUT", json: body }),
+  upload: (id, body, opts) => api(`/recordings/${id}`, { method: "PUT", json: body, keepalive: opts?.keepalive }),
   now: () => Date.now(),
   uuid: () => crypto.randomUUID(),
   setTimer: (f, ms) => setTimeout(f, ms),
   clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+  kept: browserKeptSound(),
+  uploadAudio: (id, at, pcm) =>
+    api(`/recordings/${id}/audio`, { method: "PUT", query: { at: at.toFixed(3) }, body: pcm.buffer as ArrayBuffer, headers: { "Content-Type": "application/octet-stream" } }),
+  locks: typeof navigator !== "undefined" && navigator.locks ? navigator.locks : null,
 };
+
+const lockName = (id: string) => `persona-meeting-${id}`;
 
 function socketURL(id: string): string {
   const token = getToken();
@@ -113,6 +140,19 @@ export function subscribeRecording(l: () => void): () => void {
   return () => void listeners.delete(l);
 }
 
+// The desktop app's tray (#21379, lib/desktop-live.ts): the meeting being recorded, named as the meeting page names it,
+// and Stop Recording, once it records (stopRecording, like the page's Stop, does nothing while it is still starting);
+// nothing once it is ending, over or failed. Sent only on a change.
+listeners.add(() => {
+  const r = current;
+  const live = r && (r.phase === "recording" || r.phase === "paused");
+  setDesktopRecording(live ? { name: r.title || t("recording.meet_meeting_now"), paused: r.phase === "paused" } : null, {
+    "stop-recording": () => void stopRecording(),
+    "pause-recording": () => pauseRecording(true), // the island's Pause and Resume (#21418)
+    "resume-recording": () => pauseRecording(false),
+  });
+});
+
 /** Tests: other ways to hear, talk to the hub, and tell time. */
 export function setRecorderDeps(d: Partial<RecorderDeps> | null): void {
   deps = d ? { ...browserDeps, ...d } : browserDeps;
@@ -134,6 +174,19 @@ let uploadTimer: unknown = null;
 let retryTimer: unknown = null;
 let retries = 0;
 let ending = false;
+/** The frames of the second being kept, from `chunkAt`. */
+let chunk: Int16Array[] = [];
+let chunkAt = 0;
+/** Stretches the hub lacks (seconds): sent from what is kept, and nothing after their start is dropped meanwhile. */
+let holes: [number, number][] = [];
+/** The hub's `ack`, and what was dropped up to. */
+let acked = 0;
+let dropped = 0;
+let filling = false;
+/** Kept writes in order: a read waits for the writes before it. */
+let keeping: Promise<unknown> = Promise.resolve();
+/** Lets go of the meeting's lock. */
+let unlock: () => void = () => {};
 
 function leaving(e: BeforeUnloadEvent) {
   e.preventDefault();
@@ -146,21 +199,74 @@ function guard(on: boolean) {
   else window.removeEventListener("beforeunload", leaving);
 }
 
-function body(complete: boolean): Record<string, unknown> {
+function snapshot(ended = false): KeptMeeting {
   const r = current!;
+  return { id: r.id, title: r.title, source: r.source, startedAt: started, seconds: r.seconds, bookmarks: r.bookmarks, language, ended, savedAt: deps.now() };
+}
+
+function body(complete: boolean): Record<string, unknown> {
   revision = Math.max(revision + 1, deps.now());
-  return {
-    revision, started_at: started, duration: r.seconds, language, device: "computer", title: r.title, kind: "meeting",
-    transcription: "hub", attendance: "off", segments: [], bookmarks: r.bookmarks.map((at) => ({ at, label: "" })),
-    timeline: { roles: [{ at: 0, attendance: "off" }], speaking: [] },
-    complete, ...(complete ? { ended_at: new Date(deps.now()).toISOString() } : {}),
-  };
+  return uploadBody(snapshot(), revision, complete, deps.now());
+}
+
+/** Runs `work` on the kept sound after the kept writes before it; a failure leaves the sound in memory only. */
+function keep<T>(work: () => Promise<T>): Promise<T | undefined> {
+  const next = keeping.then(work).catch(() => undefined);
+  keeping = next;
+  return next;
+}
+
+function keepChunk() {
+  if (!current || !chunk.length) return;
+  const pcm = new Int16Array(chunk.reduce((n, f) => n + f.length, 0));
+  let o = 0;
+  for (const f of chunk) {
+    pcm.set(f, o);
+    o += f.length;
+  }
+  const id = current.id;
+  const at = chunkAt;
+  chunk = [];
+  void keep(() => deps.kept.add(id, { at, pcm }));
+}
+
+/** Drops what the hub has: up to its `ack`, but not past a hole's start. */
+function dropKept() {
+  if (!current) return;
+  const upTo = Math.min(acked, ...holes.map((h) => h[0]));
+  if (upTo < dropped + 1) return;
+  dropped = upTo;
+  const id = current.id;
+  void keep(() => deps.kept.drop(id, upTo));
+}
+
+/** Sends the holes from what is kept; what is still missing after that cannot come from this computer. */
+async function fillHoles() {
+  if (filling || !current || !holes.length) return;
+  filling = true;
+  const id = current.id;
+  const want = holes;
+  let again = false;
+  try {
+    await keep(() => Promise.resolve());
+    await sendKept(deps, id, want);
+    holes = holes.filter((h) => !want.some((w) => w[0] === h[0] && w[1] === h[1]));
+    again = holes.length > 0; // new ones came meanwhile
+    dropKept();
+  } catch {
+    // tried again at the next ready, and at the end with the rest of what is kept
+  } finally {
+    filling = false;
+  }
+  if (again) void fillHoles();
 }
 
 function scheduleUpload() {
   uploadTimer = deps.setTimer(() => {
     if (!current || ending) return;
     void deps.upload(current.id, body(false)).catch(() => {});
+    const m = snapshot();
+    void keep(() => deps.kept.save(m));
     scheduleUpload();
   }, UPLOAD_MS);
 }
@@ -180,6 +286,9 @@ function onFrame(pcm: Int16Array, level: number) {
     samples += FRAME;
     held.push({ at, pcm: frame });
     if (held.length > KEEP) held.shift();
+    if (!chunk.length) chunkAt = at;
+    chunk.push(frame);
+    if (chunk.length === CHUNK) keepChunk();
     if (ready && socket?.readyState === 1) socket.send(frame.buffer as ArrayBuffer);
   }
   // the page and the shell's panel follow the clock frame by frame (10 a second), not every block the browser hands on
@@ -221,15 +330,23 @@ function onMessage(ws: Socket, m: Record<string, unknown>) {
       ready = true;
       retries = 0;
       const from = typeof m.from === "number" ? m.from : 0;
+      holes = Array.isArray(m.gaps) ? (m.gaps as unknown[]).filter((g): g is [number, number] => Array.isArray(g) && g.length === 2 && g.every((n) => typeof n === "number")) : [];
       resend(ws, from);
       set({ link: "live" });
+      void fillHoles();
       return;
     }
+    case "ack":
+      if (typeof m.at === "number") {
+        acked = Math.max(acked, m.at);
+        dropKept();
+      }
+      return;
     case "interim": {
       const caption = { start: Number(m.start) || 0, text: String(m.text ?? "") };
       const was = current.interim;
       // a caption that moved on to a later start settled: it stays until a sentence of the hub's covers it
-      const lines = was && was.text && caption.start > was.start ? keep(current.lines, was) : current.lines;
+      const lines = was && was.text && caption.start > was.start ? withCaption(current.lines, was) : current.lines;
       set({ interim: caption.text ? caption : null, lines });
       return;
     }
@@ -262,6 +379,8 @@ function onMessage(ws: Socket, m: Record<string, unknown>) {
 function resend(ws: Socket, from: number) {
   const oldest = held[0]?.at;
   if (oldest !== undefined && from < oldest) {
+    // the stretch skipped is a hole: it goes up from what is kept
+    holes = [...holes, [from, oldest]];
     ws.send(JSON.stringify({ type: "seek", at: oldest }));
     for (const f of held) ws.send(f.pcm.buffer as ArrayBuffer);
     return;
@@ -273,7 +392,7 @@ function resend(ws: Socket, from: number) {
   }
 }
 
-function keep(lines: Caption[], c: Caption): Caption[] {
+function withCaption(lines: Caption[], c: Caption): Caption[] {
   return [...lines, c].slice(-200);
 }
 
@@ -284,7 +403,7 @@ export async function startRecording(source: MeetingSource, title: string): Prom
   const opening = deps.openAudio(source);
   const id = deps.uuid();
   current = {
-    phase: "starting", id, title, source, shared: false, startedAt: deps.now(), seconds: 0, lines: [], interim: null,
+    phase: "starting", id, title, source, shared: false, screen: false, startedAt: deps.now(), seconds: 0, lines: [], interim: null,
     link: "connecting", problem: null, error: null, bookmarks: [],
   };
   listeners.forEach((l) => l());
@@ -295,6 +414,11 @@ export async function startRecording(source: MeetingSource, title: string): Prom
   retries = 0;
   ending = false;
   revision = 0;
+  chunk = [];
+  holes = [];
+  acked = 0;
+  dropped = 0;
+  filling = false;
   started = new Date(deps.now()).toISOString();
   language = typeof navigator !== "undefined" ? navigator.language || "" : "";
   try {
@@ -304,8 +428,8 @@ export async function startRecording(source: MeetingSource, title: string): Prom
     set({ phase: "failed", error: name === "NotAllowedError" || name === "SecurityError" ? "not_allowed" : "no_audio" });
     return;
   }
-  set({ shared: audio.shared });
-  audio.onShareEnded(() => set({ shared: false }));
+  set({ shared: audio.shared, screen: source !== "mic" && Boolean(audio.grab) });
+  audio.onShareEnded(() => set({ shared: false, screen: false }));
   try {
     const res = await deps.upload(id, body(false));
     if (res.transcription !== "hub") throw new Error(res.transcription_problem || "not_hub");
@@ -317,6 +441,9 @@ export async function startRecording(source: MeetingSource, title: string): Prom
   }
   set({ phase: "recording" });
   guard(true);
+  hold(id);
+  const m = snapshot();
+  void keep(() => deps.kept.save(m));
   connect();
   scheduleUpload();
   await audio.start(onFrame);
@@ -329,9 +456,24 @@ export function pauseRecording(on: boolean): void {
   set({ phase: on ? "paused" : "recording" });
 }
 
+/** One frame of the shared tab or screen now (a meeting photo); null when none is shared. */
+export function grabShared(): Promise<ImageBitmap | null> {
+  return audio?.grab?.() ?? Promise.resolve(null);
+}
+
 /** A bookmark at the recording's current second. */
 export function bookmark(): void {
-  if (current && (current.phase === "recording" || current.phase === "paused")) set({ bookmarks: [...current.bookmarks, current.seconds] });
+  if (current && (current.phase === "recording" || current.phase === "paused")) {
+    set({ bookmarks: [...current.bookmarks, current.seconds] });
+    const m = snapshot();
+    void keep(() => deps.kept.save(m));
+  }
+}
+
+/** Holds the meeting's lock while this tab records it: another tab's finishKeptMeetings leaves it alone. */
+function hold(id: string) {
+  unlock = () => {};
+  deps.locks?.request(lockName(id), () => new Promise<void>((release) => (unlock = release))).catch(() => {});
 }
 
 /** Ends the meeting: the socket's end, the complete upload, and the hub writes the minutes. */
@@ -345,12 +487,27 @@ export async function stopRecording(): Promise<void> {
   deps.clearTimer(retryTimer);
   meterLevel.current = 0;
   set({ phase: "ending" });
+  keepChunk();
+  const m = snapshot(true);
+  void keep(() => deps.kept.save(m));
   if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "end", at: samples / RATE }));
+  // what is kept goes up before the complete upload: once complete with no gap left, the hub's final pass starts
+  let sent = false;
   try {
-    await deps.upload(current.id, body(true));
+    await keep(() => Promise.resolve());
+    await sendKept(deps, m.id);
+    sent = true;
   } catch {
-    // the hub has the audio; its final pass runs 30 minutes after it last heard of the recording anyway
+    // kept for later: finishKeptMeetings sends it and the complete upload again
   }
+  try {
+    await deps.upload(m.id, body(true));
+  } catch {
+    sent = false;
+  }
+  if (sent) await keep(() => deps.kept.forget(m.id));
+  else noteFinishing(m, "waiting");
+  unlock();
   set({ phase: "ended", interim: null });
 }
 
@@ -364,8 +521,95 @@ export function clearRecording(): void {
   }
 }
 
+// ── meetings this browser did not finish ────────────────
+
+/** A kept meeting being finished, or how that went. */
+export interface Finishing {
+  id: string;
+  title: string;
+  state: "sending" | FinishOutcome["kind"];
+  /** too_late: the seconds kept that the hub could not take any more. */
+  seconds: number;
+}
+
+let finishing: Finishing[] = [];
+let finishRun: Promise<void> | null = null;
+
+/** The kept meetings being finished in this tab, and how it went (the Meetings page shows them). */
+export function finishingMeetings(): Finishing[] {
+  return finishing;
+}
+
+function noteFinishing(m: KeptMeeting, state: Finishing["state"], seconds = 0) {
+  finishing = [...finishing.filter((f) => f.id !== m.id), { id: m.id, title: m.title, state, seconds }];
+  listeners.forEach((l) => l());
+}
+
+/** The page's ×: no more word of it. */
+export function dismissFinishing(id: string): void {
+  finishing = finishing.filter((f) => f.id !== id);
+  listeners.forEach((l) => l());
+}
+
+/** Runs `work` unless another tab records `m`: its lock is held, or without the browser's locks, it is not ended and
+ *  was written lately. */
+async function unlessRecording(m: KeptMeeting, work: () => Promise<void>): Promise<void> {
+  if (deps.locks) {
+    await deps.locks.request(lockName(m.id), { ifAvailable: true }, async (lock) => {
+      if (lock) await work();
+    });
+    return;
+  }
+  if (!m.ended && deps.now() - m.savedAt < RECENT_MS) return;
+  await work();
+}
+
+/** Finishes what this browser kept of meetings it did not finish (a tab closed, a crash, the hub out of reach at the
+ *  end): their sound, then the complete upload. The one this tab records is left alone; one run at a time. */
+export function finishKeptMeetings(): Promise<void> {
+  const run = async () => {
+    const kept = await deps.kept.meetings().catch((): KeptMeeting[] => []);
+    for (const m of kept) {
+      if (m.id === current?.id && current.phase !== "ended" && current.phase !== "failed") continue;
+      await unlessRecording(m, async () => {
+        noteFinishing(m, "sending");
+        const out = await finishKept(deps, m);
+        noteFinishing(m, out.kind, out.kind === "too_late" ? out.seconds : 0);
+      }).catch(() => {});
+    }
+  };
+  return (finishRun ??= run().finally(() => (finishRun = null)));
+}
+
+/** The tab goes while recording (after asking). A meeting whose sound the hub has (the link up, nothing still going
+ *  out, no hole) ends now: `end`, and the complete upload as the page unloads. Else it is not completed: what is kept
+ *  waits for finishKeptMeetings, and the hub waits for it too (12 hours for a meeting that never completes, against 30
+ *  minutes once complete, or none when it knows of no gap: a tail it never got is none). */
+export function leaveRecording(): void {
+  if (!current || (current.phase !== "recording" && current.phase !== "paused")) return;
+  ending = true;
+  guard(false);
+  audio?.close();
+  audio = null;
+  deps.clearTimer(uploadTimer);
+  deps.clearTimer(retryTimer);
+  const id = current.id;
+  const whole = socket?.readyState === 1 && ready && !holes.length && !(socket.bufferedAmount ?? 0);
+  if (socket?.readyState === 1) socket.send(JSON.stringify({ type: "end", at: samples / RATE }));
+  if (whole) {
+    void deps.upload(id, body(true), { keepalive: true }).catch(() => {});
+    void keep(() => deps.kept.forget(id));
+  } else {
+    keepChunk();
+    const m = snapshot(true);
+    void keep(() => deps.kept.save(m));
+  }
+  unlock();
+}
+
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => {
-    if (current && (current.phase === "recording" || current.phase === "paused")) void stopRecording();
+  window.addEventListener("pagehide", leaveRecording);
+  window.addEventListener("online", () => {
+    if (finishing.some((f) => f.state === "waiting")) void finishKeptMeetings();
   });
 }

@@ -85,6 +85,7 @@ func (s *Service) askLaterStart(ctx context.Context, ix proto.Interaction) (stri
 	}
 	s.questions.m[ix.ID] = &question{ix: ix, later: true}
 	s.questions.mu.Unlock()
+	s.clearConversationReply(ctx, ix.MachineID, ix.SessionID)
 	s.publish(context.WithoutCancel(ctx))
 	s.logf("ask_user %s: asked without waiting (%s)", ix.ID, short(ix.SessionID))
 	return prompts.RenderQuestionAskedLater(prompts.QuestionAskedLater{ID: ix.ID,
@@ -210,6 +211,9 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 		}
 	}()
 	ctx = context.WithoutCancel(ctx)
+	if err := s.recordParkWatchPermission(ctx, ix, r); err != nil {
+		return err
+	}
 	text, ok := s.askLaterMessage(ctx, ix, r)
 	if !ok {
 		return errors.New("the question's record can't be read or written")
@@ -272,6 +276,13 @@ func (s *Service) askLaterMessage(ctx context.Context, ix proto.Interaction, r p
 // renderAskLater writes the message for r, the end of ix's card.
 func (s *Service) renderAskLater(ctx context.Context, ix proto.Interaction, r proto.Resolution) string {
 	m := prompts.AskLater{Internal: questionOwnerSource(ix) == "", When: ix.CreatedAt.In(s.location(ctx)).Format("01-02 15:04")}
+	if ix.ToolName == "park_watch" && ix.Kind == proto.IxPermission {
+		m.Questions = []string{ix.Summary}
+		if r.UserAllowed() || r.UserDenied() {
+			m.Answers = []prompts.AskTodoChoice{{Question: ix.Summary, Choice: r.Outcome()}}
+		}
+		return prompts.RenderAskLater(m)
+	}
 	for _, q := range ix.Questions {
 		m.Questions = append(m.Questions, contextText(q.Question))
 	}

@@ -69,6 +69,12 @@ func inboxTestProcessingTurn(h *inboxHub, session string) string {
 }
 
 func inboxTestNotificationText(prompt string) string {
+	sourcePrefix := prompts.MessageSourceText("", inboxProcessingSource())
+	if i := strings.Index(prompt, ": "+sourcePrefix); i >= 0 {
+		prompt = prompt[:i+2] + prompt[i+2+len(sourcePrefix):]
+	} else {
+		prompt = strings.TrimPrefix(prompt, sourcePrefix)
+	}
 	text, _, _ := strings.Cut(prompt, "\n\n[Persona Inbox processing turn:")
 	return text
 }

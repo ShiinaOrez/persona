@@ -87,7 +87,6 @@
   "trial_summary": "Last {days} days: {dispatches} dispatched, {would_switch} would have switched",
   "trial_definition": "Counts dispatches where this inactive profile would have picked a different launcher or model than the active one.",
   "tier_launcher": "Launcher",
-  "tier_launcher_placeholder": "Select a launcher",
   "tier_speed": "Start speed",
   "tier_speed_default": "Default",
   "tier_speed_fast": "Fast",

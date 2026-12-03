@@ -19,6 +19,7 @@ export function briefRow(raw: unknown): BriefRow | undefined {
     const v = text(r[key]);
     if (v) row[key] = v;
   }
+  if (r.handled === true) row.handled = true;
   if (r.nudged === true) row.nudged = true;
   const outcome = text(r.outcome);
   if (outcome) row.outcome = outcome;

@@ -1,0 +1,6 @@
+{
+  "label": "Merge conflicts",
+  "sender": "Review status monitor",
+  "reason": "An owned open review linked to an open task has merge conflicts.",
+  "body": "Review has merge conflicts: {url}\nHead: {head}\nObserved base tip: {base}"
+}

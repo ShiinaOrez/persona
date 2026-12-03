@@ -68,13 +68,13 @@ export struct PersonaSheetHeader {
             .buttonStyle(ButtonStyleMode.TEXTUAL)
             .constraintSize({ minWidth: Tokens.controlBar, minHeight: Tokens.controlBar })
             .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .fontWeight(FontWeight.Medium)
+            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+            .fontWeight(600)
             .fontColor(Colors.link)
             .backgroundColor(Color.Transparent)
-            .responseRegion(ButtonStyles.touchRegion(Tokens.controlBar))
+            .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlBar))
             .onClick(() => {
               Haptics.tap();
               this.onTrailing();

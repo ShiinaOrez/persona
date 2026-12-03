@@ -286,6 +286,7 @@ func (s *Service) todoDetailNeighborhood(id string, directions bool) (map[string
 }
 
 func (s *Service) todoViewRoutes() {
+	s.todoDeliverableRoutes()
 	// GET /api/v1/todos/{id}: one to-do as GET /api/v1/todos lists it, its view included, and what the paper shows of
 	// its history (todoItemDetail; an extension's token as todoTimelineOf reads it) → {"todo": row, "rounds",
 	// "rounds_total", "recap"?, "results"?}; an unknown id 404 todo_not_found, as is one an extension is not shown
@@ -314,6 +315,9 @@ func (s *Service) todoViewRoutes() {
 		case !found: // deleted meanwhile
 			apierr.WriteCode(w, http.StatusNotFound, "todo_not_found", i18n.Err("assistant-todos.not_found"))
 		default:
+			if fullRole(r) {
+				s.decorateTodoCategory(r.Context(), &t.Todo)
+			}
 			raw, err := json.Marshal(t)
 			if err != nil {
 				apierr.Write(w, http.StatusInternalServerError, err)

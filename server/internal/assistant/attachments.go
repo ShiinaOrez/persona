@@ -36,36 +36,56 @@ var appUploadName = lazyre.New(`-\d{8}-\d{6}(-[0-9a-f]{4})?(\.[A-Za-z0-9]+)*$`)
 
 // textPath is an absolute path in a prompt or a message: after a space, a quote, a bracket or a colon (Chinese ones
 // too), up to the next of them.
-var textPath = lazyre.New(`(?:^|[\s"'“‘(（：:，,、])(~?/[^\s"'“”‘’()（）<>，。；、,;]+)`) // i18n-ignore: match literal path delimiters in user messages, including Chinese punctuation.
+var textPath = lazyre.New(`(?:^|[\s"'“‘(（：:，,、])((?:[A-Za-z]:[/\\]|\\\\|~[/\\]|/)[^\s"'“”‘’()（）<>，。；、,;]+)`) // i18n-ignore: match literal path delimiters in user messages, including Chinese punctuation.
+
+func isHomeAttachmentPath(p string) bool {
+	return strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
+}
 
 func hasUnsafeAttachmentPath(p string) bool {
-	if p == "" || strings.ContainsRune(p, '\x00') {
+	if strings.ContainsAny(p, "\r\n\x00") || !(proto.NodeAbs(p) || isHomeAttachmentPath(p)) {
 		return true
 	}
 	norm := strings.ReplaceAll(p, "\\", "/")
-	if norm == "/" || norm == "." || norm == "~" || norm == "~/" || strings.HasSuffix(norm, "/") {
+	if strings.HasSuffix(norm, "/") {
 		return true
 	}
+	windows := proto.WindowsPath(p)
+	if windows {
+		if strings.HasPrefix(p, `\\`) {
+			server, shareAndPath, _ := strings.Cut(norm[2:], "/")
+			if server == "" || shareAndPath == "" || strings.HasPrefix(shareAndPath, "/") {
+				return true
+			}
+			norm = norm[2:]
+		} else {
+			norm = norm[3:]
+		}
+		// Reject device namespaces, streams and components Windows can reinterpret after trimming.
+		if strings.ContainsAny(norm, `:<>"|?*`) {
+			return true
+		}
+	}
 	for _, seg := range strings.Split(norm, "/") {
-		if seg == "." || seg == ".." {
+		if seg == "." || seg == ".." || windows && (strings.HasSuffix(seg, " ") || strings.HasSuffix(seg, ".")) {
 			return true
 		}
 	}
 	return false
 }
 
-// cleanAttachments trims the paths, drops repeats and empties, and refuses more than attachmentsMost or one that is not
-// a valid absolute file path (~/ is the home of the assistant's computer).
+// cleanAttachments trims the paths, drops repeats, and refuses more than attachmentsMost or one that is not
+// a valid absolute file path (~/ and ~\ name the home of the assistant's computer).
 func cleanAttachments(in []string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range in {
-		p = strings.TrimSpace(p)
-		if p == "" || seen[p] {
-			continue
+		if strings.ContainsAny(p, "\r\n\x00") {
+			return nil, fmt.Errorf("attachment %q is not a valid file path", p)
 		}
-		if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") {
-			return nil, fmt.Errorf("attachment %q is not an absolute path on your computer", p)
+		p = strings.TrimSpace(p)
+		if seen[p] {
+			continue
 		}
 		if hasUnsafeAttachmentPath(p) {
 			return nil, fmt.Errorf("attachment %q is not a valid file path", p)
@@ -91,7 +111,12 @@ type attachmentRules struct {
 func (s *Service) attachmentRules(ctx context.Context, from, self string) attachmentRules {
 	r := attachmentRules{self: self}
 	if m, ok := s.fleetMachine(from); ok && m.Home != "" {
-		r.home, r.uploads = m.Home, stateDirOn(m.Home, m.DataDir, "uploads")+"/"
+		r.home = m.Home
+		dataDir := m.DataDir
+		if dataDir == "" {
+			dataDir = proto.NodeJoin(m.Home, ".persona")
+		}
+		r.uploads = attachmentPathSlashes(proto.NodeJoin(dataDir, "uploads")) + "/"
 	}
 	var text *string
 	r.said = func() string {
@@ -104,12 +129,23 @@ func (s *Service) attachmentRules(ctx context.Context, from, self string) attach
 	return r
 }
 
-// resolve is p with ~/ the computer's home, cleaned.
+// resolve expands the computer's home and cleans the path in the node's syntax.
 func (r attachmentRules) resolve(p string) string {
-	if strings.HasPrefix(p, "~/") && r.home != "" {
-		p = proto.ExpandHome(p, r.home)
+	if isHomeAttachmentPath(p) {
+		if r.home != "" {
+			return proto.NodeJoin(r.home, p[2:])
+		}
+		p = "~/" + p[2:]
 	}
-	return path.Clean(p)
+	return proto.NodeClean(p)
+}
+
+// attachmentPathSlashes gives boundary and basename checks the node's actual separators.
+func attachmentPathSlashes(p string) string {
+	if proto.WindowsPath(p) {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return p
 }
 
 // Path boundaries intentionally exclude Han/letter runes so paths like "/Users/张三/etc/passwd" or
@@ -156,6 +192,9 @@ func saidContainsPath(said, candidate string) bool {
 			r, _ := utf8.DecodeLastRuneInString(said[:pos])
 			leftOK = isPathLeftBoundary(r)
 		}
+		if leftOK && candidate[0] == '/' && pos >= 2 && isWindowsAbs(said[pos-2:]) {
+			leftOK = false
+		}
 		if leftOK && isPathRightBoundary(said[pos+len(candidate):]) {
 			return true
 		}
@@ -169,6 +208,7 @@ func (r attachmentRules) saved(clean string) bool {
 	if hasUnsafeAttachmentPath(clean) {
 		return false
 	}
+	clean = attachmentPathSlashes(clean)
 	if r.uploads != "" && strings.HasPrefix(clean, r.uploads) && len(clean) > len(r.uploads) {
 		return true
 	}
@@ -189,12 +229,14 @@ func (r attachmentRules) saidPath(p, clean string) bool {
 	if clean != p && saidContainsPath(said, clean) {
 		return true
 	}
+	if slash := attachmentPathSlashes(clean); slash != clean && saidContainsPath(said, slash) {
+		return true
+	}
 	if r.home != "" {
-		home := path.Clean(r.home)
-		if home != "/" && strings.HasPrefix(clean, home+"/") {
-			if saidContainsPath(said, "~/"+strings.TrimPrefix(clean, home+"/")) {
-				return true
-			}
+		home := attachmentPathSlashes(proto.NodeClean(r.home))
+		if rest, ok := strings.CutPrefix(attachmentPathSlashes(clean), strings.TrimSuffix(home, "/")+"/"); home != "/" && ok {
+			return saidContainsPath(said, "~/"+rest) || saidContainsPath(said, `~\`+rest) ||
+				proto.WindowsPath(clean) && saidContainsPath(said, `~\`+strings.ReplaceAll(rest, "/", `\`))
 		}
 	}
 	return false
@@ -206,7 +248,7 @@ func (r attachmentRules) given(p string) bool {
 		return false
 	}
 	clean := r.resolve(p)
-	return r.saved(clean) || r.saidPath(p, clean)
+	return !hasUnsafeAttachmentPath(clean) && (r.saved(clean) || r.saidPath(p, clean))
 }
 
 // mentioned: p written in a text is taken as an attachment by itself only where the user's own files land, never any
@@ -216,7 +258,8 @@ func (r attachmentRules) mentioned(p string) bool {
 		return false
 	}
 	clean := r.resolve(p)
-	return r.saved(clean) || appUploadName.MatchString(path.Base(clean)) && r.saidPath(p, clean)
+	return !hasUnsafeAttachmentPath(clean) &&
+		(r.saved(clean) || appUploadName.MatchString(path.Base(attachmentPathSlashes(clean))) && r.saidPath(p, clean))
 }
 
 // checkAttachments resolves the named attachments and refuses one the user did not give, so the tool cannot move any
@@ -306,7 +349,17 @@ func (s *Service) handAttachments(ctx context.Context, from, to string, named, m
 	}
 	h.Copied = true
 	for i, p := range append(append([]string(nil), named...), mentioned...) {
-		at, picture, err := s.copyAttachment(ctx, from, to, p)
+		source := p
+		if proto.WindowsPath(p) {
+			source = proto.NodeClean(p)
+		} else if strings.HasPrefix(p, `~\`) {
+			source = "~/" + p[2:]
+		}
+		if at, ok := h.moved[source]; ok {
+			h.moved[p] = at
+			continue
+		}
+		at, picture, err := s.copyAttachment(ctx, from, to, source)
 		if err != nil {
 			if i < len(named) {
 				h.Missing = append(h.Missing, i18n.T(s.lang(ctx), "assistant-attachments.missing_detail", i18n.Args{"path": p, "error": err.Error()}))
@@ -316,7 +369,7 @@ func (s *Service) handAttachments(ctx context.Context, from, to string, named, m
 		if h.moved == nil {
 			h.moved = map[string]string{}
 		}
-		h.moved[p] = at
+		h.moved[source], h.moved[p] = at, at
 		h.add(at, picture)
 	}
 	return h
@@ -486,7 +539,7 @@ func (s *Service) readAttachment(ctx context.Context, machine, p string) (name, 
 
 // isPicturePath: the file's extension is a picture's (as the node saves them, node/send.go).
 func isPicturePath(p string) bool {
-	switch strings.ToLower(path.Ext(p)) {
+	switch strings.ToLower(path.Ext(attachmentPathSlashes(p))) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic":
 		return true
 	}

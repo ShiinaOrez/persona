@@ -76,12 +76,14 @@ func reparkLimitForPolicy(modelLed bool) int {
 // sentence, until when, what kind of thing it waits on, and how many times in a row it was parked with no agent turn
 // in between (1: parked once).
 type Parked struct {
-	Reason    string             `json:"reason"`
-	Until     time.Time          `json:"until"`
-	WaitingOn string             `json:"waiting_on"`
-	Count     int                `json:"count"`
-	Evidence  *ParkEvidence      `json:"evidence,omitempty"`
-	Handoff   *taskHandoffTarget `json:"handoff,omitempty"`
+	WatchStopped     bool                  `json:"watch_stopped,omitempty"`
+	WatchObservation *parkWatchObservation `json:"watch_observation,omitempty"`
+	Reason           string                `json:"reason"`
+	Until            time.Time             `json:"until"`
+	WaitingOn        string                `json:"waiting_on"`
+	Count            int                   `json:"count"`
+	Evidence         *ParkEvidence         `json:"evidence,omitempty"`
+	Handoff          *taskHandoffTarget    `json:"handoff,omitempty"`
 }
 
 // parking is what holds v parked now: its latest review, when the ledger's state is parked and that review parked it.
@@ -133,7 +135,7 @@ func (v *Supervision) parked() *Parked {
 	if r == nil {
 		return nil
 	}
-	p := &Parked{Reason: r.Reason, Until: r.Until, WaitingOn: r.WaitingOn, Count: max(1, r.Parks), Evidence: r.Evidence.clone()}
+	p := &Parked{Reason: r.Reason, Until: r.Until, WaitingOn: r.WaitingOn, Count: max(1, r.Parks), Evidence: r.Evidence.clone(), WatchObservation: r.WatchObservation, WatchStopped: r.WatchStopped}
 	if r.Handoff != nil {
 		target := r.Handoff.Target
 		p.Handoff = &target
@@ -245,15 +247,18 @@ func parkedAnswerForPolicy(id string, p Parked, loc *time.Location, modelLed boo
 	if p.Evidence != nil && p.Evidence.InteractionID != "" {
 		asked = "no new request is created: the existing linked owner request remains actionable"
 	}
+	activity := "Its agent starting a turn ends the parking (anything sent to it does that, so tell it what it needs before you park, not after)."
+	if p.Evidence != nil && p.Evidence.Kind == "watch" {
+		activity = "Agent replies do not satisfy the watched condition; the command watch continues until its condition, stop, deadline or a new review."
+	}
 	again := fmt.Sprintf("It can be parked again %d more time(s) with no agent turn in between.", left)
 	if left <= 0 {
 		again = "It cannot be parked again unless its agent works in between: next time, decide or close it."
 	}
 	return fmt.Sprintf("Task %s is parked until %s (waiting_on %s; parked %d time(s) in a row). It stays open; %s, and "+
 		"no stalled, idle, orphaned or overdue signal is raised for it meanwhile.%s At that time a supervision message (parked_due) brings it "+
-		"back to you: decide, park it again with a new reason, or close it. Its agent starting a turn ends the parking (anything sent "+
-		"to it does that, so tell it what it needs before you park, not after).%s %s", id, p.Until.In(loc).Format(toolTimeLayout), p.WaitingOn,
-		p.Count, asked, owner, decided, again)
+		"back to you: decide, park it again with a new reason, or close it. %s%s %s", id, p.Until.In(loc).Format(toolTimeLayout), p.WaitingOn,
+		p.Count, asked, owner, activity, decided, again)
 }
 
 // parkedDueSignal: supervised open task t is parked and its time came, and no supervision message carried that yet

@@ -25,7 +25,8 @@ test('discovers only CLI sessions and reads new records without moving old IDs',
   await mkdir(join(transcripts, cli), { recursive: true })
   await writeFile(join(transcripts, editor + '.jsonl'), line('user', 'editor only') + '\n')
   const file = join(transcripts, cli, cli + '.jsonl')
-  await writeFile(file, line('user', 'CLI prompt') + '\n')
+  const wrapped = '<timestamp>Wednesday, Dec 2, 2026, 5:47 PM (UTC+8)</timestamp>\n<user_query>\nCLI prompt\n</user_query>'
+  await writeFile(file, line('user', wrapped) + '\n')
   assert.equal(await store.refresh(), true)
   const [row] = store.rows()
   assert.equal(store.rows().length, 1)
@@ -37,6 +38,7 @@ test('discovers only CLI sessions and reads new records without moving old IDs',
   const initial = await store.items(params)
   assert.equal(initial.to_seq, 1)
   assert.deepEqual(initial.items.map(item => item.text), ['CLI prompt'])
+  assert.equal(initial.items[0].ts, '2026-12-02T09:47:00.000Z')
 
   await appendFile(file, line('assistant', 'completed answer'))
   assert.equal(await store.refresh(), true)
@@ -48,6 +50,7 @@ test('discovers only CLI sessions and reads new records without moving old IDs',
   assert.equal(delta.from_seq, 1)
   assert.equal(delta.to_seq, 2)
   assert.deepEqual(delta.items.map(item => item.text), ['completed answer'])
+  assert.equal(delta.items[0].ts, undefined)
 
   await writeFile(file, line('user', 'replacement') + '\n')
   await store.refresh()

@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spacepro_nav_assistant">助手</string>
+    <string name="spacepro_nav_settings">设置</string>
+    <string name="spacepro_main_chat">主对话</string>
+    <string name="spacepro_recent_chats">最近</string>
+    <string name="spacepro_new_chat">新对话</string>
+    <string name="spacepro_close">关闭</string>
+    <string name="spacepro_cancel">取消</string>
+    <string name="spacepro_send">发送</string>
+    <string name="spacepro_retry">重试</string>
+    <string name="spacepro_processing">处理中</string>
+    <string name="spacepro_delivered">已送达</string>
+    <string name="spacepro_failed_to_send">发送失败</string>
+
+    <string name="spacepro_welcome_title">Persona</string>
+    <string name="spacepro_welcome_subtitle">在共享空间中协作你的个人助手与 Agent。无需先部署 hub 即可立即体验演示，或配对你的 hub 机器。</string>
+    <string name="spacepro_try_demo">还没有 hub？试试演示</string>
+    <string name="spacepro_scan_qr_button">使用头显相机扫码配对</string>
+    <string name="spacepro_connect_link_button">使用配对链接连接</string>
+    <string name="spacepro_demo_badge">演示模式</string>
+    <string name="spacepro_demo_banner">当前处于演示模式，所有操作仅在本地模拟，连接你的 hub 后即可同步真实数据。</string>
+    <string name="spacepro_exit_demo">退出演示</string>
+    <string name="spacepro_live_badge">已连接 hub</string>
+    <string name="spacepro_offline_badge">未运行</string>
+    <string name="spacepro_connecting_badge">连接中</string>
+
+    <string name="spacepro_composer_placeholder">给助手发消息…</string>
+    <string name="spacepro_agent_composer_placeholder">给这个 Agent 发消息…</string>
+    <string name="spacepro_tools_summary_collapsed">已执行 %1$d 个步骤 · 点击展开</string>
+    <string name="spacepro_tools_summary_expanded">收起 %1$d 个步骤</string>
+    <string name="spacepro_empty_chat">在下方输入内容开始对话，切换窗口时草稿会自动保留。</string>
+    <string name="spacepro_you_label">我</string>
+
+    <string name="spacepro_state_needs_you">需要你</string>
+    <string name="spacepro_state_working">工作中</string>
+    <string name="spacepro_state_unread">完成未看</string>
+    <string name="spacepro_state_seen">已看</string>
+    <string name="spacepro_state_offline">未运行</string>
+    <string name="spacepro_state_unknown">未知</string>
+
+    <string name="spacepro_computers_heading">电脑</string>
+    <string name="spacepro_all_computers">全部电脑</string>
+    <string name="spacepro_filter_all">全部</string>
+    <string name="spacepro_filter_needs_you">需要你</string>
+    <string name="spacepro_filter_working">工作中</string>
+    <string name="spacepro_sessions_count">%1$d 个会话</string>
+    <string name="spacepro_no_agents">当前筛选下没有 Agent。</string>
+    <string name="spacepro_inspect_subwindow">侧窗查看</string>
+    <string name="spacepro_popout_window">在独立新窗打开</string>
+    <string name="spacepro_open_remote_screen">远程屏幕</string>
+
+    <string name="spacepro_needs_you_capsule">等你 · %1$d</string>
+    <string name="spacepro_needs_you_caught_up">全部已处理</string>
+    <string name="spacepro_review_next">处理下一项</string>
+    <string name="spacepro_approve">批准</string>
+    <string name="spacepro_allow">允许</string>
+    <string name="spacepro_always_allow">始终允许</string>
+    <string name="spacepro_deny">拒绝</string>
+    <string name="spacepro_submit_answer">提交</string>
+    <string name="spacepro_pending_requests_title">待处理请求</string>
+    <string name="spacepro_no_pending_requests">当前没有需要你处理的请求。</string>
+    <string name="spacepro_request_kind_permission">权限确认</string>
+    <string name="spacepro_request_kind_plan">计划批准</string>
+    <string name="spacepro_request_kind_question">提问</string>
+    <string name="spacepro_request_kind_screen">终端提示</string>
+    <string name="spacepro_request_kind_other">请求</string>
+    <string name="spacepro_plan_mark_read">确认已阅读完整计划</string>
+    <string name="spacepro_plan_read_ready">已阅计划</string>
+    <string name="spacepro_quick_chip_allow_once">仅本次允许</string>
+    <string name="spacepro_quick_chip_summarize_diff">先总结变更差异</string>
+    <string name="spacepro_quick_chip_run_tests">先跑测试再继续</string>
+
+    <string name="spacepro_subwindow_terminal_tab">终端</string>
+    <string name="spacepro_subwindow_chat_tab">对话</string>
+    <string name="spacepro_subwindow_approvals_tab">审批</string>
+    <string name="spacepro_terminal_live">实时终端</string>
+    <string name="spacepro_terminal_demo">演示终端</string>
+    <string name="spacepro_terminal_send_hint">输入命令或快捷键…</string>
+
+    <string name="spacepro_remote_screen_title">远程屏幕 · %1$s</string>
+    <string name="spacepro_remote_screen_view_only">仅观看</string>
+    <string name="spacepro_remote_screen_control">接管操控</string>
+    <string name="spacepro_remote_screen_reconnect">重新连接</string>
+    <string name="spacepro_remote_screen_demo_note">演示模式下的独立空间悬浮屏预览。配对 hub 机器后即可实时查看 macOS 屏幕共享或直连 VNC。</string>
+    <string name="spacepro_remote_screen_pin_failed">无法验证已配对 hub 的 TLS 证书指纹，已拦截连接以保护凭据。</string>
+    <string name="spacepro_held">已排队等待投递</string>
+    <string name="spacepro_remote_screen_direct_vnc_label">直连 VNC 地址（host:port）</string>
+    <string name="spacepro_remote_screen_connect_vnc">连接 VNC</string>
+    <string name="spacepro_remote_screen_empty">选择一台在线电脑，打开它的独立空间悬浮屏幕。</string>
+
+    <string name="spacepro_voice_orb_title">空间语音小球</string>
+    <string name="spacepro_voice_orb_subtitle">说出指令或点击快捷短语，直接交给助手处理。</string>
+    <string name="spacepro_voice_orb_listen">开始语音指令</string>
+    <string name="spacepro_voice_orb_stop">停止收音</string>
+    <string name="spacepro_voice_orb_recenter">重置空间视角</string>
+    <string name="spacepro_voice_prompt_status">看看现在有哪些需要我处理的事项</string>
+    <string name="spacepro_voice_prompt_summary">汇总正在运行的 Agent 进度</string>
+
+    <string name="spacepro_qr_scan_title">扫描配对二维码</string>
+    <string name="spacepro_qr_scan_hint">将头显相机对准 hub 机器上的配对二维码，系统会自动触发眼动微距对焦。</string>
+    <string name="spacepro_qr_enter_manually">手动输入链接</string>
+    <string name="spacepro_qr_camera_unavailable">当前设备无法打开相机预览，请改用手动配对链接或演示模式。</string>
+
+    <string name="spacepro_settings_connection">连接</string>
+    <string name="spacepro_settings_language">语言</string>
+    <string name="spacepro_settings_spatial_hooks">PICO OS 6 空间联动</string>
+    <string name="spacepro_settings_about">关于</string>
+    <string name="spacepro_settings_lang_system">跟随系统</string>
+    <string name="spacepro_settings_pair_link_label">配对链接或 hub 地址</string>
+    <string name="spacepro_settings_pair_link_placeholder">persona://pair?url=https://&lt;hub&gt;&amp;token=…</string>
+    <string name="spacepro_settings_pair_token_label">设备令牌（完整配对链接可留空）</string>
+    <string name="spacepro_settings_pair_connect">连接 hub</string>
+    <string name="spacepro_settings_disconnect">断开 hub</string>
+    <string name="spacepro_settings_connected_to">已连接至 %1$s</string>
+    <string name="spacepro_settings_not_connected">尚未连接 hub 机器</string>
+    <string name="spacepro_settings_pair_invalid">请输入有效的 persona://pair 链接，或填写 HTTPS hub 地址与令牌。</string>
+    <string name="spacepro_settings_pair_failed">无法连接 hub：%1$s</string>
+    <string name="spacepro_settings_replace_hub_title">确认使用新收到的配对链接替换当前已连接的 hub？</string>
+    <string name="spacepro_settings_replace_hub_confirm">替换 hub</string>
+    <string name="spacepro_settings_replace_hub_cancel">保留当前连接</string>
+    <string name="spacepro_settings_hooks_desc">面向 PICO OS 6 App Functions、系统扫码中心与 pico-cli 的安全只读与导航联动钩子。</string>
+    <string name="spacepro_settings_hooks_launch_qr">打开 PICO 系统扫码入口</string>
+    <string name="spacepro_settings_hooks_voice_orb">打开空间语音小球窗体</string>
+    <string name="spacepro_settings_hooks_recenter">视角回正驾驶舱</string>
+    <string name="spacepro_settings_hooks_contract_title">已声明的 App Functions</string>
+    <string name="spacepro_settings_about_version">版本 %1$s · PICO Spatial Compose 6.3.4</string>
+    <string name="spacepro_settings_about_desc">专为 PICO Space Pro（PICO OS 6 / Android 16）打造的 Persona 自托管个人 SuperAgent 原生空间客户端。</string>
+</resources>

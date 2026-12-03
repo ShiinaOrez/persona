@@ -91,13 +91,20 @@ func pluginFiles(version string, skills []agentPluginSkill) (map[string][]byte, 
 		".claude-plugin/plugin.json": []byte(fmt.Sprintf(pluginManifest, version)),
 	}
 	exec := map[string]bool{}
-	var extNames []string
+	var extNames, grantedNames, grants []string
 	for _, s := range skills {
 		extNames = append(extNames, s.name)
+		if s.granted {
+			grantedNames = append(grantedNames, s.name)
+			grants = append(grants, grantEntry{s.name, s.plugin, s.digest}.line())
+		}
+	}
+	if len(grants) > 0 { // the record NoAskPluginPrograms reads; a version without grants has none, as before
+		files[grantedVersionFile] = []byte(strings.Join(grants, "\n") + "\n")
 	}
 	for _, name := range ForAgents {
-		if yieldsToExtension(name) && containsFolded(extNames, name) {
-			continue // an extension's skill of the name takes its place (none of ForAgents yields yet)
+		if yieldsToExtension(name) && containsFolded(extNames, name) || containsFolded(grantedNames, name) {
+			continue // an extension's skill of the name takes its place: one it yields to, or the granted one
 		}
 		_ = fs.WalkDir(builtin, name, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {

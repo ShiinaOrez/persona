@@ -22,5 +22,5 @@ Non-owner card (ask_user) routed to you for a decision.
 interaction_id=ix_question kind=question machine=server session_id=worker tool=ask_user
 - Which branch?（选项：main）
 
-Call interaction_answer using the card origin's machine and session_id below, and give a brief reason. Use answers to map each question to its chosen option. A plain-text reply leaves the card pending.
+Call interaction_answer using the card origin's machine and session_id below, and give a brief reason. Use answers for each chosen option, or free text when no options are offered. A plain-text reply leaves the card pending.
 {"interaction_id":"ix_question","machine":"server","session_id":"worker","answers":{"<question>":"<option>"},"reason":"<reason>"}

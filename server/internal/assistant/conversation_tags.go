@@ -212,7 +212,7 @@ func (s *Service) conversationTagRoutes() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		machine := s.settings(r.Context()).MachineID
+		machine := s.directionMachine(r.Context(), s.settings(r.Context()), id)
 		changed, err := s.setConversationTags(r.Context(), machine, id, in.Tags, titleByUser)
 		if err != nil {
 			switch {

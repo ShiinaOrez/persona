@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -17,7 +18,8 @@ import (
 // 404, as /sessions does for a chat of a space, for a conversation of a space hidden from extensions and for one whose
 // space cannot be told (feedHiddenFromExtension). A feed it is shown leaves out what the to-do routes do not show it
 // (extensionFeed): the items, plans and task cards of a to-do todosHidden hides, a plan with a task in such a space,
-// and every answered card, as the timeline does. Nor the digests that gather many to-dos and cards at once (a routine's
+// every answered card, and any health-prefixed live view card, while keeping non-health feedView items alongside the
+// views, view_actions and view_blocks snapshot. Nor the digests that gather many to-dos and cards at once (a routine's
 // brief, the Today card), which would each need the rule row by row. The kinds it is shown are listed, so a kind added
 // later is left out until it says which to-do it is about.
 
@@ -157,6 +159,10 @@ func (s *Service) extensionFeed(ctx context.Context, items []FeedItem, plans map
 			planItems[it.Ref] = planItems[it.Ref] || shown
 		case it.Kind == feedNotice, it.Kind == feedInboxSuggestion:
 			shown = true // the conversation's own: a line the manager writes, an Inbox item handed to it
+		case it.Kind == feedView:
+			// The conversation passed feedHiddenFromExtension and its feed snapshot already serves
+			// views, view_actions and view_blocks; keep non-health live view items aligned (#12216).
+			shown = it.Ref != "" && !extensionViewHidden(it.Ref)
 		}
 		if shown {
 			out = append(out, it)
@@ -169,4 +175,10 @@ func (s *Service) extensionFeed(ctx context.Context, items []FeedItem, plans map
 		return planItems[c.PlanID] // a task of a plan not started yet: only of a plan whose item is shown
 	}
 	return out, shownPlans, cardShown
+}
+
+// extensionViewHidden keeps health-prefixed live cards out of extension feed items, views and view_actions
+// even if one were ever stored against an otherwise visible conversation (#12216).
+func extensionViewHidden(id string) bool {
+	return strings.HasPrefix(id, healthhost.CardPrefix)
 }

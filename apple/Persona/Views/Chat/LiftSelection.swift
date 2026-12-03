@@ -1712,25 +1712,24 @@ enum ReplyText {
         guard width > 0 else { return nil }
         let fontSize = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize * ReplyMetrics.table
         let m = MarkdownTableText.measure(source, fontSize: fontSize)
-        let n = CGFloat(m.natural.count)
-        let plan = TablePlan.fit(natural: m.natural, minimum: m.minimum,
-                                 available: width - n * (FittedTable.cellPadding + FittedTable.border) - FittedTable.border * 3)
+        let plan = TablePlan.fit(natural: m.natural, minimum: m.minimum, whole: m.whole, available: width - TablePlan.chrome(columns: m.natural.count))
         // The table's style inside the theme: the nearer one wins, and the theme's own table scrolls (a renderer draws no
         // scroll views at all).
         let table = Markdown(source)
             .markdownBlockStyle(\.table) { config in
                 FittedTable.drawn(config.label)
-                    .environment(\.tableColumnWidths, plan.widths)
+                    .environment(\.tableColumns, plan)
                     .environment(\.tableColumnAlignments, m.alignments)
             }
             .markdownTheme(.persona)
-            // At the columns' planned widths: no clear space beside a narrow table (it would be selected as part of it);
-            // one wider than the words is scaled down to them where it is attached.
-            .fixedSize()
+            // Offered the words' width, its Grid shares it between the columns as the chat's does, and is no wider than they
+            // are: no clear space beside a narrow table (it would be selected as part of it). One that scrolls in the chat
+            // is drawn whole, wider than the words, and scaled down to them where it is attached.
+            .fixedSize(horizontal: false, vertical: true)
             .environment(\.colorScheme, traits.userInterfaceStyle == .dark ? .dark : .light)
             .environment(\.dynamicTypeSize, DynamicTypeSize(traits.preferredContentSizeCategory) ?? .large)
         let r = ImageRenderer(content: table)
-        r.proposedSize = .unspecified
+        r.proposedSize = ProposedViewSize(width: width, height: nil)
         r.scale = traits.displayScale > 0 ? traits.displayScale : 3
         return r.uiImage
     }

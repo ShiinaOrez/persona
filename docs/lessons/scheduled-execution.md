@@ -13,6 +13,12 @@ Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and 
   language golden tests (empty when there is no supervisor). Keep the prompt and golden assertions unchanged, then
   compile and run the caller checks together.
 
+- An Inbox item is not a chat's message log. A larkx chat is one item carrying only its newest message, so a
+  follow-up that waits for one person's reply (`wake_on`) and filters that item by sender misses a reply someone
+  else talked over seconds later. Read the chat's conversation page and match every message since the wait was set;
+  keep the messages that woke a wait on the task, so the same message never wakes it again after a restart or a
+  re-armed wait.
+
 - A selected schedule copy is not its admitted execution snapshot (#6800). Initialize to-do progress history after
   reading the task and model together, including failed admission. A new or cleared association, or a change to a
   one-off, must describe that admitted task rather than the scheduler's older copy. Test those edits before any send.

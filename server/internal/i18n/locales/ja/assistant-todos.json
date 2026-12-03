@@ -1,4 +1,8 @@
 {
+  "categories_owner": "To-doのカテゴリを管理できるのは所有者だけです。",
+  "categories_unavailable": "現在カテゴリを利用できません。少し待ってからもう一度お試しください。",
+  "categories_changed": "カテゴリまたはこのTo-doが変更されました。更新してからもう一度お試しください。",
+  "categories_invalid": "カテゴリ名とルールを確認してからもう一度お試しください。",
   "close_active_refused": "タスク {id} を閉じられません。Agent「{agent}」にユーザーからの未完了の依頼があります（{activity}）。",
   "latest_owner_message": "この Agent へのユーザーの最新メッセージ：「{message}」",
   "close_active_choices": "Agent に作業の完了または監視・バックグラウンド作業の停止を依頼するか、task_scope で完了条件を調整してください。ユーザーがアプリでタスクを完了し、明示的に確認することもできます。needs_user の回答だけではこのガードは解除されません。",

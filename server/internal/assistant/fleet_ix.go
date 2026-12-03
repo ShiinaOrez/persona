@@ -81,6 +81,8 @@ type pending struct {
 	// once tell rings them. A hook claiming its card again in the same manager resumes this pending, and keeps it.
 	// Persona Link's summary notifies by it (fleet_attention.go).
 	told bool
+	// pushed: a phone push (NotifyInput) was actually sent for this pending card; follow-up reminders fire only then.
+	pushed bool
 	// handedToOwner blocks assistant answers that were in flight during an explicit standalone handoff.
 	handedToOwner bool
 	// route: on its way up to the user through its task's supervisors (ask_route.go); nil once it is the user's.
@@ -140,7 +142,7 @@ func (s *Service) elicitationReachable(ix proto.Interaction) bool {
 // is a local CLI, and bots.items.owner.comment answers invalid_argument "Only your owner changes items
 // this way, in Orca." An assistant conversation cannot deliver that answer. The card stays with the owner.
 func orcaOwnerItemCard(ix proto.Interaction) bool {
-	return strings.HasPrefix(ix.ID, "orcaitem_")
+	return ix.Kind == proto.IxQuestion && strings.HasPrefix(ix.ID, "orcaitem_")
 }
 
 // announce puts a new card on the apps (through the hub), pushes it, and gives it to the channels. A question in a
@@ -171,6 +173,13 @@ func (s *Service) announce(ix proto.Interaction) {
 	// The owner is in this turn and no task supervises the agent. Do not relay the question, and do not let a
 	// word list call it an outward send. The source stamped here is what the ledger records.
 	if s.claimOwnerTurnQuestion(ix) {
+		s.tell(ix)
+		return
+	}
+	// The owner switched on "Agents' cards come straight to me" (#20354): announce an ordinary Agent's
+	// non-private card to the owner at once, stamping its subscribed ledger source for non-six-class cards.
+	if !ix.Private && s.ownerKeepsAgentCard(context.Background(), ix) {
+		s.stampOwnerAgentCard(ix)
 		s.tell(ix)
 		return
 	}
@@ -324,8 +333,17 @@ func (s *Service) clearOwnerQuestionRing(ix proto.Interaction) {
 // tell is announce once nothing is in the way: the card on the apps, the push, the channels, or the main conversation
 // for a quiet task.
 func (s *Service) tell(ix proto.Interaction) {
+	s.fleet.mu.Lock()
+	if p := s.fleet.interactions[ix.ID]; p != nil && (p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt)) {
+		s.fleet.mu.Unlock()
+		return
+	}
+	s.fleet.mu.Unlock()
 	ix = s.tellApps(ix)
 	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+		return
+	}
+	if esc, ok := s.escalatedCardOf(context.Background(), ix); ok && esc.inApp {
 		return
 	}
 	if s.quietSession(ix.MachineID, ix.SessionID) {
@@ -356,7 +374,11 @@ func (s *Service) tellUser(ix proto.Interaction, push bool) {
 	}
 	s.recordConfirmationNotification(ix)
 	if push && !s.muted(ix.MachineID, ix.SessionID) && s.takeOwnerQuestionPush(ix) {
-		s.notifyInteraction(ix, s.machineName(ix.MachineID), s.linkCovers(ix))
+		if esc, ok := s.escalatedCardOf(context.Background(), ix); ok && esc.explicit {
+			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.linkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
+		} else {
+			s.notifyInteraction(ix, s.machineName(ix.MachineID), s.linkCovers(ix))
+		}
 		s.armPendingReminder(ix)
 		go s.threadAgentAsks(ix) // and the topic of the todo this agent works on, if it has one
 	}
@@ -380,7 +402,7 @@ func (s *Service) armPendingReminder(ix proto.Interaction) {
 	}
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[ix.ID]
-	if p == nil || p.claimed || p.graceEnded || !p.told || p.reminded || p.remindTimer != nil {
+	if p == nil || p.claimed || p.graceEnded || !p.told || !p.pushed || p.reminded || p.remindTimer != nil {
 		s.fleet.mu.Unlock()
 		return
 	}
@@ -390,7 +412,7 @@ func (s *Service) armPendingReminder(ix proto.Interaction) {
 
 func (s *Service) firePendingReminder(id string, p *pending) {
 	s.fleet.mu.Lock()
-	if s.fleet.interactions[id] != p || p.claimed || p.graceEnded || !p.told || p.reminded {
+	if s.fleet.interactions[id] != p || p.claimed || p.graceEnded || !p.told || !p.pushed || p.reminded {
 		s.fleet.mu.Unlock()
 		return
 	}
@@ -408,6 +430,15 @@ func (s *Service) firePendingReminder(id string, p *pending) {
 	}
 	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) || s.muted(ix.MachineID, ix.SessionID) || s.quietSession(ix.MachineID, ix.SessionID) {
 		return
+	}
+	if esc, ok := s.escalatedCardOf(context.Background(), ix); ok {
+		if esc.inApp {
+			return
+		}
+		if esc.explicit {
+			s.notifyInteractionWithEscalation(ix, s.machineName(ix.MachineID), s.linkCovers(ix), true, esc.level, esc.key, esc.whyOwner)
+			return
+		}
 	}
 	s.notifyInteraction(ix, s.machineName(ix.MachineID), s.linkCovers(ix))
 }
@@ -1997,7 +2028,7 @@ func (s *Service) finished(p *pending) {
 		s.clearOwnerQuestionRing(ix)
 	}
 	if v, ok := s.cardAsks.Load(ix.ID); ok {
-		if src, _ := v.(string); src == cardOwnerTurnQuestion {
+		if src, _ := v.(string); src == cardOwnerTurnQuestion || src == cardAgentCardsToOwner {
 			s.cardAsks.Delete(ix.ID)
 		}
 	}
@@ -2981,6 +3012,7 @@ func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
 	if !ok {
 		return s.handNonOwnerCard(ix)
 	}
+	machines := s.askLadderMachines(ctx, ladder, home)
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[ix.ID]
 	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
@@ -2991,7 +3023,7 @@ func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
 	// A question may have rung the user before the restart: its timeout only puts it back on the apps. An approval is
 	// not quiet: only the user can answer it, so its timeout rings (ringAsks) instead of leaving the agent blocked
 	// with nobody told.
-	p.route = &askRoute{todo: todo, machine: home, ladder: ladder, routedAt: now, since: now, held: now, maybeTold: ix.Kind == proto.IxQuestion}
+	p.route = &askRoute{todo: todo, machine: home, machines: machines, ladder: ladder, routedAt: now, since: now, held: now, maybeTold: ix.Kind == proto.IxQuestion}
 	p.ix.Delegating = true
 	shown := p.ix
 	s.fleet.mu.Unlock()

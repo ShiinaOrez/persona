@@ -113,16 +113,17 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	// with no transcript yet all have none) came out in a new order on every pass, each one a whole new list for the hub.
 	for _, id := range slices.Sorted(maps.Keys(agents)) {
 		a := agents[id]
+		cwd := n.reportedAgentCwd(ctx, id, a)
 		codexPaneHome := ""
 		if a.Agent == "codex" && n.codices != nil && !isCodexWaitID(id) {
 			codexPaneHome = n.codexHomeOf(id)
 		}
 		emitUnavailableCodex := func() {
-			base := proto.Session{SessionID: id, Agent: a.Agent, Cwd: a.Cwd, Title: a.Title}
+			base := proto.Session{SessionID: id, Agent: a.Agent, Cwd: cwd, Title: a.Title}
 			if last, ok := n.lastCodexRow(id); ok {
 				base = last
 			}
-			out = append(out, unavailableCodexRow(base))
+			out = append(out, n.unavailableCodexRow(base))
 			if pass != nil {
 				if pass.unavailable == nil {
 					pass.unavailable = map[string]bool{}
@@ -141,7 +142,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			a.AgentStatus = n.liveStatus(id, a, now)
 		}
 		s := proto.Session{
-			SessionID: id, Cwd: a.Cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,
+			SessionID: id, Cwd: cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,
 			WorkspaceID: a.WorkspaceID, AgentName: a.Name, Title: a.Title, Agent: a.Agent,
 			ExternalURL: a.ExternalURL, Chat: a.Chat, Topic: a.Topic, Dispatched: a.Dispatched,
 		}
@@ -648,6 +649,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
 			fillGitPlace(s)            // project, worktree and branch for the apps' tree (gitplace.go)
 			s.CanFork = n.forkable(*s) // "Branch to New Chat" (fork.go)
+			n.claudeTakeoverRow(s)
 		}
 		if j != i {
 			out[j] = *s
@@ -782,7 +784,9 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 		if sp := identity.SpaceAt(st.Cwd); sp != "" {
 			s.Space = sp
 		}
-		if (s.Cwd == "" || s.PaneID == "" && identity.IsAssistantDir(st.Cwd)) && !n.unlistedAssistantDir(st.Cwd) {
+		// A backend Orca pane needs an observed directory, even when none is available.
+		needsObservedCwd := st.OrcaBackendWorkspace && host.ParsePane(s.PaneID).Kind == host.Orca
+		if !needsObservedCwd && (s.Cwd == "" || s.PaneID == "" && identity.IsAssistantDir(st.Cwd)) && !n.unlistedAssistantDir(st.Cwd) {
 			s.Cwd = st.Cwd
 		}
 		if st.IsSubagent && !s.Assistant {

@@ -50,16 +50,18 @@ describe("a pinned direction row's title beside long metadata", () => {
 });
 
 describe("an agent row's title with a prefix after it", () => {
-  it("keeps its named minimum width on the title and its code, the code after the title giving way first", () => {
-    const html = renderToStaticMarkup(<SessionRow {...props} prefix="release" prefixClass="min-w-0 shrink truncate" />);
+  it("keeps its named minimum width on the title, and the code after it keeps up to 40% of the line", () => {
+    const html = renderToStaticMarkup(<SessionRow {...props} prefix="release" prefixClass="min-w-0 truncate" />);
     // the title and the code after it share one line whose minimum is the title's room
-    const line = html.match(/<span class="([^"]*)"><span class="[^"]*">整理发布说明<\/span><span class="[^"]*">release<\/span><\/span>/)?.[1] ?? "";
+    const line = html.match(/<span class="([^"]*)"><span class="[^"]*">整理发布说明<\/span><span class="[^"]*" style="[^"]*">release<\/span><\/span>/)?.[1] ?? "";
     expect(line).toContain("min-w-(--row-title-min)");
     expect(line).not.toContain("min-w-0");
-    // the code comes after the title (the title is what a row is read by) and shrinks well before it
+    // the code comes after the title (the title is what a row is read by); a long title no longer squeezes it to
+    // nothing: it does not shrink, and past 40% of the line it truncates (2026-12-02)
     expect(html.indexOf("整理发布说明")).toBeLessThan(html.indexOf(">release<"));
-    const code = html.match(/<span class="([^"]*)">release<\/span>/)?.[1] ?? "";
-    expect(code).toContain("shrink-[20]");
+    const code = html.match(/<span class="([^"]*)" style="max-width:40%">release<\/span>/)?.[1] ?? "";
+    expect(code).toContain("shrink-0");
+    expect(code).not.toContain("shrink-[20]");
     expect(code).toContain("truncate");
     expect(titleOf(html)).toContain("truncate");
   });

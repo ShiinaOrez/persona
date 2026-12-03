@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,6 +54,7 @@ import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoReason
 import persona.core.contracts.generated.TodoSummary
+import persona.core.designsystem.AppStyle
 import persona.core.designsystem.AppStyleStore
 import persona.core.designsystem.LocalAppStyleStore
 import persona.core.designsystem.PersonaTheme
@@ -195,8 +198,8 @@ class AssistantRunningOverviewTrayTest {
             CompositionLocalProvider(LocalAppStyleStore provides store) {
                 PersonaTheme(reduceMotion = true) {
                     AssistantTrays(
-                        host, trayState, emptyList(), emptyList(), emptyList(), { 540.dp },
-                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {},
+                        host, trayState, emptyList(), emptyList(), { 540.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
                     )
                 }
             }
@@ -287,8 +290,8 @@ class AssistantRunningOverviewTrayTest {
             CompositionLocalProvider(LocalAppStyleStore provides store) {
                 PersonaTheme(reduceMotion = true) {
                     AssistantTrays(
-                        host, trayState, listOf(mirrorCard), emptyList(), emptyList(), { 540.dp },
-                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {},
+                        host, trayState, listOf(mirrorCard), emptyList(), { 540.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
                     )
                 }
             }
@@ -364,8 +367,8 @@ class AssistantRunningOverviewTrayTest {
             CompositionLocalProvider(LocalAppStyleStore provides store) {
                 PersonaTheme(reduceMotion = true) {
                     AssistantTrays(
-                        host, trayState, emptyList(), emptyList(), emptyList(), { 640.dp },
-                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {},
+                        host, trayState, emptyList(), emptyList(), { 640.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
                     )
                 }
             }
@@ -428,8 +431,8 @@ class AssistantRunningOverviewTrayTest {
             CompositionLocalProvider(LocalAppStyleStore provides store) {
                 PersonaTheme(reduceMotion = true) {
                     AssistantTrays(
-                        host, trayState, emptyList(), emptyList(), emptyList(), { 640.dp },
-                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {}, onSchedule = {},
+                        host, trayState, emptyList(), emptyList(), { 640.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
                     )
                 }
             }
@@ -455,5 +458,146 @@ class AssistantRunningOverviewTrayTest {
             hasText("Queued") and hasAnyAncestor(hasTestTag("assistant-overview-item-todo-queued-plain")),
             useUnmergedTree = true,
         ).assertCountEquals(1)
+    }
+
+    @Test
+    fun `running tray preserves background records and shelved without quiet schedules or inflated badge`() {
+        val staleIso = Instant.now().minusSeconds(60 * 3600).toString()
+        val activeSession = Session(
+            machineId = "m1",
+            sessionId = "s-active-bg",
+            title = "Active runner",
+            state = "working",
+            status = "working",
+            activity = "Checking build",
+        )
+        val activeTask = Todo(
+            id = "todo-active-bg",
+            title = "Build release artifact",
+            origin = "main",
+            agents = listOf(TodoAgent("m1", "s-active-bg")),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val queuedTask = Todo(
+            id = "todo-queued-bg",
+            title = "Deploy staging build",
+            origin = "main",
+            after = listOf("todo-active-bg"),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val externalTask = Todo(
+            id = "todo-external-bg",
+            title = "Wait for upstream merge",
+            origin = "main",
+            supervision = Supervision(state = "parked"),
+            prStatus = TodoPRStatus(url = "https://example.test/pr/43", state = "open", checks = "passing", review = "required"),
+            createdAt = nowIso,
+            updatedAt = nowIso,
+        )
+        val shelvedTask = Todo(
+            id = "todo-shelved-bg",
+            title = "Old archived spike",
+            origin = "main",
+            createdAt = staleIso,
+            updatedAt = staleIso,
+        )
+
+        val host = hostFor(
+            todos = listOf(activeTask, queuedTask, externalTask, shelvedTask),
+            sessions = listOf(activeSession),
+            onOpen = {},
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState()
+        var backgroundClicks = 0
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Glass) {
+                    AssistantTrays(
+                        host, trayState, emptyList(), emptyList(), { 640.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
+                        backgroundRecords = true, onBackground = { backgroundClicks++ },
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Badge count matches Web/iOS running entries only (3: active + queued + external; excludes shelved & backgroundRecords)
+        rule.onAllNodes(hasText("3") and hasAnyAncestor(hasTestTag("assistant-entry-running")), useUnmergedTree = true)
+            .assertCountEquals(1)
+
+        rule.onNodeWithTag("assistant-entry-running").performClick()
+        rule.waitForIdle()
+
+        // Details mode keeps active, queued, external, shelved, and background records — with no quiet schedules header
+        rule.onNodeWithText("3 items", useUnmergedTree = true).assertIsDisplayed()
+        rule.onAllNodesWithText("Supervision and schedules", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-tray-shelved"))
+        rule.onNodeWithTag("assistant-tray-shelved").assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-tray-background"))
+        rule.onNodeWithTag("assistant-tray-background").assertIsDisplayed()
+        rule.onNodeWithText("Background records", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("assistant-tray-background").performClick()
+        rule.waitForIdle()
+        assertEquals(1, backgroundClicks)
+
+        // Overview mode also preserves shelved and background records after active/queued/external sections
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-running-mode-toggle"))
+        rule.onNodeWithText("Overview", useUnmergedTree = true).performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("In progress: 1 · Queued: 1 · Waiting external: 1", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-tray-shelved"))
+        rule.onNodeWithTag("assistant-tray-shelved").assertIsDisplayed()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("assistant-tray-background"))
+        rule.onNodeWithTag("assistant-tray-background").assertIsDisplayed()
+        rule.onNodeWithTag("assistant-tray-background").performClick()
+        rule.waitForIdle()
+        assertEquals(2, backgroundClicks)
+    }
+
+    @Test
+    fun `running tray empty state respects actionable background records entry without leaving a blank drawer`() {
+        val host = hostFor(
+            todos = emptyList(),
+            sessions = emptyList(),
+            onOpen = {},
+        )
+        val store = AppStyleStore(rule.activity)
+        val trayState = AssistantTrayState().apply { expanded = AssistantTray.Running }
+        val callbackState = mutableStateOf<(() -> Unit)?>(null)
+        var backgroundClicks = 0
+        callbackState.value = { backgroundClicks++ }
+
+        rule.setContent {
+            CompositionLocalProvider(LocalAppStyleStore provides store) {
+                PersonaTheme(reduceMotion = true, style = AppStyle.Brief) {
+                    AssistantTrays(
+                        host, trayState, emptyList(), emptyList(), { 540.dp },
+                        busy = false, enabled = true, onApprove = {}, onReview = {}, onSend = {},
+                        backgroundRecords = true, onBackground = callbackState.value,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Actionable backgroundRecords row renders without a quiet schedules header and stays clickable
+        rule.onNodeWithText("0 items", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("assistant-tray-background").assertIsDisplayed()
+        rule.onAllNodesWithText("Supervision and schedules", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        rule.onNodeWithTag("assistant-tray-background").performClick()
+        rule.waitForIdle()
+        assertEquals(1, backgroundClicks)
+
+        // When onBackground is absent, the tray falls back to No tasks in progress rather than rendering a blank drawer
+        callbackState.value = null
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("assistant-tray-background").assertCountEquals(0)
+        rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
     }
 }

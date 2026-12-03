@@ -239,8 +239,8 @@ describe("computers", () => {
     expect(canRemove(machine({ kind: "service" }))).toBe(true);
     expect(canRemove(machine({ kind: "link", state: "pending_remove" }))).toBe(false);
   });
-  it("marks ssh and tailcat as legacy", () => {
-    expect(isLegacy(machine({ kind: "ssh" }))).toBe(true);
+  it("marks Tailcat as legacy", () => {
+    expect(isLegacy(machine({ kind: "ssh" }))).toBe(false);
     expect(isLegacy(machine({ kind: "tailcat" }))).toBe(true);
     expect(isLegacy(machine({ kind: "service" }))).toBe(false);
   });

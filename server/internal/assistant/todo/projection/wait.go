@@ -25,6 +25,22 @@ func cloneWait(w *assistantwire.TodoWait) *assistantwire.TodoWait {
 		return nil
 	}
 	out := *w
+	if w.Watch != nil {
+		watch := *w.Watch
+		if watch.Observation != nil {
+			observation := *watch.Observation
+			if observation.Result != nil {
+				result := *observation.Result
+				observation.Result = &result
+			}
+			if observation.Failure != nil {
+				failure := *observation.Failure
+				observation.Failure = &failure
+			}
+			watch.Observation = &observation
+		}
+		out.Watch = &watch
+	}
 	if w.Contact != nil {
 		c := *w.Contact
 		out.Contact = &c
@@ -58,6 +74,15 @@ func buildParkedWait(sv *Supervision) *assistantwire.TodoWait {
 		w.WaitingOn = strings.TrimSpace(ev.Target)
 		w.WakeCondition = strings.TrimSpace(ev.Wake)
 		w.URL = strings.TrimSpace(ev.URL)
+		if ev.Kind == "watch" && ev.Watch != nil {
+			watch := *ev.Watch
+			watch.Observation = pk.WatchObservation
+			watch.Stopped = pk.WatchStopped
+			if rv := latestReview(sv); rv != nil {
+				watch.ParkAt = utc(rv.At)
+			}
+			w.Watch = &watch
+		}
 		if c := ev.Contact; c != nil {
 			channel := strings.TrimSpace(c.Channel)
 			if channel != "" {
@@ -100,6 +125,8 @@ func parkedWaitKind(pk *Parked) assistantwire.TodoWaitKind {
 	}
 	if pk.Evidence != nil {
 		switch pk.Evidence.Kind {
+		case "watch":
+			return assistantwire.TodoWaitKindExternalEvent
 		case parkEvidencePersonReply:
 			return assistantwire.TodoWaitKindPersonReply
 		case parkEvidenceMergeReview:

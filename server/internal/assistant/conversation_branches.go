@@ -1189,7 +1189,7 @@ func (s *Service) branchFeedItems(ctx context.Context, conversation string, ids 
 		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
 	}
 	for i, item := range items {
-		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item), nil)
+		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)

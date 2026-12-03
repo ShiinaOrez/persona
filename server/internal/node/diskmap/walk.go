@@ -168,7 +168,6 @@ func newJob(key string, roots []string, deep map[string]bool, deadline time.Dura
 func (j *job) run(gate chan struct{}) {
 	defer func() {
 		j.ended.Store(time.Now().UnixNano())
-		close(j.done)
 	}()
 	gate <- struct{}{}
 	defer func() { <-gate }()

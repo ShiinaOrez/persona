@@ -113,6 +113,8 @@ type NodeSession struct {
 	RemoteAgent bool `json:"remote_agent,omitempty"`
 	// RuntimeAssistant records a node-owned assistant conversation even when its working directory is a project.
 	RuntimeAssistant bool `json:"runtime_assistant,omitempty"`
+	// SegmentOperation is the immutable receipt for the operation that allocated this empty segment.
+	SegmentOperation string `json:"segment_operation,omitempty"`
 	// SegmentInputs holds bounded accepted logical client_msg_id receipts for assistant.segment.input reconciliation.
 	SegmentInputs []string `json:"segment_inputs,omitempty"`
 }
@@ -171,7 +173,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 			'agy_idle_uncompactable', $42::jsonb, 'external_resume', $43::boolean, 'launch_transcript', $44::text,
 			'app_mode_at', $45::bigint, 'agy_idle_compacted', $46::jsonb, 'is_subagent', $47::boolean,
 			'parent_session_id', $48::text, 'parent_machine_id', $49::text, 'subagent_origin', $50::text,
-			'guest_room_id', $51::text), now() FROM saved
+			'guest_room_id', $51::text, 'segment_operation', $52::text), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -190,7 +192,8 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 				'is_subagent', COALESCE((settings.value->>'is_subagent')::boolean, false) OR $47::boolean,
 				'parent_session_id', COALESCE(NULLIF(settings.value->>'parent_session_id', ''), $48::text),
 				'parent_machine_id', COALESCE(NULLIF(settings.value->>'parent_machine_id', ''), $49::text),
-				'subagent_origin', COALESCE(NULLIF(settings.value->>'subagent_origin', ''), $50::text))
+				'subagent_origin', COALESCE(NULLIF(settings.value->>'subagent_origin', ''), $50::text),
+				'segment_operation', COALESCE(NULLIF(settings.value->>'segment_operation', ''), $52::text))
 			-- start_op_id is immutable once recorded: a later update carrying "" keeps the original op id.
 			|| CASE WHEN COALESCE(settings.value->>'start_op_id', '') <> '' AND $37::text = ''
 				THEN jsonb_build_object('start_op_id', settings.value->'start_op_id')
@@ -225,7 +228,7 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		modelRecovery, s.FollowsSetting, string(s.StopCause), s.StopCauseAt, s.AwaitingFirstMessage, jsonOrNil(s.IdleCompaction), s.Origin, s.OriginKnown,
 		s.EngineRuntime, jsonOrNil(s.ModelSource), s.DesktopPendingModel, s.DesktopPendingEffort, s.AppModeExplicit, s.RanAt, s.StartOpID, s.RemoteAgent,
 		jsonOrNil(segmentInputs), jsonOrNil(s.OrcaTerminal), s.RuntimeAssistant, jsonOrNil(s.AgyIdleUncompactable), s.ExternalResume, s.LaunchTranscript, s.AppModeAt,
-		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID)
+		jsonOrNil(s.AgyIdleCompacted), s.IsSubagent, s.ParentSessionID, s.ParentMachineID, s.SubagentOrigin, s.GuestRoomID, s.SegmentOperation)
 	return err
 }
 
@@ -287,6 +290,7 @@ type nodeModel struct {
 	StartOpID        string          `json:"start_op_id"`
 	RemoteAgent      bool            `json:"remote_agent"`
 	RuntimeAssistant bool            `json:"runtime_assistant"`
+	SegmentOperation string          `json:"segment_operation"`
 	SegmentInputs    []string        `json:"segment_inputs"`
 	OrcaTerminal     json.RawMessage `json:"orca_terminal"`
 }
@@ -341,6 +345,7 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.StartOpID = m.StartOpID
 		s.RemoteAgent = m.RemoteAgent
 		s.RuntimeAssistant = m.RuntimeAssistant
+		s.SegmentOperation = m.SegmentOperation
 		s.SegmentInputs = m.SegmentInputs
 		s.OrcaTerminal = jsonOrNil(m.OrcaTerminal)
 		s.StopCause, s.StopCauseAt = m.StopCause, m.StopCauseAt

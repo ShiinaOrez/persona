@@ -54,14 +54,45 @@ export struct InteractionDecisionForm {
     const markdownPoints = agentReplyBodySize(scale);
     return body.line + markdownPoints * 0.26 * (lines - 1) / lines;
   }
+  private dockPlanPreviewLineHeight(lines: number): number {
+    const scale = Math.min(1.65, nativeEnvironment.fontScale);
+    const body = composerReadingSize(scale);
+    const markdownPoints = agentReplyBodySize(scale);
+    return body.line + markdownPoints * 0.26 * (lines - 1) / lines;
+  }
   private dockPlanShownHeight():number {
     const full=this.planNaturalHeight;
     if (!full) return 0;
     const maximum = this.model.style === 'beautiful' ? 6 : 8;
     const line = this.dockPlanLineHeight(maximum), cap=this.dockBodyLimit(), toggle=this.agentFontSize(13)*1.2+4;
     const lines=Math.max(2,Math.min(maximum,Math.floor((cap-toggle+0.5)/line)));
-    const shown=Math.min(full,lines*line);
-    return this.dockPlanPreview.length===this.taskPlanSource().length && full-shown<2.5*line ? full : shown;
+    const snapped=lines*line;
+    if (this.dockPlanPreview.length===this.taskPlanSource().length && full<=cap && (full<=snapped || full-snapped<2.5*line)) return full;
+    return Math.min(full,snapped);
+  }
+  private dockPlanPreviewHeight():number {
+    const full=this.planNaturalHeight;
+    if (!full) return 0;
+    const maximum = this.model.style === 'beautiful' ? 6 : 8;
+    const line = this.dockPlanPreviewLineHeight(maximum), cap=this.dockBodyLimit();
+    const lines=Math.max(2,Math.min(maximum,Math.floor((cap+0.5)/line)));
+    const snapped=lines*line;
+    if (full<=cap && full<=snapped) return full;
+    return Math.min(full,snapped);
+  }
+  private isDockPlanClipped():boolean {
+    return this.dockPlanPreview.length<this.taskPlanSource().length ||
+      (this.planNaturalHeight>0 && this.planNaturalHeight>this.dockPlanPreviewHeight()+1);
+  }
+  @Builder dockPlanExpandButton() {
+    Button({type:ButtonType.Normal}) {
+      Row({space:4}) {
+        Text(tr('phone_decision_full_text')).fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontWeight(FontWeight.Medium).fontColor(Colors.link)
+        SymbolGlyph(Symbols.expand).fontSize(Tokens.interfaceFontVp(12,nativeEnvironment.fontScale)).fontColor([Colors.link])
+      }
+    }.padding(0).backgroundColor(Color.Transparent).constraintSize({minHeight:this.agentFontSize(13)*1.2})
+      .responseRegion({x:0,y:-6,width:'100%',height:36}).accessibilityText(tr('phone_decision_full_text'))
+      .onClick(() => { if (this.admission()) this.fullPlan=true; }).id('interaction.task.plan.expand')
   }
   @Builder dockPlanWords() {
     Column({space:4}) {
@@ -69,22 +100,32 @@ export struct InteractionDecisionForm {
         Text(tr('style_plan_question')).fontSize(Tokens.typeHeading).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
           .width('100%').textAlign(TextAlign.Start).margin({bottom:6})
       }
-      Scroll() {
-        Column() {
-          MarkdownText({text:this.dockPlanPreview,chatReply:true,recapReading:true,dockPlan:true,onLink:this.onLink})
-        }.width('100%').onAreaChange((_before:Area,area:Area):void => {
-          const h=Number(area.height);if (h>0 && Math.abs(h-this.planNaturalHeight)>0.5) this.planNaturalHeight=h;
-        })
-      }.width('100%').height(this.planNaturalHeight ? this.dockPlanShownHeight() : undefined)
-        .scrollBar(BarState.Off).enableScrollInteraction(false).align(Alignment.TopStart)
-      if (this.dockPlanPreview.length<this.taskPlanSource().length || this.planNaturalHeight>this.dockPlanShownHeight()+1) Button({type:ButtonType.Normal}) {
-        Row({space:4}) {
-          Text(tr('phone_decision_full_text')).fontSize(Tokens.typeCaption).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.interfaceScaleFor(Tokens.typeCaption)).fontWeight(FontWeight.Medium).fontColor(Colors.link)
-          SymbolGlyph(Symbols.expand).fontSize(Tokens.interfaceFontVp(12,nativeEnvironment.fontScale)).fontColor([Colors.link])
+      Stack({alignContent:Alignment.Bottom}) {
+        Scroll() {
+          Column() {
+            MarkdownText({text:this.dockPlanPreview,chatReply:true,recapReading:true,dockPlan:true,onLink:this.onLink})
+          }.width('100%').onAreaChange((_before:Area,area:Area):void => {
+            const h=Number(area.height);if (h>0 && Math.abs(h-this.planNaturalHeight)>0.5) this.planNaturalHeight=h;
+          })
+        }.width('100%').height(this.planNaturalHeight ? this.dockPlanPreviewHeight() : undefined)
+          .scrollBar(this.planNaturalHeight>this.dockBodyLimit() ? BarState.Auto : BarState.Off)
+          .enableScrollInteraction(this.planNaturalHeight>this.dockBodyLimit())
+          .align(Alignment.TopStart)
+        if (this.isDockPlanClipped()) {
+          Row()
+            .width('100%')
+            .height(22)
+            .linearGradient({
+              direction:GradientDirection.Bottom,
+              colors:[
+                [Colors.surfaceTransparent,0],
+                [this.panelSurface(),1]
+              ]
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
         }
-      }.padding(0).backgroundColor(Color.Transparent).constraintSize({minHeight:this.agentFontSize(13)*1.2})
-        .responseRegion({x:0,y:-6,width:'100%',height:36}).accessibilityText(tr('phone_decision_full_text'))
-        .onClick(() => { if (this.admission()) this.fullPlan=true; }).id('interaction.task.plan.expand')
+      }.width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
   @Param agentCard: boolean = false;
@@ -926,12 +967,12 @@ export struct InteractionDecisionForm {
   private dockActionInk(): ResourceColor {
     return Colors.onAction;
   }
-  @Builder dockSecondary(label:string,id:string,edits:boolean) {
-    Button(tr(label),{type:ButtonType.Capsule}).layoutWeight(1)
+  @Builder dockSecondary(label:string,id:string,edits:boolean,stacked:boolean=false) {
+    Button(tr(label),{type:ButtonType.Capsule}).layoutWeight(stacked ? 0 : 1).width(stacked ? '100%' : undefined)
       .constraintSize({minHeight:Math.max(Tokens.controlBar,this.dockActionSize(false))})
-      .padding({left:Tokens.spaceM,right:Tokens.spaceM,top:Tokens.spaceXs,bottom:Tokens.spaceXs})
-      .fontSize(Tokens.typeSecondary).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary')).fontWeight(FontWeight.Medium)
-      .labelStyle({maxLines:2,minFontSize:12,maxFontSize:Tokens.typeSecondary,overflow:TextOverflow.Ellipsis,textAlign:TextAlign.Center})
+      .padding({left:Tokens.spaceS,right:Tokens.spaceS,top:8,bottom:8})
+      .fontSize(Tokens.typeSize('buttonSecondary', this.headerEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary')).fontWeight(FontWeight.Medium)
+      .labelStyle({maxLines:1,minFontSize:11.5,maxFontSize:Tokens.typeSize('buttonSecondary', this.headerEnvironment.isCompactSlab),overflow:TextOverflow.Ellipsis,textAlign:TextAlign.Center})
       .fontColor(this.secondaryButtonInk())
       .backgroundColor(this.secondaryButtonFill())
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:this.secondaryButtonBorder(),radius:Tokens.radiusCapsule})
@@ -1049,10 +1090,17 @@ export struct InteractionDecisionForm {
           })
           .accessibilityText(tr(recordedPlanMode(this.request) ? 'approve' : 'session_task_approve_run')).enabled(this.canRespond())
           .onClick(() => this.approveTaskPlan(recordedPlanMode(this.request) || 'bypassPermissions')).id('interaction.task.approve')
-        Row({space:8}) {
-          if (!recordedPlanMode(this.request)) this.dockSecondary('session_task_auto_edits','interaction.task.edits',true)
-          this.dockSecondary('session_task_return','interaction.task.return',false)
-        }.width('100%')
+        if (this.headerEnvironment.fontScale >= 1.35) {
+          Column({space:8}) {
+            if (!recordedPlanMode(this.request)) this.dockSecondary('session_task_auto_edits','interaction.task.edits',true,true)
+            this.dockSecondary('session_task_return','interaction.task.return',false,true)
+          }.width('100%')
+        } else {
+          Row({space:8}) {
+            if (!recordedPlanMode(this.request)) this.dockSecondary('session_task_auto_edits','interaction.task.edits',true)
+            this.dockSecondary('session_task_return','interaction.task.return',false)
+          }.width('100%')
+        }
       } else {
         Button({type:ButtonType.Capsule}) {
           Row({space:6}) {
@@ -1558,7 +1606,9 @@ export struct InteractionDecisionForm {
   }
   private dockBodyLimit():number {
     const header=this.dockHeadingAway() ? 0 : this.dockTitleHeight || this.headerControlSide();
-    return Math.max(44,this.heightLimit-header-this.inlineFooterHeight-(this.resizeDock ? 16 : 12)-16-(header>0 ? 12 : 0)-12);
+    const headerGap=header>0 ? 12 : 0;
+    const minBody=Math.max(76,Math.ceil(this.dockPlanLineHeight(2)*2.2)+headerGap);
+    return Math.max(minBody,this.heightLimit-header-this.inlineFooterHeight-(this.resizeDock ? 16 : 12)-16-headerGap-12);
   }
   @Builder dockBacklight() {
     if (Colors.styleID === 'clay') {
@@ -1594,31 +1644,34 @@ export struct InteractionDecisionForm {
       })
       if (!this.cardFolded) Column({space:12}) {
         Scroll() {
-          Column() {
+          Column({space:8}) {
             if (this.taskQueue && this.request.kind==='plan') {
               this.dockPlanWords()
               if (this.model.style==='beautiful') this.beautifulPlanChoices()
             }
             else this.formBody()
+            if (Object.keys(this.ruleSuggestionObject()).length > 0) {
+              RuleSuggestionBar({
+                model: this.model,
+                rawSuggestion: this.ruleSuggestionObject(),
+                cardKey: 'card|' + this.request.id,
+                manager: this.ruleSuggestionManager(),
+                onSettled: () => { this.model.refresh().catch(() => undefined); }
+              })
+            }
           }.width('100%').alignItems(HorizontalAlign.Start).onAreaChange((_before:Area,area:Area):void => {
             const h=Number(area.height);if (h>0 && Math.abs(h-this.inlineBodyHeight)>0.5) this.inlineBodyHeight=h;
           })
         }.width('100%').height(Math.min(this.inlineBodyHeight || this.dockBodyLimit(),this.dockBodyLimit()))
           .scrollBar(BarState.Auto).align(Alignment.TopStart).id('interaction.body')
-        Column() {
+        Column({space:8}) {
+          if (this.taskQueue && this.request.kind==='plan' && this.isDockPlanClipped()) {
+            this.dockPlanExpandButton()
+          }
           if (this.taskQueue && this.request.kind==='plan' && this.model.style==='beautiful') this.beautifulPlanSubmit()
           else if (this.taskQueue && this.request.kind==='plan') this.taskPlanActions()
           else this.responseFooter()
-          if (Object.keys(this.ruleSuggestionObject()).length > 0) {
-            RuleSuggestionBar({
-              model: this.model,
-              rawSuggestion: this.ruleSuggestionObject(),
-              cardKey: 'card|' + this.request.id,
-              manager: this.ruleSuggestionManager(),
-              onSettled: () => { this.model.refresh().catch(() => undefined); }
-            })
-          }
-        }.width('100%').onAreaChange((_before:Area,area:Area):void => {
+        }.width('100%').alignItems(HorizontalAlign.Start).onAreaChange((_before:Area,area:Area):void => {
           const h=Number(area.height);if (h>=0 && Math.abs(h-this.inlineFooterHeight)>0.5) this.inlineFooterHeight=h;
         })
       }.width('100%').padding({top:this.dockHeadingAway() ? 0 : 12})

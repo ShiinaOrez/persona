@@ -43,12 +43,11 @@ export interface HighlightTierSpec {
   opacity: number;
   shape: HighlightShape;
   tone: HighlightTone;
-  pulse?: boolean;
 }
 
 /** Static visual dimensions and semantic tones for the importance-based timeline highlights (#18813). */
 export const HIGHLIGHT_TIER_STYLE: Record<HighlightMark, HighlightTierSpec> = {
-  needs_you: { width: 16, height: 2.5, opacity: 1, shape: "diamond", tone: "orange", pulse: true },
+  needs_you: { width: 16, height: 2.5, opacity: 1, shape: "diamond", tone: "orange" },
   starred: { width: 14, height: 2, opacity: 1, shape: "star", tone: "attention" },
   decision: { width: 14, height: 2, opacity: 1, shape: "diamond-open", tone: "accent" },
   conclusion: { width: 12, height: 1.5, opacity: 1, shape: "square", tone: "green" },
@@ -488,9 +487,9 @@ export function overlayLocalHighlights(
     }
   }
 
-  // 2. Active non-folded pending interactions for this exact session.
+  // 2. Active owner-facing (non-folded, non-delegating, non-mirrored) pending interactions for this exact session.
   const activeIx = interactions.filter(
-    (ix) => ix.machine_id === mid && ix.session_id === sid && !ix.folded_under && !ix.folded_side && LIVE_NEEDS_YOU_KINDS.has(ix.kind),
+    (ix) => ix.machine_id === mid && ix.session_id === sid && !ix.folded_under && !ix.folded_side && !ix.delegating && !ix.mirror_of && LIVE_NEEDS_YOU_KINDS.has(ix.kind),
   );
   const activeToolUseIds = new Set(activeIx.map((ix) => ix.tool_use_id).filter((id): id is string => Boolean(id)));
 

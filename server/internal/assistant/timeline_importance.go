@@ -31,21 +31,22 @@ import (
 //     never wait on the model and rewind / in-place edits invalidate automatically.
 
 const (
-	purposeTimelineImportance     = "timeline.importance"
-	timelineImportancePromptVer   = 2
-	timelineImportanceBackfillMax = 40
-	timelineImportanceBatchSize   = 8
-	timelineImportanceMaxParallel = 2
-	timelineImportanceCallTimeout = 20 * time.Second
-	timelineImportanceMaxRetries  = 2
-	timelineImportanceRetention   = 90 * 24 * time.Hour
-	timelineImportancePruneEvery  = 24 * time.Hour
-	timelineImportanceCooldown    = 2 * time.Minute
-	timelineImportanceSingleMax   = 256
-	timelineImportanceBatchMax    = 768
-	timelineImportanceReadPages   = 10
-	timelineImportanceReadLimit   = 200
-	timelineImportanceEventDelay  = time.Second
+	purposeTimelineImportance       = "timeline.importance"
+	timelineImportancePromptVer     = 2
+	timelineImportanceBackfillMax   = 40
+	timelineImportanceBatchSize     = 8
+	timelineImportanceMaxParallel   = 2
+	timelineImportanceCallTimeout   = 20 * time.Second
+	timelineImportanceMaxRetries    = 2
+	timelineImportanceRetention     = 90 * 24 * time.Hour
+	timelineImportancePruneEvery    = 24 * time.Hour
+	timelineImportanceCooldown      = 2 * time.Minute
+	timelineImportanceSingleMax     = 256
+	timelineImportanceBatchMax      = 768
+	timelineImportanceReadPages     = 10
+	timelineImportanceReadLimit     = 200
+	timelineImportanceEventDelay    = time.Second
+	timelineImportanceSkippedMaxSes = 512
 
 	timelineAskHeadRunes    = 350
 	timelineAskTailRunes    = 250
@@ -78,11 +79,17 @@ type timelineImportanceJob struct {
 	backfill    bool
 }
 
+type timelineImportanceSkipped struct {
+	history string
+	ids     map[proto.UserInputItemID]bool
+}
+
 type timelineImportanceWorkerBook struct {
 	mu        sync.Mutex
 	running   map[string]bool
 	dirty     map[string]timelineImportanceJob
 	cooldown  map[string]time.Time
+	skipped   map[string]timelineImportanceSkipped
 	sem       chan struct{}
 	lastPrune time.Time
 	wg        sync.WaitGroup
@@ -181,6 +188,72 @@ func (b *timelineImportanceWorkerBook) clearCooldown(machine wireids.MachineID, 
 	b.mu.Lock()
 	delete(b.cooldown, key)
 	b.mu.Unlock()
+}
+
+func (b *timelineImportanceWorkerBook) isSkipped(machine wireids.MachineID, session wireids.SessionID, history string, id proto.UserInputItemID) bool {
+	if history == "" || id == "" {
+		return false
+	}
+	key := timelineImportanceWorkerKey(machine, session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entry, ok := b.skipped[key]
+	return ok && entry.history == history && entry.ids[id]
+}
+
+// markSkipped records turn IDs that could not be judged during backfill for this history
+// (outside the bounded read window, empty/image-only turns, silent rounds, or omitted by the
+// batch model) so subsequent highlights=1 reads stop re-enqueuing backfill in a loop.
+// Returns true if at least one new ID was added.
+func (b *timelineImportanceWorkerBook) markSkipped(machine wireids.MachineID, session wireids.SessionID, history string, ids []proto.UserInputItemID) bool {
+	if history == "" || len(ids) == 0 {
+		return false
+	}
+	key := timelineImportanceWorkerKey(machine, session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.skipped == nil {
+		b.skipped = map[string]timelineImportanceSkipped{}
+	}
+	if _, exists := b.skipped[key]; !exists && len(b.skipped) >= timelineImportanceSkippedMaxSes {
+		clear(b.skipped)
+	}
+	entry := b.skipped[key]
+	if entry.history != history || entry.ids == nil {
+		entry = timelineImportanceSkipped{history: history, ids: map[proto.UserInputItemID]bool{}}
+	}
+	added := false
+	for _, id := range ids {
+		if id != "" && !entry.ids[id] {
+			entry.ids[id] = true
+			added = true
+		}
+	}
+	// Bound memory per session to recent backfill windows.
+	if len(entry.ids) > timelineImportanceBackfillMax*4 {
+		trimmed := make(map[proto.UserInputItemID]bool, len(ids))
+		for _, id := range ids {
+			if id != "" {
+				trimmed[id] = true
+			}
+		}
+		entry.ids = trimmed
+	}
+	b.skipped[key] = entry
+	return added
+}
+
+func (b *timelineImportanceWorkerBook) unskipItem(machine wireids.MachineID, session wireids.SessionID, history string, id proto.UserInputItemID) {
+	if history == "" || id == "" {
+		return
+	}
+	key := timelineImportanceWorkerKey(machine, session)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entry, ok := b.skipped[key]
+	if ok && entry.history == history {
+		delete(entry.ids, id)
+	}
 }
 
 func mergeTimelineImportanceJobs(prev, next timelineImportanceJob) timelineImportanceJob {
@@ -331,10 +404,18 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 	}
 	history, items, ok := s.readTimelineImportanceItems(ctx, string(job.machine), string(job.session), job.wantHistory, wantTail, !job.backfill)
 	if !ok || history == "" || len(items) == 0 {
+		if job.backfill {
+			s.timelineImportanceWorkers.noteFailure(job.machine, job.session, time.Now())
+		}
 		return
 	}
 	turns := extractTimelineImportanceTurns(items)
 	if len(turns) == 0 {
+		if job.backfill {
+			if s.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, job.missingIDs) {
+				s.timelineHighlightsChanged(string(job.session))
+			}
+		}
 		return
 	}
 	cached, err := jst.TimelineTurnJudgments(ctx, job.machine, job.session, history)
@@ -356,6 +437,7 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 	if !job.backfill {
 		latestIdx := len(turns) - 1
 		latest := turns[latestIdx]
+		s.timelineImportanceWorkers.unskipItem(job.machine, job.session, history, latest.item)
 		if existing, hit := cached[latest.item]; hit && existing.PromptVersion == timelineImportancePromptVer && existing.ContentHash == latest.hash {
 			return
 		}
@@ -407,21 +489,20 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 		}
 		todo = append(todo, i)
 	}
-	if len(todo) == 0 {
-		s.timelineHighlightsChanged(string(job.session))
-		return
-	}
 	wroteAny := false
+	var batchErr error
 	for off := 0; off < len(todo); off += timelineImportanceBatchSize {
 		end := min(off+timelineImportanceBatchSize, len(todo))
 		batchIdxs := todo[off:end]
 		rows, err := s.judgeTimelineTurnsBatch(ctx, job.machine, job.session, history, modelFP, turns, batchIdxs, cached)
 		if err != nil {
+			batchErr = err
 			s.handleTimelineImportanceErr(job.machine, job.session, err)
 			break
 		}
 		if len(rows) > 0 {
 			if err := jst.UpsertTimelineTurnJudgments(context.WithoutCancel(ctx), rows); err != nil {
+				batchErr = err
 				s.logf("timeline importance: store batch %s: %v", short(string(job.session)), err)
 				break
 			}
@@ -431,8 +512,24 @@ func (s *Service) executeTimelineImportanceJob(ctx context.Context, job timeline
 			wroteAny = true
 		}
 	}
+	newlySkipped := false
+	if batchErr == nil && len(job.missingIDs) > 0 {
+		// Any requested ID still absent from cached (outside the bounded read window, empty/image-only,
+		// silent supervision round, or omitted by the model) is marked skipped for this history so
+		// highlights=1 reads do not re-enqueue backfill in an infinite refresh loop.
+		var unresolved []proto.UserInputItemID
+		for _, id := range job.missingIDs {
+			if existing, hit := cached[id]; !hit || existing.PromptVersion != timelineImportancePromptVer {
+				unresolved = append(unresolved, id)
+			}
+		}
+		newlySkipped = s.timelineImportanceWorkers.markSkipped(job.machine, job.session, history, unresolved)
+	}
 	if wroteAny {
 		s.timelineImportanceWorkers.clearCooldown(job.machine, job.session)
+		s.timelineHighlightsChanged(string(job.session))
+	} else if newlySkipped {
+		// Broadcast once so clients holding highlights_pending=true refresh and clear the pending indicator.
 		s.timelineHighlightsChanged(string(job.session))
 	}
 }
@@ -737,23 +834,23 @@ func extractTurnPayload(turn []proto.Item) (ask, answer, card string) {
 				base = canon[idx+2:]
 			}
 			switch base {
-			case "AskUserQuestion", "ExitPlanMode", "ask_user", "task_plan":
+			case "AskUserQuestion", "ExitPlanMode", "ask_user":
 				if it.ToolUseID != "" {
-					decisionTools[it.ToolUseID] = base
+					decisionTools[it.ToolUseID] = it.ToolName
 				}
 			}
 		case proto.KindToolResult:
 			if it.IsError || it.ToolUseID == "" {
 				continue
 			}
-			if name, ok := decisionTools[it.ToolUseID]; ok {
+			if toolName, ok := decisionTools[it.ToolUseID]; ok && transcript.IsOwnerAnsweredDecisionToolResult(toolName, it) {
 				cleaned := strings.TrimSpace(transcript.StripToolResultTimestampHeaders(it.Text))
 				if cleaned != "" {
-					lower := strings.ToLower(cleaned)
-					if !strings.Contains(lower, "withdrawn") && !strings.Contains(lower, "cancelled") &&
-						!strings.Contains(lower, "expired without answer") && !strings.Contains(lower, "cleared before answer") {
-						cardSummaries = append(cardSummaries, name+": "+collapseSpaces(cleaned))
+					base := compat.CanonicalMCPToolName(toolName)
+					if idx := strings.LastIndex(base, "__"); idx >= 0 {
+						base = base[idx+2:]
 					}
+					cardSummaries = append(cardSummaries, base+": "+collapseSpaces(cleaned))
 				}
 			}
 		}

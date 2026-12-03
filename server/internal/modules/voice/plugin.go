@@ -50,6 +50,7 @@ func New(cfg Config, hubURL, hubToken string, logger *log.Logger) *Plugin {
 	pl := &Plugin{cfg: c, cat: &catalog{cfg: &c, now: time.Now}, hub: newHubClient(hubURL, hubToken), logger: logger,
 		stop: context.Background(), nonce: randomNonce()}
 	pl.link = newHubLink(pl.hub, pl.logf)
+	pl.link.endCalls = pl.endLiveCalls
 	pl.cat.logf = pl.logf
 	return pl
 }
@@ -134,7 +135,7 @@ func (pl *Plugin) Handler() http.Handler {
 		// Who is calling, as the hub found it (docs/extensions/extensions.md "The caller on forwarded requests"): the role decides the tools, the
 		// language the words the model is told.
 		role, lang := r.Header.Get(extwire.HeaderRole), i18n.Resolve(r.Header.Get(extwire.HeaderLang))
-		pl.converse(context.WithoutCancel(r.Context()), c, role, lang)
+		pl.converse(context.WithoutCancel(r.Context()), c, role, lang, r.Header.Get(extwire.HeaderDevice))
 	})
 	pl.transcriptionRoutes(mux) // meeting transcription (transcribe.go)
 	return mux

@@ -4,7 +4,7 @@
 // extension seam for P4-7 without rendering any empty or non-functional buttons.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { TaskDetailSlotProps } from "../../core/module-host";
-import { getCachedTaskDetail, getCachedTaskList } from "../../features/tasks";
+import { getCachedTaskList } from "../../features/tasks";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { safeWebURL } from "../../lib/format";
@@ -16,11 +16,14 @@ import {
   fetchWorkspaceHierarchy,
   fetchWorkspaceRepositories,
   getCachedWorkspaceSnapshot,
+  isWorkspaceModuleUnavailableError,
   resolveTaskWorkspaceContext,
   type WorkspaceDirectionItem,
   type WorkspaceHierarchy,
   type WorkspaceRepositoryItem,
 } from "./api";
+import { TaskWorkspaceOrchestration, type CandidateTaskOption } from "./TaskWorkspaceOrchestration";
+import { useTaskTitleHydration } from "./useTaskTitleHydration";
 
 function bucketName(key: string): string {
   const parsed = parseTodoBoardSectionKey(key);
@@ -52,7 +55,9 @@ export function TaskWorkspaceDetailContext({
   taskId,
   manager,
   detail,
+  canWrite,
   onOpenTask,
+  onMutated,
 }: TaskDetailSlotProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const initialSnap = getCachedWorkspaceSnapshot(owner, manager);
@@ -61,6 +66,7 @@ export function TaskWorkspaceDetailContext({
   const [directions, setDirections] = useState<WorkspaceDirectionItem[]>(() => initialSnap?.directions ?? []);
   const [repositories, setRepositories] = useState<WorkspaceRepositoryItem[]>(() => initialSnap?.repositories ?? []);
   const [hierarchy, setHierarchy] = useState<WorkspaceHierarchy | null>(null);
+  const [moduleUnavailable, setModuleUnavailable] = useState(false);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -69,14 +75,17 @@ export function TaskWorkspaceDetailContext({
     setDirections(snap?.directions ?? []);
     setRepositories(snap?.repositories ?? []);
     setHierarchy(null);
+    setModuleUnavailable(false);
 
     if (!snap?.board) {
       fetchWorkspaceBoard({ manager, signal: ac.signal, owner })
         .then((next) => {
           if (!ac.signal.aborted && credentialOwner() === owner) setBoard(next);
         })
-        .catch(() => {
-          // Non-fatal: Core detail remains intact even if workspace routes return 404/503.
+        .catch((err) => {
+          if (!ac.signal.aborted && credentialOwner() === owner && isWorkspaceModuleUnavailableError(err)) {
+            setModuleUnavailable(true);
+          }
         });
     }
     if (!snap?.directions) {
@@ -97,7 +106,11 @@ export function TaskWorkspaceDetailContext({
       .then((h) => {
         if (!ac.signal.aborted && credentialOwner() === owner) setHierarchy(h);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!ac.signal.aborted && credentialOwner() === owner && isWorkspaceModuleUnavailableError(err)) {
+          setModuleUnavailable(true);
+        }
+      });
 
     return () => ac.abort();
   }, [taskId, manager, owner]);
@@ -113,7 +126,38 @@ export function TaskWorkspaceDetailContext({
   );
 
   const parentId = hierarchy?.part_of?.trim() || "";
-  const childIds = hierarchy?.children ?? [];
+  const childIds = useMemo(() => hierarchy?.children ?? [], [hierarchy]);
+  const relatedIds = useMemo(() => {
+    const ids: string[] = [];
+    if (parentId) ids.push(parentId);
+    for (const cid of childIds) ids.push(cid);
+    return ids;
+  }, [parentId, childIds]);
+
+  const { resolveTaskTitle } = useTaskTitleHydration({
+    taskIds: relatedIds,
+    manager,
+    owner,
+  });
+
+  const candidateTasks = useMemo<CandidateTaskOption[]>(() => {
+    const map = new Map<string, CandidateTaskOption>();
+    for (const item of getCachedTaskList(manager)?.tasks ?? []) {
+      map.set(item.id, { id: item.id, title: item.title });
+    }
+    for (const item of getCachedTaskList(undefined)?.tasks ?? []) {
+      if (!map.has(item.id)) map.set(item.id, { id: item.id, title: item.title });
+    }
+    for (const group of board?.status_groups ?? []) {
+      for (const entry of group.entries) {
+        if (!map.has(entry.todo_id)) {
+          map.set(entry.todo_id, { id: entry.todo_id, title: resolveTaskTitle(entry.todo_id) });
+        }
+      }
+    }
+    return [...map.values()];
+  }, [manager, board, resolveTaskTitle]);
+
   const hasContext = Boolean(
     context?.direction ||
       context?.projectLabel ||
@@ -125,17 +169,9 @@ export function TaskWorkspaceDetailContext({
       deliveryLinks.length > 0,
   );
 
-  if (!hasContext) return null;
-
-  const resolveTaskTitle = (id: string): string => {
-    const fromDetail = getCachedTaskDetail(manager, id)?.detail.task.title?.trim();
-    if (fromDetail) return fromDetail;
-    const fromScoped = getCachedTaskList(manager)?.tasks.find((item) => item.id === id)?.title?.trim();
-    if (fromScoped) return fromScoped;
-    const fromDefault = getCachedTaskList(undefined)?.tasks.find((item) => item.id === id)?.title?.trim();
-    if (fromDefault) return fromDefault;
-    return id;
-  };
+  // Stay completely absent when this Manager does not serve task-workspace routes (404).
+  if (moduleUnavailable && !hasContext) return null;
+  if (!hasContext && !hierarchy && !board) return null;
 
   const parentLabel = context?.parentTitle || (parentId ? resolveTaskTitle(parentId) : "");
 
@@ -272,7 +308,7 @@ export function TaskWorkspaceDetailContext({
                 <button
                   key={cid}
                   type="button"
-                  className="tw-context-link max-w-[260px]"
+                  className="tw-context-link tw-max-link-lg"
                   title={title}
                   onClick={() => onOpenTask(cid, manager)}
                 >
@@ -282,6 +318,19 @@ export function TaskWorkspaceDetailContext({
             })}
           </div>
         )}
+        <TaskWorkspaceOrchestration
+          taskId={taskId}
+          manager={manager}
+          owner={owner}
+          detail={detail}
+          canWrite={canWrite}
+          hierarchy={hierarchy}
+          candidateTasks={candidateTasks}
+          resolveTitle={resolveTaskTitle}
+          onOpenTask={onOpenTask}
+          onHierarchyChanged={setHierarchy}
+          onMutated={onMutated}
+        />
       </div>
     </section>
   );

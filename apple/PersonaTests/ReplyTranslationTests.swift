@@ -206,7 +206,7 @@ struct ReplyTranslationTests {
         try await until { entry.phase == .done }
         #expect(entry.inPlace)
         #expect(entry.copied().hasPrefix("## 设置发布检查清单\n\nRun `npm run build` first"), "Translation Only copies what it shows")
-        entry.setMode(.bilingual)
+        entry.setDisplayMode(.bilingual)
         #expect(!entry.inPlace)
         #expect(entry.copied().hasPrefix("## Set up the release checklist\n设置发布检查清单\n\nRun"), "Original and Translation copies both")
         entry.hide()

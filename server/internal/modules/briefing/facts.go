@@ -153,6 +153,7 @@ func (r *runner) FactsAt(ctx context.Context, now time.Time, self string) *modap
 	f.Leaders = r.tasks.Leaders(ctx, now)
 	f.Directions, f.DisabledRoutines = r.tasks.Directions(ctx, now, l, web)
 	if r.inbox != nil {
+		f.SourceSync = r.inbox.SourceSyncFacts(ctx, now, l)
 		f.InboxWaiting, f.InboxDue = r.Following(r.inbox.FollowingSignals(ctx), now, loc)
 	}
 	if self == "evening" { // the day's recap was written for it, 30 minutes before (kb_day.go)

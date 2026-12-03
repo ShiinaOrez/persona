@@ -39,7 +39,9 @@ func modelsNode(t *testing.T, h *Hub, cfg MachineConfig, fn func(method string, 
 	})
 	go func() { _ = hubPeer.Serve(ctx, hubIn) }()
 	go func() { _ = nodePeer.Serve(ctx, nodeIn) }()
+	m.mu.Lock()
 	m.peer, m.online = hubPeer, true
+	m.mu.Unlock()
 }
 
 func modelsRequest(h *Hub, method, path, body string) *httptest.ResponseRecorder {

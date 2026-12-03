@@ -87,7 +87,6 @@
   "trial_summary": "近 {days} 天共派发 {dispatches} 次，其中 {would_switch} 次会切换选择",
   "trial_definition": "统计口径：同一次派发中，按此未启用档位试算选出的启动器或模型与当前启用档位不同。",
   "tier_launcher": "启动器",
-  "tier_launcher_placeholder": "选择启动器",
   "tier_speed": "启动速度",
   "tier_speed_default": "默认",
   "tier_speed_fast": "快速",

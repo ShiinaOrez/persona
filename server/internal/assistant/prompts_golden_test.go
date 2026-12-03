@@ -81,7 +81,7 @@ func TestGoldenSessionTitle(t *testing.T) {
 	f.replies = []string{"改个名字", "修复 | 搜索框和顶栏重叠"}
 	s := newTestService(t, f)
 	started := time.Date(2026, 11, 1, 2, 0, 0, 0, time.UTC)
-	if got, _ := s.makeTitle(context.Background(), started, "搜索的时候搜索框和顶栏叠在一起了", "是两个组件一起用导致的。", ""); got != "1101 | 修复 | 搜索框和顶栏重叠" {
+	if got, _, _ := s.makeTitle(context.Background(), started, titleInputForTest("搜索的时候搜索框和顶栏叠在一起了", "是两个组件一起用导致的。", "")); got != "1101 | 修复 | 搜索框和顶栏重叠" {
 		t.Fatalf("%q", got)
 	}
 	c := f.modelCalls()
@@ -100,7 +100,7 @@ func TestGoldenSessionTitleHinted(t *testing.T) {
 	f.replies = []string{"探索 | 连通性测试"}
 	s := newTestService(t, f)
 	started := time.Date(2026, 11, 1, 2, 0, 0, 0, time.UTC)
-	if got, _ := s.makeTitle(context.Background(), started, "ping", "连通正常，已经在群里回复了。", "/agent · 示例群 · ping"); got != "1101 | 探索 | 连通性测试" {
+	if got, _, _ := s.makeTitle(context.Background(), started, titleInputForTest("ping", "连通正常，已经在群里回复了。", "/agent · 示例群 · ping")); got != "1101 | 探索 | 连通性测试" {
 		t.Fatalf("%q", got)
 	}
 	golden(t, "session_title.user_hinted", f.modelCalls()[0].User)

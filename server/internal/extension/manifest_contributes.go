@@ -209,6 +209,19 @@ func (m *Manifest) TextLookups() []TextLookupItem {
 	return out
 }
 
+// CodeIntelligences are the manifest's contributions to code_intelligence that hold to the point's rules.
+func (m *Manifest) CodeIntelligences() []CodeIntelligenceItem {
+	var items []CodeIntelligenceItem
+	_ = json.Unmarshal(m.Contributes["code_intelligence"], &items)
+	out := items[:0]
+	for _, it := range items {
+		if checkCodeIntelligence(it) == nil {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 // Topics are the events the plugin is told about, each once.
 func (m *Manifest) Topics() []string {
 	var out []string

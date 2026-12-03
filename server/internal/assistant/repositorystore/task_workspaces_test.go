@@ -257,6 +257,20 @@ func TestBackendWorkspaceFailedCorrectionKeepsNodeOwner(t *testing.T) {
 }
 
 func TestBackendWorkspaceReplacesCancelledHeadAfterRelease(t *testing.T) {
+	t.Run("same_machine_new_path", func(t *testing.T) {
+		testBackendWorkspaceReplacesCancelledHead(t, func(source *workspacenaming.Source) {
+			source.Rules.TaskDirectoryTemplate += "-next"
+		}, false)
+	})
+	t.Run("cross_machine_same_path", func(t *testing.T) {
+		testBackendWorkspaceReplacesCancelledHead(t, func(source *workspacenaming.Source) {
+			source.MachineID = "other-computer"
+		}, true)
+	})
+}
+
+func testBackendWorkspaceReplacesCancelledHead(t *testing.T, change func(*workspacenaming.Source), samePath bool) {
+	t.Helper()
 	d := backendDB(t)
 	ctx := t.Context()
 	empty := func(source *workspacenaming.Source) {
@@ -282,10 +296,13 @@ func TestBackendWorkspaceReplacesCancelledHeadAfterRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backendPlan(t, d, "operation_next", func(source *workspacenaming.Source) {
+	nextPlan := backendPlan(t, d, "operation_next", func(source *workspacenaming.Source) {
 		empty(source)
-		source.Rules.TaskDirectoryTemplate += "-next"
+		change(source)
 	})
+	if (nextPlan.RootPath == old.Plan.RootPath) != samePath {
+		t.Fatalf("unexpected old and new paths: %q and %q", old.Plan.RootPath, nextPlan.RootPath)
+	}
 	if _, err := d.BeginTaskWorkspace(ctx, "backend", "operation_next", "assistant", old); err == nil {
 		t.Fatal("replaced a cancelled workspace with an outstanding use")
 	}
@@ -300,7 +317,16 @@ func TestBackendWorkspaceReplacesCancelledHeadAfterRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.WorkspaceID == old.WorkspaceID || next.Plan.RootPath == old.Plan.RootPath || next.PreviousOperationID != "" {
+	if next.WorkspaceID == old.WorkspaceID || next.Plan.Digest != nextPlan.Digest || next.PreviousOperationID != "" || next.State != "preparing" {
 		t.Fatalf("replacement did not get an independent workspace: %+v", next)
+	}
+	head, err := d.TaskWorkspace(ctx, "backend", "")
+	if err != nil || head == nil || head.OperationID != next.OperationID {
+		t.Fatalf("head = %+v, %v; want %q", head, err, next.OperationID)
+	}
+	retired, err := d.TaskWorkspace(ctx, "backend", old.OperationID)
+	if err != nil || retired == nil || retired.State != "cancelled" || retired.Revision != released.Revision+1 ||
+		retired.WorkspaceID != old.WorkspaceID || retired.Plan.Digest != old.Plan.Digest || retired.Cleanup != nil {
+		t.Fatalf("retired workspace lost its receipt: %+v, %v", retired, err)
 	}
 }

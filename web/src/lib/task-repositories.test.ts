@@ -353,6 +353,18 @@ it("accepts an extension's identity only as an https instance with a well-formed
   expect(validRepositoryIdentity({ ...acme, canonical_url: "https://code.acme.test/acme-code/other" })).toBe(false);
   // GitHub and GitLab keep today's rule, self-hosted http included.
   expect(validRepositoryIdentity({ ...gitlab, instance_url: "http://gitlab.example.com", canonical_url: "http://gitlab.example.com/team/api" })).toBe(true);
+  // Generic Git forge identities validate for self-hosted MR/PR links.
+  const generic = { provider: "git", instance_url: "https://git.example.com", path: "team/app", canonical_url: "https://git.example.com/team/app" };
+  expect(validRepositoryIdentity(generic)).toBe(true);
+  const mrLink = { kind: "pull_request" as const, number: "881", canonical_url: "https://git.example.com/team/app/merge_requests/881", title: "Fix parser" };
+  const pullsLink = { kind: "pull_request" as const, number: "42", canonical_url: "https://git.example.com/team/app/pulls/42" };
+  expect(validTaskRepositoryLink(generic, mrLink)).toBe(true);
+  expect(validTaskRepositoryLink(generic, pullsLink)).toBe(true);
+  expect(validTaskRepositoryLink(generic, { ...mrLink, canonical_url: "https://git.example.com/team/app/merge_requests/881?tab=diff" })).toBe(false);
+  expect(validTaskRepositoryLink(generic, { ...mrLink, canonical_url: "https://git.example.com/team/other/merge_requests/881" })).toBe(false);
+  expect(repositoryLinkView(generic, mrLink)).toEqual({ kind: "pull_request", number: "881", url: mrLink.canonical_url, label: "MR !881", title: "Fix parser" });
+  expect(repositoryLinkView(generic, pullsLink)).toEqual({ kind: "pull_request", number: "42", url: pullsLink.canonical_url, label: "PR #42" });
+  expect(repositoryLinkView(generic, { kind: "pull_request", number: "881" }, [mrLink])).toEqual({ kind: "pull_request", number: "881", url: mrLink.canonical_url, label: "MR !881", title: "Fix parser" });
 });
 
 it("reads an extension's saved link by its stored address only, strictly under the repository's", () => {

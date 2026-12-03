@@ -433,8 +433,8 @@ func TestNewAgentPickerSaysWhyAProviderSkipsThisComputer(t *testing.T) {
 
 // A provider whose latest check failed. Where its own-service rule leaves it out anyway, that rule is the reason the
 // pickers give, the main chat's as New Agent's: with the check passing it would still not be listed. Where it would
-// run, the check alone keeps it out of the launchers: New Agent lists it off for that (#14535), never as skipped for
-// its own-service rule, and the main chat's list leaves it out as before.
+// run, the check alone keeps it out of the launchers: every picker lists it off for that (#14535; the main chat's too
+// since #19402), never as skipped for its own-service rule.
 func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 	s, f := scopeService(t)
 	f.launcherList = []proto.Launcher{{Name: "claude"}}
@@ -462,7 +462,7 @@ func TestAFailedCheckDoesNotChangeTheOwnServiceReason(t *testing.T) {
 		}
 		server := pickerOf(t, s, "server", purpose)
 		u, ok := fill(server)
-		if slices.Contains(server.names(), "fill") || (purpose == "assistant") == ok || ok && u.Code != unavailableUnhealthy {
+		if slices.Contains(server.names(), "fill") || !ok || u.Code != unavailableUnhealthy {
 			t.Fatalf("%q: server lists %v, unavailable %+v", purpose, server.names(), server.Unavailable)
 		}
 	}

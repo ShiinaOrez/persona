@@ -65,6 +65,13 @@ func (k *kbStore) DeleteKBEntities(_ context.Context, kind string, ids []string)
 // kbServiceOn is an assistant on f keeping its knowledge base in dir, with st as its database.
 func kbServiceOn(t *testing.T, f *fakeHub, st Store, dir string, logf func(string, ...any)) *Service {
 	t.Helper()
+	return kbServiceOnOpts(t, f, st, dir, logf, Options{})
+}
+
+// kbServiceOnOpts is kbServiceOn with caller-supplied Options (such as Devices) installed before New starts any
+// background work.
+func kbServiceOnOpts(t *testing.T, f *fakeHub, st Store, dir string, logf func(string, ...any), opts Options) *Service {
+	t.Helper()
 	if logf == nil {
 		logf = t.Logf
 	}
@@ -73,7 +80,19 @@ func kbServiceOn(t *testing.T, f *fakeHub, st Store, dir string, logf func(strin
 		f.hello.KB = &KBSettings{}
 	}
 	f.mu.Unlock()
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: logf, KB: &KBOptions{Dir: dir}})
+	if opts.Hub == nil {
+		opts.Hub = f
+	}
+	if opts.Store == nil {
+		opts.Store = func() Store { return st }
+	}
+	if opts.Logf == nil {
+		opts.Logf = logf
+	}
+	if opts.KB == nil {
+		opts.KB = &KBOptions{Dir: dir}
+	}
+	s := New(opts)
 	t.Cleanup(s.kbEnd)
 	return s
 }

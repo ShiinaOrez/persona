@@ -254,6 +254,8 @@ type Store struct {
 	recordingRemove   func(string) error         // per-store commit fault injection
 
 	dedupeMu sync.Mutex // projects/.dedupe.json's read-modify-write (dedupe.go)
+	// agentPlaced: which projects each placed Agent session works for (agent_projects.go), with its own mutex.
+	agentPlaced agentPlacements
 	// topicMu: a topic's points.json read-modify-write (the distill and merge steps, forgetting a source) and the
 	// sources' distill marks (topic_distill.go). Acquire before metaMu.
 	topicMu sync.Mutex

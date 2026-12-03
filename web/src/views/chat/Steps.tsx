@@ -14,6 +14,7 @@ import { Markdown } from "../../ui/Markdown";
 import { FoldedReport } from "./FoldedReport";
 import { useChatContext } from "./chat-context";
 import { ChatImageViewer } from "./LazyImageViewer";
+import { PhotoGrid, type GridPicture } from "./PhotoGrid";
 import { t } from "../../i18n";
 
 function firstLine(s?: string) {
@@ -235,6 +236,29 @@ export function NoticeRow({ item, mid, sid }: { item: Item; mid: string; sid: st
 export function imageSrc(item: Item, mid: string, sid: string) {
   if (item.image?.data) return `data:${item.image.mime};base64,${item.image.data}`;
   return imageURL(mid, sid, item.id);
+}
+
+/** A message's own images (image items): the grid, and the chat's image viewer from the one chosen. */
+export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
+  const [open, setOpen] = useState<Item | null>(null);
+  if (!items.length) return null;
+  const pictures = items.map((item): GridPicture => {
+    const w = item.image?.width,
+      h = item.image?.height;
+    return {
+      key: item.id,
+      label: t("chat-steps.view_image"),
+      ratio: w && h ? w / h : undefined,
+      draw: <img src={imageSrc(item, mid, sid)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />,
+      open: () => setOpen(item),
+    };
+  });
+  return (
+    <>
+      <PhotoGrid pictures={pictures} />
+      {open && <ChatImageViewer item={open} mid={mid} sid={sid} onClose={() => setOpen(null)} />}
+    </>
+  );
 }
 
 export function Thumb({ item, mid, sid, size = 132 }: { item: Item; mid: string; sid: string; size?: number }) {

@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -321,12 +323,12 @@ func TestAntigravityInlineTurnRecoversLateExport(t *testing.T) {
 				final := proto.Item{ID: "8@0123456789abcdef0123#1", Seq: 8, TS: time.Now(), Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard}
 				temporary := final
 				temporary.ID = "8@abcdef0123456789abcd#0"
-				var exported bool
+				var exported atomic.Bool
 				f.page = func(turns int) []proto.Item {
 					if priorTurns && turns == 1 {
 						return nil
 					}
-					if exported {
+					if exported.Load() {
 						return []proto.Item{final}
 					}
 					return []proto.Item{temporary}
@@ -338,7 +340,7 @@ func TestAntigravityInlineTurnRecoversLateExport(t *testing.T) {
 				if keys, _ := st.AssistantViewBlockKeys(ctx, r.SessionID); slices.Contains(keys, key) {
 					t.Fatalf("exported key acknowledged before export: %v", keys)
 				}
-				exported = true // same session revision, no app watch or list event
+				exported.Store(true) // same session revision, no app watch or list event
 				elapse(15 * time.Second)
 				if keys, _ := st.AssistantViewBlockKeys(ctx, r.SessionID); !slices.Contains(keys, key) {
 					t.Fatalf("missing final key after retry: %v", keys)
@@ -1138,4 +1140,808 @@ func TestInlineViewsNewestFirstAndSkipsRescannedFullText(t *testing.T) {
 	if got := takeFetched(); len(got) != 0 {
 		t.Fatalf("after retry succeeded, rescan unexpectedly refetched: %v", got)
 	}
+}
+
+type inlineViewBroadcast struct {
+	Conversation string `json:"conversation"`
+	Key          string `json:"key"`
+}
+
+type recordingInlineHub struct {
+	*fakeHub
+	bmu          sync.Mutex
+	blocks       []inlineViewBroadcast
+	onDeviceCall func(assistantwire.DeviceCall)
+}
+
+func (h *recordingInlineHub) DeviceCall(ctx context.Context, p assistantwire.DeviceCall) (json.RawMessage, error) {
+	h.bmu.Lock()
+	hook := h.onDeviceCall
+	h.bmu.Unlock()
+	if hook != nil {
+		hook(p)
+	}
+	return h.fakeHub.DeviceCall(ctx, p)
+}
+
+func (h *recordingInlineHub) Broadcast(ctx context.Context, b Broadcast) {
+	var ev struct {
+		Type         string `json:"type"`
+		Conversation string `json:"conversation"`
+		Key          string `json:"key"`
+	}
+	if json.Unmarshal(b.Message, &ev) == nil && ev.Type == "assistant_view_block" {
+		h.bmu.Lock()
+		h.blocks = append(h.blocks, inlineViewBroadcast{Conversation: ev.Conversation, Key: ev.Key})
+		h.bmu.Unlock()
+	}
+	h.fakeHub.Broadcast(ctx, b)
+}
+
+func (h *recordingInlineHub) viewBlocks() []inlineViewBroadcast {
+	h.bmu.Lock()
+	defer h.bmu.Unlock()
+	return slices.Clone(h.blocks)
+}
+
+func TestInlineViewQueuedWorkingUnlocksSettledTurnViaReconcileAndPageRepair(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFakeHub().withMachine()
+		f.ownModels = true
+		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		const delay = time.Minute
+		f.mu.Lock()
+		f.hello.DoneDelayMS = delay.Milliseconds()
+		f.mu.Unlock()
+		h := &recordingInlineHub{fakeHub: f}
+		st := newMemInlineViewStore()
+		s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+		t.Cleanup(func() {
+			if q := s.fleet.q.ch; q != nil {
+				close(q)
+			}
+		})
+
+		const sid = "agy-queued-working"
+		ref := SessionRef{MachineID: "server", SessionID: sid}
+		f.setSessions("server", proto.Session{SessionID: sid, Agent: "agy", Assistant: true, Status: proto.StatusDone, Rev: 10})
+
+		t0 := time.Now().UTC()
+		u1 := proto.Item{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, TS: t0, Text: "turn 1"}
+		a1Temp := proto.Item{ID: "10@temp#0", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		a1Final := proto.Item{ID: "10@final#1", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		u2 := proto.Item{ID: "u2#0", Seq: 3, Role: "user", Kind: proto.KindText, TS: t0.Add(2 * time.Second), Text: "queued turn 2"}
+		a2Unclosed := proto.Item{ID: "12@live#0", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: t0.Add(3 * time.Second), Text: "Working...\n```persona-view\n{\"fallback\":\"WIP\""}
+		a2ClosedLive := proto.Item{ID: "12@live#0", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: t0.Add(3 * time.Second), Text: antigravityInlineCard}
+
+		var mu sync.Mutex
+		transcript := []proto.Item{u1, a1Temp}
+		setTranscript := func(items ...proto.Item) {
+			mu.Lock()
+			transcript = slices.Clone(items)
+			mu.Unlock()
+		}
+		f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+			var p struct {
+				Turns int `json:"turns"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			items := runtimePageTurns(transcript, p.Turns)
+			mu.Unlock()
+			return map[string]any{"items": items, "history": "h1"}, nil
+		})
+
+		// Turn 1 ends under its provisional ID, scheduling afterSettle.
+		s.TurnEnded(ctx, ref)
+		synctest.Wait()
+		if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"10@temp#0/0"}) {
+			t.Fatalf("after TurnEnded: keys=%v, want [10@temp#0/0]", keys)
+		}
+
+		// Immediately, queued Turn 2 starts and stays StatusWorking with an unclosed streaming fence.
+		f.setSessions("server", proto.Session{SessionID: sid, Agent: "agy", Assistant: true, Status: proto.StatusWorking, Rev: 12})
+		setTranscript(u1, a1Temp, u2, a2Unclosed)
+		errWritesBeforeWorking := st.errorWrites
+
+		// afterSettle fires while Turn 2 is still StatusWorking: must NOT register Turn 2 or record view errors.
+		elapse(delay)
+		if st.errorWrites != errWritesBeforeWorking || len(st.pendingViewErrorItems(sid, "server")) != 0 {
+			t.Fatalf("settle while StatusWorking recorded view errors: writes %d->%d pending=%v", errWritesBeforeWorking, st.errorWrites, st.pendingViewErrorItems(sid, "server"))
+		}
+		if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"10@temp#0/0"}) {
+			t.Fatalf("after settle before export: keys=%v, want [10@temp#0/0]", keys)
+		}
+
+		// 5s after settle (between +4s and +20s retries), Turn 1 flushes to its final persisted ID at the same Rev,
+		// while Turn 2 is still StatusWorking (now even with a closed mid-turn fence).
+		elapse(5 * time.Second)
+		setTranscript(u1, a1Final, u2, a2ClosedLive)
+		elapse(15 * time.Second)
+
+		keys, err := st.AssistantViewBlockKeys(ctx, sid)
+		if err != nil || !slices.Equal(keys, []string{"10@final#1/0", "10@temp#0/0"}) {
+			t.Fatalf("after +20s reconcile while StatusWorking: keys=%v err=%v", keys, err)
+		}
+		if st.errorWrites != errWritesBeforeWorking || len(st.pendingViewErrorItems(sid, "server")) != 0 {
+			t.Fatalf("reconcile while StatusWorking wrote view errors: writes %d->%d pending=%v", errWritesBeforeWorking, st.errorWrites, st.pendingViewErrorItems(sid, "server"))
+		}
+		wantBlocks := []inlineViewBroadcast{
+			{Conversation: sid, Key: "10@temp#0/0"},
+			{Conversation: sid, Key: "10@final#1/0"},
+		}
+		if got := h.viewBlocks(); !slices.Equal(got, wantBlocks) {
+			t.Fatalf("broadcasts = %+v, want %+v", got, wantBlocks)
+		}
+
+		// Latest page repair while StatusWorking registers another settled prior card, skips live trailing Turn 2,
+		// and is strictly idempotent on repeated reads.
+		a1SecondFinal := proto.Item{ID: "10@final2#1", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		page := SessionItems{
+			MachineID:    "server",
+			SessionID:    sid,
+			History:      "h1",
+			SettledCount: 1,
+			HasNewer:     false,
+			Items:        []proto.Item{a1SecondFinal, a2ClosedLive},
+		}
+		s.repairInlineViewPage(ctx, page)
+		s.repairInlineViewPage(ctx, page)
+		keys, _ = st.AssistantViewBlockKeys(ctx, sid)
+		if !slices.Equal(keys, []string{"10@final#1/0", "10@final2#1/0", "10@temp#0/0"}) {
+			t.Fatalf("after working page repair: keys=%v", keys)
+		}
+		if got := len(h.viewBlocks()); got != 3 {
+			t.Fatalf("broadcast count after repeated page repair = %d, want 3 (%+v)", got, h.viewBlocks())
+		}
+	})
+}
+
+func TestInlineViewWorkingPaginatedHistoryVsMidTurnWindow(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeHub().withMachine()
+	h := &recordingInlineHub{fakeHub: f}
+	st := newMemInlineViewStore()
+	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+
+	const sid = "agy-paged-working"
+	f.setSessions("server", proto.Session{SessionID: sid, Agent: "agy", Assistant: true, Status: proto.StatusWorking, Rev: 505})
+
+	var mu sync.Mutex
+	var tailReads int
+	liveTail := []proto.Item{
+		{ID: "u50#0", Seq: 500, Role: "user", Kind: proto.KindText, Text: "active turn 50"},
+		{ID: "a50#0", Seq: 501, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard},
+		{ID: "u50q#0", Seq: 502, Role: "user", Kind: proto.KindText, Queued: true, Text: "mid-turn steer"},
+		{ID: "tr50#0", Seq: 503, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tool1", Text: "result"},
+	}
+	f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+		mu.Lock()
+		tailReads++
+		items := slices.Clone(liveTail)
+		mu.Unlock()
+		return map[string]any{"items": items, "history": "h1"}, nil
+	})
+	reads := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return tailReads
+	}
+
+	// 1. Historical page before_seq=200: a19 is settled in-page, a20 is the last item on that old page.
+	// Repair verifies a20 against the live tail (199 < 500, history matches) and unlocks both.
+	oldPage := SessionItems{
+		MachineID:    "server",
+		SessionID:    sid,
+		History:      "h1",
+		SettledCount: 1,
+		HasNewer:     true,
+		Items: []proto.Item{
+			{ID: "a19#0", Seq: 189, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard},
+			{ID: "a20#0", Seq: 199, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard},
+		},
+	}
+	s.repairInlineViewPage(ctx, oldPage)
+	if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"a19#0/0", "a20#0/0"}) {
+		t.Fatalf("after old historical page: keys=%v, want [a19#0/0 a20#0/0]", keys)
+	}
+	if got := reads(); got != 1 {
+		t.Fatalf("live tail reads after first old page = %d, want 1", got)
+	}
+	if got := len(h.viewBlocks()); got != 2 {
+		t.Fatalf("broadcasts after old page = %d, want 2", got)
+	}
+
+	// Repeating the same historical page hits knownKeys and issues ZERO live-tail RPCs or broadcasts.
+	s.repairInlineViewPage(ctx, oldPage)
+	if got := reads(); got != 1 {
+		t.Fatalf("repeat old page issued unexpected live tail read: %d", got)
+	}
+	if got := len(h.viewBlocks()); got != 2 {
+		t.Fatalf("repeat old page emitted duplicate broadcast: %d", got)
+	}
+
+	// 2. Mid-turn page inside active Turn 50 (e.g., before_seq=550): Seq 549 >= active turn start 500 -> refused.
+	midTurnPage := SessionItems{
+		MachineID:    "server",
+		SessionID:    sid,
+		History:      "h1",
+		SettledCount: 0,
+		HasNewer:     true,
+		Items: []proto.Item{
+			{ID: "a50mid#0", Seq: 549, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard},
+		},
+	}
+	s.repairInlineViewPage(ctx, midTurnPage)
+	if keys, _ := st.AssistantViewBlockKeys(ctx, sid); slices.Contains(keys, "a50mid#0/0") {
+		t.Fatalf("mid-turn active card must not be registered while StatusWorking: %v", keys)
+	}
+
+	// 3. Stale history generation mismatch on an older page must fail closed.
+	stalePage := SessionItems{
+		MachineID:    "server",
+		SessionID:    sid,
+		History:      "h0-rewound",
+		SettledCount: 0,
+		HasNewer:     true,
+		Items: []proto.Item{
+			{ID: "stale#0", Seq: 150, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard},
+		},
+	}
+	s.repairInlineViewPage(ctx, stalePage)
+	if keys, _ := st.AssistantViewBlockKeys(ctx, sid); slices.Contains(keys, "stale#0/0") {
+		t.Fatalf("stale history card must fail closed: %v", keys)
+	}
+
+	// 4. Reconcile on live tail with mid-turn Queued interjection and tool_result must NOT settle a50#0.
+	s.reconcileInlineTurn(ctx, SessionRef{MachineID: "server", SessionID: sid})
+	if keys, _ := st.AssistantViewBlockKeys(ctx, sid); slices.Contains(keys, "a50#0/0") {
+		t.Fatalf("active turn card followed only by Queued/tool_result must not register: %v", keys)
+	}
+
+	// 5. Truncated (FullSize > 0) settled historical card fetches session.item and unlocks while StatusBlocked,
+	// whereas a truncated mid-turn item (Seq >= 500) never even triggers session.item.
+	var fetchedIDs []string
+	f.answerNode("session.item", func(_ string, raw json.RawMessage) (any, error) {
+		var req struct {
+			ItemID string `json:"item_id"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		mu.Lock()
+		fetchedIDs = append(fetchedIDs, req.ItemID)
+		mu.Unlock()
+		return proto.Item{ID: req.ItemID, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard}, nil
+	})
+	f.setSessions("server", proto.Session{SessionID: sid, Agent: "agy", Assistant: true, Status: proto.StatusBlocked, Rev: 505})
+	s.repairInlineViewPage(ctx, SessionItems{
+		MachineID: "server", SessionID: sid, History: "h1", HasNewer: true,
+		Items: []proto.Item{
+			{ID: "a21long#0", Seq: 210, Role: "assistant", Kind: proto.KindText, FullSize: 4096},
+			{ID: "a50long#0", Seq: 510, Role: "assistant", Kind: proto.KindText, FullSize: 4096},
+		},
+	})
+	mu.Lock()
+	gotFetched := slices.Clone(fetchedIDs)
+	mu.Unlock()
+	if !slices.Equal(gotFetched, []string{"a21long#0"}) {
+		t.Fatalf("session.item fetches while StatusBlocked = %v, want [a21long#0]", gotFetched)
+	}
+	if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Contains(keys, "a21long#0/0") || slices.Contains(keys, "a50long#0/0") {
+		t.Fatalf("truncated StatusBlocked keys = %v", keys)
+	}
+}
+
+func TestFleetWorkingToWorkingQueuedTurnsReconcilePriorInlineViewAndCoalesce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub()
+		f.ownModels = true
+		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		h := &recordingInlineHub{fakeHub: f}
+		d := newFleetDevs()
+		d.add("mac", "Mac")
+		f.setSessions("mac")
+		st := newMemInlineViewStore()
+		s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
+		ft := &fleetTest{t: t, s: s, d: d, f: f}
+		t.Cleanup(func() {
+			if q := s.fleet.q.ch; q != nil {
+				close(q)
+			}
+		})
+
+		machine, ok := s.fleetMachine("mac")
+		if !ok {
+			t.Fatal("missing fleet machine mac")
+		}
+		ctx := context.Background()
+		const sid = "agy-working-to-working"
+		t0 := time.Now().UTC()
+
+		u1 := proto.Item{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, TS: t0, Text: "turn 1"}
+		a1Temp := proto.Item{ID: "101@temp#0", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		a1Final := proto.Item{ID: "101@final#1", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		u2 := proto.Item{ID: "u2#0", Seq: 3, Role: "user", Kind: proto.KindText, TS: t0.Add(2 * time.Second), Text: "queued turn 2"}
+		a2Streaming := proto.Item{ID: "103@live#0", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: t0.Add(3 * time.Second), Text: "Streaming\n```persona-view\n{\"fallback\":\"WIP\""}
+
+		var mu sync.Mutex
+		transcript := []proto.Item{u1, a1Temp}
+		var itemReads atomic.Int32
+		var gateEntered chan struct{}
+		var gateRelease chan struct{}
+		h.bmu.Lock()
+		h.onDeviceCall = func(dc assistantwire.DeviceCall) {
+			if dc.Method != DeviceSessionItems {
+				return
+			}
+			mu.Lock()
+			entered, release := gateEntered, gateRelease
+			if entered != nil {
+				gateEntered = nil
+			}
+			mu.Unlock()
+			if entered != nil {
+				close(entered)
+				<-release
+			}
+		}
+		h.bmu.Unlock()
+		f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+			itemReads.Add(1)
+			var p struct {
+				Turns int `json:"turns"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			mu.Lock()
+			items := runtimePageTurns(transcript, p.Turns)
+			mu.Unlock()
+			return map[string]any{"items": items, "history": "h1"}, nil
+		})
+
+		// Poll 1: Turn 1 starts working.
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 100, UpdatedAt: t0,
+		})
+		synctest.Wait()
+
+		// Poll 2: Turn 1 ends and queued Turn 2 starts seamlessly (Working -> Working, no Done/Idle tick).
+		mu.Lock()
+		transcript = []proto.Item{u1, a1Temp, u2, a2Streaming}
+		mu.Unlock()
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 102, LastText: "Options", UpdatedAt: t0.Add(2 * time.Second),
+		})
+		synctest.Wait()
+
+		if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"101@temp#0/0"}) {
+			t.Fatalf("after Working->Working transition: keys=%v, want [101@temp#0/0]", keys)
+		}
+		if st.errorWrites != 0 {
+			t.Fatalf("Working->Working scan wrote view errors %d times", st.errorWrites)
+		}
+
+		// Turn 1 native export flushes to final persisted ID at the SAME Rev while Turn 2 stays StatusWorking:
+		// the bounded +4s/+20s retry unlocks 101@final#1/0 without any session list change.
+		mu.Lock()
+		transcript = []proto.Item{u1, a1Final, u2, a2Streaming}
+		mu.Unlock()
+		elapse(4 * time.Second)
+		if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"101@final#1/0", "101@temp#0/0"}) {
+			t.Fatalf("after bounded Working->Working retry: keys=%v", keys)
+		}
+		if got := len(h.viewBlocks()); got != 2 {
+			t.Fatalf("broadcast count = %d, want 2 (%+v)", got, h.viewBlocks())
+		}
+
+		// Burst of 20 rapid Working->Working Rev ticks while one reconcile RPC is blocked on a deterministic barrier
+		// must coalesce to 2 RPCs (1 in-flight + 1 dirty rerun) and emit zero duplicate broadcasts.
+		readsBefore := itemReads.Load()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		mu.Lock()
+		gateEntered = entered
+		gateRelease = release
+		mu.Unlock()
+
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 200, LastText: "Options", UpdatedAt: t0.Add(5 * time.Second),
+		})
+		<-entered
+		for i := 1; i <= 20; i++ {
+			ft.sessions("mac", proto.Session{
+				SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+				Status: proto.StatusWorking, Rev: int64(200 + i), LastText: "Options", UpdatedAt: t0.Add(time.Duration(5+i) * time.Second),
+			})
+		}
+		// Wait for s.fleet.q to drain all 20 queued inOrder closures into ir.dirty[r] while the first
+		// reconcile RPC remains durably blocked on the barrier.
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+
+		if delta := itemReads.Load() - readsBefore; delta != 2 {
+			t.Fatalf("coalesced reads during 20-tick burst = %d, want 2 (1 in-flight + 1 dirty rerun)", delta)
+		}
+		if got := len(h.viewBlocks()); got != 2 {
+			t.Fatalf("burst emitted duplicate broadcasts: %+v", h.viewBlocks())
+		}
+
+		// Drain armed +4s/+20s delayed retry timers cleanly before exiting the synctest bubble.
+		elapse(20 * time.Second)
+		if got := len(h.viewBlocks()); got != 2 {
+			t.Fatalf("post-burst delayed retries emitted duplicate broadcasts: %+v", h.viewBlocks())
+		}
+		if st.errorWrites != 0 {
+			t.Fatalf("post-burst delayed retries wrote view errors %d times", st.errorWrites)
+		}
+	})
+}
+
+type gatedInlineHub struct {
+	*recordingInlineHub
+	gmu           sync.Mutex
+	started       atomic.Int32
+	active        int
+	maxConcurrent int
+	gateEntered   chan struct{}
+	gateRelease   chan struct{}
+}
+
+func (h *gatedInlineHub) DeviceCall(ctx context.Context, p assistantwire.DeviceCall) (json.RawMessage, error) {
+	if p.Method != DeviceSessionItems {
+		return h.recordingInlineHub.DeviceCall(ctx, p)
+	}
+	h.gmu.Lock()
+	h.active++
+	if h.active > h.maxConcurrent {
+		h.maxConcurrent = h.active
+	}
+	entered, release := h.gateEntered, h.gateRelease
+	if entered != nil {
+		h.gateEntered = nil
+	}
+	h.gmu.Unlock()
+	defer func() {
+		h.gmu.Lock()
+		h.active--
+		h.gmu.Unlock()
+	}()
+	h.started.Add(1)
+	if entered != nil {
+		close(entered)
+		<-release
+	}
+	return h.recordingInlineHub.DeviceCall(ctx, p)
+}
+
+func TestInlineViewDelayedRetryCoalescesWithInFlightWorkingScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHub()
+		f.ownModels = true
+		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		rec := &recordingInlineHub{fakeHub: f}
+		h := &gatedInlineHub{recordingInlineHub: rec}
+		d := newFleetDevs()
+		d.add("mac", "Mac")
+		f.setSessions("mac")
+		st := newMemInlineViewStore()
+		s := New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t), Devices: d})
+		ft := &fleetTest{t: t, s: s, d: d, f: f}
+		t.Cleanup(func() {
+			if q := s.fleet.q.ch; q != nil {
+				close(q)
+			}
+		})
+
+		machine, ok := s.fleetMachine("mac")
+		if !ok {
+			t.Fatal("missing fleet machine mac")
+		}
+		ctx := context.Background()
+		const sid = "agy-delayed-retry-coalesce"
+		t0 := time.Now().UTC()
+
+		u1 := proto.Item{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, TS: t0, Text: "turn 1"}
+		a1Temp := proto.Item{ID: "201@temp#0", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		a1Final := proto.Item{ID: "201@final#1", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard}
+		u2 := proto.Item{ID: "u2#0", Seq: 3, Role: "user", Kind: proto.KindText, TS: t0.Add(2 * time.Second), Text: "queued turn 2"}
+		a2Streaming := proto.Item{ID: "203@live#0", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: t0.Add(3 * time.Second), Text: "Streaming\n```persona-view\n{\"fallback\":\"WIP\""}
+
+		var itemReads atomic.Int32
+		f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+			var p struct {
+				Turns int `json:"turns"`
+			}
+			_ = json.Unmarshal(raw, &p)
+			n := itemReads.Add(1)
+			// RPC #1 observes the pre-export provisional ID; RPC #2+ observe the flushed final ID.
+			items := []proto.Item{u1, a1Temp, u2, a2Streaming}
+			if n >= 2 {
+				items = []proto.Item{u1, a1Final, u2, a2Streaming}
+			}
+			return map[string]any{"items": runtimePageTurns(items, p.Turns), "history": "h1"}, nil
+		})
+
+		// Poll 1: Turn 1 starts working.
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 100, UpdatedAt: t0,
+		})
+		synctest.Wait()
+
+		// Poll 2: Working -> Working schedules +4s/+20s retries and starts an in-flight reconcile
+		// held on a barrier outside fakeHub.mu so other bubble timers can advance freely.
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		h.gmu.Lock()
+		h.gateEntered = entered
+		h.gateRelease = release
+		h.gmu.Unlock()
+		ft.sessions("mac", proto.Session{
+			SessionID: sid, Agent: "agy", Cwd: machine.assistantCwd(),
+			Status: proto.StatusWorking, Rev: 102, LastText: "Options", UpdatedAt: t0.Add(2 * time.Second),
+		})
+		<-entered
+		synctest.Wait()
+
+		// While RPC #1 is still in-flight, advance 4s so the +4s delayed retry timer fires.
+		// Per-session singleflight must NOT launch an overlapping RPC; it must mark dirty instead.
+		elapse(4 * time.Second)
+
+		if got := h.started.Load(); got != 1 {
+			t.Fatalf("started DeviceSessionItems RPCs while RPC #1 is held = %d, want 1 (delayed retry must coalesce)", got)
+		}
+		h.gmu.Lock()
+		gotMax := h.maxConcurrent
+		h.gmu.Unlock()
+		if gotMax != 1 {
+			t.Fatalf("max concurrent DeviceSessionItems RPCs = %d, want 1", gotMax)
+		}
+
+		// Releasing the barrier completes RPC #1 (a1Temp) and runs exactly 1 coalesced dirty rerun
+		// (a1Final) triggered by the +4s timer.
+		close(release)
+		synctest.Wait()
+
+		if got := h.started.Load(); got != 2 {
+			t.Fatalf("started RPCs after barrier release = %d, want 2 (1 in-flight + 1 coalesced delayed retry)", got)
+		}
+		if got := itemReads.Load(); got != 2 {
+			t.Fatalf("completed reads after barrier release = %d, want 2", got)
+		}
+		h.gmu.Lock()
+		gotMax = h.maxConcurrent
+		h.gmu.Unlock()
+		if gotMax != 1 {
+			t.Fatalf("max concurrent DeviceSessionItems RPCs after rerun = %d, want 1", gotMax)
+		}
+		if keys, _ := st.AssistantViewBlockKeys(ctx, sid); !slices.Equal(keys, []string{"201@final#1/0", "201@temp#0/0"}) {
+			t.Fatalf("keys after coalesced delayed retry = %v, want [201@final#1/0 201@temp#0/0]", keys)
+		}
+		if got := len(rec.viewBlocks()); got != 2 {
+			t.Fatalf("broadcast count = %d, want 2 (%+v)", got, rec.viewBlocks())
+		}
+		if st.errorWrites != 0 {
+			t.Fatalf("coalesced delayed retry wrote view errors %d times", st.errorWrites)
+		}
+
+		// The +20s late retry runs once cleanly and delayed retry callbacks must never re-arm timers.
+		elapse(16 * time.Second)
+		if got := h.started.Load(); got != 3 {
+			t.Fatalf("started RPCs after +20s retry = %d, want 3", got)
+		}
+		elapse(30 * time.Second)
+		if got := h.started.Load(); got != 3 {
+			t.Fatalf("started RPCs after extra 30s = %d, want 3 (delayed retries must not re-arm timers)", got)
+		}
+		if got := len(rec.viewBlocks()); got != 2 {
+			t.Fatalf("delayed retries emitted duplicate broadcasts: %+v", rec.viewBlocks())
+		}
+	})
+}
+
+type memLogicalInlineStore struct {
+	*memLogicalStore
+	inline *memInlineViewStore
+	hist   *memHistoryStore
+}
+
+func (m *memLogicalInlineStore) RegisterAssistantViewBlock(ctx context.Context, row db.AssistantViewBlockRow) (bool, error) {
+	return m.inline.RegisterAssistantViewBlock(ctx, row)
+}
+
+func (m *memLogicalInlineStore) AssistantViewBlockKeys(ctx context.Context, conversation string) ([]string, error) {
+	return m.inline.AssistantViewBlockKeys(ctx, conversation)
+}
+
+func (m *memLogicalInlineStore) RecordAssistantViewErrors(ctx context.Context, conversation, machine, item string, problems []string, at time.Time) error {
+	return m.inline.RecordAssistantViewErrors(ctx, conversation, machine, item, problems, at)
+}
+
+func (m *memLogicalInlineStore) ConversationHistory(ctx context.Context, machine, sid string) (*db.ConversationHistory, error) {
+	return m.hist.ConversationHistory(ctx, machine, sid)
+}
+
+func (m *memLogicalInlineStore) PutConversationPage(ctx context.Context, p db.ConversationPage) error {
+	return m.hist.PutConversationPage(ctx, p)
+}
+
+func (m *memLogicalInlineStore) PutConversationSummary(ctx context.Context, machine, sid, history string, rev int64, summary string) error {
+	return m.hist.PutConversationSummary(ctx, machine, sid, history, rev, summary)
+}
+
+func (m *memLogicalInlineStore) ConversationItems(ctx context.Context, machine, sid, history string, afterSeq, beforeSeq, limit int, desc bool) ([]conversationlog.Item, error) {
+	return m.hist.ConversationItems(ctx, machine, sid, history, afterSeq, beforeSeq, limit, desc)
+}
+
+func (m *memLogicalInlineStore) ConversationItem(ctx context.Context, machine, sid, history, itemID string) (*conversationlog.Item, error) {
+	return m.hist.ConversationItem(ctx, machine, sid, history, itemID)
+}
+
+func (m *memLogicalInlineStore) ConversationHistoryStats(ctx context.Context) (db.ConversationHistoryStats, error) {
+	return m.hist.ConversationHistoryStats(ctx)
+}
+
+func TestLogicalMultiSegmentInlineViewUnlockWhileWorking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFakeHub().withMachine()
+		f.ownModels = true
+		f.settings = &Settings{Timezone: "Asia/Shanghai"}
+		h := &recordingInlineHub{fakeHub: f}
+
+		const (
+			logicalSID  = "main-chat"
+			physicalSID = "agy-seg2"
+		)
+		frozenEnd := 2
+		seg1 := reloadSegment("seg-1", 1, logicalSID, "claude", "claude", "retired")
+		seg1.SourceHistory = "h1"
+		seg1.Offset = 0
+		seg1.FrozenEnd = &frozenEnd
+
+		seg2 := reloadSegment("seg-2", 2, physicalSID, "agy", "agy", "active")
+		seg2.SourceHistory = "h2"
+		seg2.Offset = 2
+
+		conv := &db.LogicalConversation{
+			MachineID: "server",
+			SessionID: logicalSID,
+			Epoch:     2,
+			History:   "logical-h2",
+			Revision:  20,
+			Segments:  []conversationlog.Segment{seg1, seg2},
+		}
+
+		hist := newMemHistoryStore()
+		inline := newMemInlineViewStore()
+		logical := &memLogicalStore{
+			Store: hist,
+			convs: map[[2]string]*db.LogicalConversation{
+				{"server", logicalSID}: conv,
+			},
+		}
+		st := &memLogicalInlineStore{memLogicalStore: logical, inline: inline, hist: hist}
+
+		// Seed retired frozen Segment 1 into durable history so we can prove inlineViewSourceKey does NOT hit the node for it.
+		t0 := time.Now().UTC()
+		if err := hist.PutConversationPage(ctx, db.ConversationPage{
+			MachineID:  "server",
+			SessionID:  logicalSID,
+			History:    "h1",
+			Revision:   10,
+			FromSeq:    0,
+			ThroughSeq: 2,
+			Tail:       true,
+			Items: []proto.Item{
+				{ID: "u0#0", Seq: 1, Role: "user", Kind: proto.KindText, TS: t0, Text: "before switch"},
+				{ID: "seg1-card#0", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(time.Second), Text: antigravityInlineCard},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Logical root ID is "main-chat" (not prefixed "agy-"), while active segment runs Agent="agy" in StatusWorking.
+		f.setSessions("server", proto.Session{
+			SessionID: logicalSID, Agent: "agy", Launcher: "agy", Assistant: true, Status: proto.StatusWorking, Rev: 20,
+		})
+
+		s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+
+		var mu sync.Mutex
+		var retiredNodeCalls int
+		seg2Items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, TS: t0.Add(2 * time.Second), Text: "seg2 turn 1"},
+			{ID: "10@temp#0", Seq: 2, Role: "assistant", Kind: proto.KindText, TS: t0.Add(3 * time.Second), Text: antigravityInlineCard},
+			{ID: "u2#0", Seq: 3, Role: "user", Kind: proto.KindText, TS: t0.Add(4 * time.Second), Text: "seg2 queued turn 2"},
+			{ID: "12@live#0", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: t0.Add(5 * time.Second), Text: antigravityInlineCard},
+		}
+		f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
+			var p historyParams
+			_ = json.Unmarshal(raw, &p)
+			if p.SessionID == logicalSID {
+				mu.Lock()
+				retiredNodeCalls++
+				mu.Unlock()
+				return nil, errors.New("retired frozen segment must stay on durable history")
+			}
+			if p.SessionID == physicalSID {
+				mu.Lock()
+				items := runtimePageTurns(seg2Items, p.Turns)
+				mu.Unlock()
+				return map[string]any{"history": "h2", "from_seq": 0, "to_seq": 4, "items": items}, nil
+			}
+			return nil, errors.New("unexpected session " + p.SessionID)
+		})
+
+		// 1. Reconcile via logicalCall (invoked on non-agy- root ID with Agent=="agy") while StatusWorking:
+		//    - Retired frozen Segment 1 card is served from durable history (0 live node calls for seg1)
+		//    - Active Segment 2 settled Turn 1 card registers under projected ID "segment:seg-2:10@temp#0/0"
+		//    - Active Segment 2 trailing working Turn 2 card ("segment:seg-2:12@live#0") is NOT registered.
+		s.registerInlineTurnSettled(ctx, "server", logicalSID)
+		synctest.Wait()
+
+		mu.Lock()
+		gotRetiredCalls := retiredNodeCalls
+		mu.Unlock()
+		if gotRetiredCalls != 0 {
+			t.Fatalf("retired frozen segment hit live node %d times, want 0", gotRetiredCalls)
+		}
+
+		// 2. Active Segment 2 flushes Turn 1 to final ID while still StatusWorking: +4s timer runs because Agent=="agy".
+		mu.Lock()
+		seg2Items[1].ID = "10@final#1"
+		mu.Unlock()
+		elapse(4 * time.Second)
+
+		keys, err := inline.AssistantViewBlockKeys(ctx, logicalSID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantKeys := []string{
+			"seg1-card#0/0",
+			"segment:seg-2:10@final#1/0",
+			"segment:seg-2:10@temp#0/0",
+		}
+		if !slices.Equal(keys, wantKeys) {
+			t.Fatalf("logical keys = %v, want %v", keys, wantKeys)
+		}
+		if badKeys, _ := inline.AssistantViewBlockKeys(ctx, physicalSID); len(badKeys) != 0 {
+			t.Fatalf("registrations leaked under physical segment id: %v", badKeys)
+		}
+		for _, ev := range h.viewBlocks() {
+			if ev.Conversation != logicalSID {
+				t.Fatalf("broadcast misbound to conversation %q, want logical root %q", ev.Conversation, logicalSID)
+			}
+		}
+
+		// 3. RetiredSegment item on a page while StatusWorking unlocks directly under logical root with 0 live-tail RPCs.
+		s.repairInlineViewPage(ctx, SessionItems{
+			MachineID:    "server",
+			SessionID:    logicalSID,
+			History:      "logical-h2",
+			SettledCount: 0,
+			HasNewer:     false,
+			Items: []proto.Item{
+				{ID: "seg1-extra#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard, RetiredSegment: true},
+			},
+		})
+		if keys, _ := inline.AssistantViewBlockKeys(ctx, logicalSID); !slices.Contains(keys, "seg1-extra#0/0") {
+			t.Fatalf("retired segment card did not unlock while working: %v", keys)
+		}
+		// Repeating the same page emits no duplicate broadcast.
+		beforeBroadcasts := len(h.viewBlocks())
+		s.repairInlineViewPage(ctx, SessionItems{
+			MachineID: "server", SessionID: logicalSID, History: "logical-h2",
+			Items: []proto.Item{
+				{ID: "seg1-extra#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: antigravityInlineCard, RetiredSegment: true},
+			},
+		})
+		if got := len(h.viewBlocks()); got != beforeBroadcasts {
+			t.Fatalf("duplicate broadcast on replay: %d -> %d", beforeBroadcasts, got)
+		}
+	})
 }

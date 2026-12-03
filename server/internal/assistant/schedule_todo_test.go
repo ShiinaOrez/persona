@@ -271,7 +271,7 @@ func TestScheduledTodoPersistedStreakOutlivesHistoryAndRestart(t *testing.T) {
 	assessTodoBaseline(t, s, task.ID)
 	first, _ := assessTodoRun(t, s, task.ID, nil)
 	for i := 0; i <= maxRuns; i++ {
-		s.recordRun(ScheduleRun{RefID: "unrelated", Status: runOK})
+		s.recordRun(ScheduleRun{RefID: task.ID, Status: runOK})
 	}
 	_, runs := scheduleState(s)
 	for _, r := range runs {

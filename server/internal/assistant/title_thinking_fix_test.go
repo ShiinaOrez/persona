@@ -52,7 +52,7 @@ func TestShortTitleSitesDropThinkingLeaks(t *testing.T) {
 	// the deterministic explore fallback instead.
 	started := time.Date(2026, 11, 1, 16, 30, 0, 0, time.UTC)
 	leakSvc, _ := titleService(t, []string{"功能 | We need answer title", "We need answer only"})
-	got, final := leakSvc.makeTitle(ctx, started, searchAsk, searchReply, "")
+	got, final, _ := leakSvc.makeTitle(ctx, started, titleInputForTest(searchAsk, searchReply, ""))
 	if strings.Contains(strings.ToLower(got), "we need") {
 		t.Fatalf("makeTitle accepted thinking leakage: %q", got)
 	}
@@ -62,7 +62,7 @@ func TestShortTitleSitesDropThinkingLeaks(t *testing.T) {
 
 	// One leak spends the single format retry; a clean second answer is accepted.
 	retrySvc, rf := titleService(t, []string{"We need answer title", searchTitle})
-	got, final = retrySvc.makeTitle(ctx, started, searchAsk, searchReply, "")
+	got, final, _ = retrySvc.makeTitle(ctx, started, titleInputForTest(searchAsk, searchReply, ""))
 	if want := "1102 | " + searchTitle; got != want || !final {
 		t.Fatalf("after leak retry got %q final=%v, want %q", got, final, want)
 	}
@@ -134,7 +134,7 @@ func TestShortTitleRequestsDisableThinkingWire(t *testing.T) {
 
 	t.Run("assistant.title", func(t *testing.T) {
 		s, bodies, mu := titleCaptureService(t)
-		if got, _ := s.makeTitle(ctx, started, searchAsk, searchReply, ""); !strings.Contains(got, "登录崩溃") {
+		if got, _, _ := s.makeTitle(ctx, started, titleInputForTest(searchAsk, searchReply, "")); !strings.Contains(got, "登录崩溃") {
 			t.Fatalf("capture title = %q", got)
 		}
 		mu.Lock()

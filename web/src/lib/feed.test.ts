@@ -11,6 +11,7 @@ import {
   field,
   loadedFrom,
   getFeedState,
+  loadBeforeClearFeed,
   loadFeed,
   mergeInto,
   quickResult,
@@ -20,6 +21,7 @@ import {
   retryTask,
   sendMessage,
   sendRouted,
+  setFeedClearFloor,
   setRoute,
   startFailure,
   startInFlight,
@@ -68,6 +70,36 @@ describe("the assistant's feed among the chat's lines (docs/assistant/unified-en
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(pages.shift()), { headers: { "Content-Type": "application/json" } })));
     for (let i = 0; i < 5; i++) await loadFeed(conversation);
     expect(getFeedState().taskCards[conversation]).toEqual([{ ...card, todo_id: "metadata-todo", state: "working", updated_at: "2026-11-10T08:02:00Z" }]);
+  });
+
+  it("replaces the feed window while retaining before_clear on earlier continuations", async () => {
+    const conversation = "direction-feed";
+    const at = "2026-03-01T10:00:00.000000003Z";
+    const older = { ...feed("old", 0), conversation, at: "2026-03-01T10:00:00.000000002Z" };
+    const newer = { ...older, id: "new", at: "2026-03-01T10:00:00.000000004Z" };
+    const reads: URLSearchParams[] = [];
+    const replies = [
+      { items: [older] },
+      { items: [newer], clear_floor_at: at },
+      { items: [older], clear_floor_at: at, next_cursor: "older-page-2" },
+      { items: [{ ...older, id: "old-next" }], clear_floor_at: at, next_cursor: "" },
+    ];
+    vi.stubGlobal("localStorage", { getItem: () => "jd_test" });
+    vi.stubGlobal("fetch", vi.fn(async (path) => {
+      reads.push(new URL(String(path), "http://localhost").searchParams);
+      return Response.json(replies.shift());
+    }));
+    await loadFeed(conversation);
+    expect(getFeedState().feeds[conversation]).toEqual([older]);
+    setFeedClearFloor(conversation, at);
+    expect(getFeedState().feeds[conversation]).toEqual([]);
+    await loadFeed(conversation);
+    expect(reads[1].has("since")).toBe(false);
+    expect(getFeedState().feeds[conversation]).toEqual([newer]);
+    await loadBeforeClearFeed(conversation, new AbortController().signal);
+    expect(reads.slice(2).map((query) => [query.get("before_clear"), query.get("cursor")])).toEqual([["1", null], ["1", "older-page-2"]]);
+    expect(getFeedState().beforeClearFeeds[conversation].map((item) => item.id)).toEqual(["old", "old-next"]);
+    expect(getFeedState().feeds[conversation]).toEqual([newer]);
   });
   it("keeps one copy of each item, oldest first", () => {
     const a = feed("a", 5), b = feed("b", 10);

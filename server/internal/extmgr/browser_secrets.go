@@ -228,7 +228,8 @@ func (h *Manager) callBrowserWithSecrets(ctx context.Context, m *Machine, sessio
 		}
 	}
 	items := make([]string, 0, len(facts))
-	card := proto.SecretHandoffInput{Agent: i18n.T(h.userLang(), "hub-browser.fill_agent"), MachineName: m.name(), Cwd: site}
+	card := proto.SecretHandoffInput{Agent: i18n.T(h.userLang(), "hub-browser.fill_agent"), MachineName: m.name(), Cwd: site,
+		Site: strings.TrimPrefix(site, "https://")}
 	card.Prompt, _, _ = strings.Cut(strings.TrimSpace(script), "\n")
 	for _, ref := range refs { // the card names items, never a reference
 		card.Prompt = strings.ReplaceAll(card.Prompt, ref, "…")

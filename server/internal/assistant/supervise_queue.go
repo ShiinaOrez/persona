@@ -166,6 +166,9 @@ func joinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		if e.Step > 0 {
 			stop.Step, stop.Steps = e.Step, e.Steps
 		}
+		if stop.DriftCheck == "" && e.DriftCheck != "" {
+			stop.DriftCheck = e.DriftCheck
+		}
 		joined[j] = stop
 		taken[i] = true // told in the stop entry; the caller's list is left as it is
 	}
@@ -344,7 +347,13 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		}
 		var e prompts.SuperviseEntry
 		var ok bool
-		if g.todoV2Wake() {
+		if g.Kind == sigAdmissionWait {
+			var retry bool
+			e, ok, retry = s.admissionWaitDigestEntry(ctx, g, web)
+			if retry {
+				return msg, false, true, false
+			}
+		} else if g.todoV2Wake() {
 			var retry bool
 			e, ok, retry = s.todoV2WakeDigestEntry(ctx, g, web)
 			if retry {
@@ -353,6 +362,11 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		} else {
 			if g.Kind == sigCardlessWait && s.cardlessDigestShouldRetry(g) {
 				return msg, false, true, false
+			}
+			if !tried && g.DriftCheck != "" {
+				if t, ok := s.todoNow(g.Todo); !ok || !s.driftCheckStillValid(ctx, to, t, prompts.SuperviseEntry{}, g) {
+					clearSignalDriftCheck(&g)
+				}
 			}
 			e, ok = s.digestEntryRecheck(ctx, g, web, tried)
 		}
@@ -375,6 +389,12 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			target := s.queuedDigestTarget(ctx, here, to, msg, g)
 			if target == "" {
 				return msg, false, true, false
+			}
+			if !tried && (e.DriftCheck != "" || g.DriftCheck != "") {
+				if t, ok := s.todoNow(g.Todo); !ok || !s.driftCheckStillValid(ctx, target, t, e, g) {
+					e.DriftCheck = ""
+					clearSignalDriftCheck(&g)
+				}
 			}
 			groups[target] = append(groups[target], g)
 			entries[target] = append(entries[target], e)

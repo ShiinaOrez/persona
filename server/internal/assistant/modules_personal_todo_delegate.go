@@ -24,6 +24,7 @@ func (p personalTodoPort) Delegate(ctx context.Context, id modapi.PersonalTodoID
 	result, created, err := p.delegateLocked(ctx, store, id)
 	s.todos.writing.Unlock()
 	if created {
+		s.categoryAfterTodoWrite(ctx, string(result.TaskID))
 		s.todosChanged(ctx)
 	}
 	return result, err

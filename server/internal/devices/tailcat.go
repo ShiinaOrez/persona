@@ -341,7 +341,7 @@ func (m *Machine) directWorks(ctx context.Context) error {
 
 // deployTailcat sends the hub's node build over tailcat: the node installs it over itself and exits, and its
 // supervisor starts the new one.
-func (m *Machine) deployTailcat(ctx context.Context, bin string) error {
+func (m *Machine) deployTailcat(ctx context.Context, bin string, onProgress func()) error {
 	d, err := m.d.tailcatClient()
 	if err != nil {
 		return err
@@ -351,6 +351,10 @@ func (m *Machine) deployTailcat(ctx context.Context, bin string) error {
 		return err
 	}
 	defer c.Close()
+	if onProgress != nil {
+		onProgress()
+		c = progressConn{Conn: c, onProgress: onProgress}
+	}
 	return tunnel.Upload(ctx, c, bin)
 }
 

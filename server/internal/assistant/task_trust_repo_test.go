@@ -184,7 +184,8 @@ func TestTaskPlanRememberCoversTheRepositoryAcrossWorktrees(t *testing.T) {
 	repoMachine(f, nil)
 	plan := func(cwd string, extra map[string]any) string {
 		t.Helper()
-		task := map[string]any{"title": "修登录崩溃", "prompt": "修好并补测试", "machine": "box", "cwd": cwd,
+		// Each worktree's task is its own: one title for all of them would be one task planned again (#20861).
+		task := map[string]any{"title": "修登录崩溃 " + cwd, "prompt": "修好并补测试", "machine": "box", "cwd": cwd,
 			"permission": "bypassPermissions", "why": "这个仓库在 box 上"}
 		for k, v := range extra {
 			task[k] = v
@@ -244,7 +245,8 @@ func TestTaskPlanRememberCoversTheRepositoryAcrossWorktrees(t *testing.T) {
 // returns its id and what the tool said.
 func repoPlan(t *testing.T, s *Service, cwd string, extra map[string]any) (id, out string) {
 	t.Helper()
-	task := map[string]any{"title": "修登录崩溃", "prompt": "修好并补测试", "machine": "box", "cwd": cwd,
+	// Each worktree's task is its own: one title for all of them would be one task planned again (#20861).
+	task := map[string]any{"title": "修登录崩溃 " + cwd, "prompt": "修好并补测试", "machine": "box", "cwd": cwd,
 		"permission": "bypassPermissions", "why": "这个仓库在 box 上"}
 	for k, v := range extra {
 		task[k] = v

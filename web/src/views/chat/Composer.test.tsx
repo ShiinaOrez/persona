@@ -1495,3 +1495,52 @@ it("inserts at a focused caret inside the draft", async () => {
     expect(input.value).toBe("hello there world");
   } finally { vi.unstubAllGlobals(); }
 });
+
+describe("Backspace in an empty box takes the last comment off (2026-12-02)", () => {
+  const key = "backspace-comments";
+  const comment = (text: string, body: string) => addQuote(key, { text, comment: { body } }, false);
+  const backspace = (extra: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true, ...extra });
+    act(() => void host.querySelector("textarea")!.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const bodies = () => getQuotes(key).list.map((q) => q.comment?.body ?? `quote:${q.text}`);
+  beforeEach(() => {
+    setQuotes(key, []);
+    vi.mocked(toast).mockClear();
+  });
+
+  it("removes the last comment, one per press, and Undo puts it back in its place", () => {
+    act(() => { addQuote(key, { text: "A quoted reply" }); comment("First words", "first note"); comment("Second words", "second note"); });
+    render(key);
+    expect(backspace()).toBe(true);
+    expect(bodies()).toEqual(["quote:A quoted reply", "first note"]);
+    expect(vi.mocked(toast)).toHaveBeenLastCalledWith(t("chat-composer.comment_removed", { n: 2 }), "ok", expect.objectContaining({ label: t("chat-composer.undo") }));
+    const undo = vi.mocked(toast).mock.calls.at(-1)![2] as { run: () => void };
+    act(() => comment("Third words", "third note"));
+    act(() => undo.run());
+    expect(bodies()).toEqual(["quote:A quoted reply", "first note", "second note", "third note"]);
+    act(() => undo.run()); // a second Undo adds nothing twice
+    expect(bodies()).toHaveLength(4);
+  });
+
+  it("leaves comments alone while there are words, on a held key's repeats, with a modifier, and keeps a plain quote", () => {
+    act(() => { addQuote(key, { text: "A quoted reply" }); comment("Words", "a note"); });
+    render(key);
+    const type = (text: string) => act(() => {
+      const box = host.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    type("typed");
+    expect(backspace()).toBe(false);
+    type("");
+    expect(backspace({ repeat: true })).toBe(false);
+    expect(backspace({ altKey: true })).toBe(false);
+    expect(backspace({ metaKey: true })).toBe(false);
+    expect(bodies()).toEqual(["quote:A quoted reply", "a note"]);
+    expect(backspace()).toBe(true);
+    expect(backspace()).toBe(false); // no comment left: the message quote stays (its × removes it)
+    expect(bodies()).toEqual(["quote:A quoted reply"]);
+  });
+});

@@ -1,17 +1,25 @@
 // The Meetings page (/meetings, docs/web/web.md "Meetings"): the iPhone's Meetings page on the web. A quick start (the
 // meeting's name, where its sound comes from, who transcribes) with Start Meeting at its foot, the meeting being
 // recorded while one is, and the meetings so far. A web recording transcribes on the hub only (the owner's decision):
-// the page says so before the first one, and says why when the hub can't.
+// the page says so before the first one, and says why when the hub can't. Above it, a meeting this browser did not finish
+// (a tab closed, the hub out of reach at the end) is being finished, or how that went (recorder.ts finishKeptMeetings).
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
 import { api } from "../../../lib/api";
 import type { KBEntry, KBList } from "../../../lib/kb";
 import { navigate } from "../../../lib/router";
-import { Button, cx, Dialog, Menu, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
+import { Button, cx, Dialog, Menu, Spinner, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { DictationWave } from "../../../views/chat/DictationWave";
-import { bookmark, clearRecording, meterLevel, pauseRecording, recording, startRecording, stopRecording, subscribeRecording, type MeetingSource, type Recording } from "./recorder";
-import { liveClock, sourceSupport } from "./meeting-parts";
+import { durationLabel } from "../recording-view";
+import {
+  bookmark, clearRecording, dismissFinishing, finishingMeetings, finishKeptMeetings, meterLevel, pauseRecording, recording, startRecording, stopRecording, subscribeRecording,
+  type Finishing, type MeetingSource, type Recording,
+} from "./recorder";
+import { liveClock, sourceSupport, sourceWords } from "./meeting-parts";
+import { ElsewhereConfirm, ElsewhereRows, useRecordingsElsewhere, type RecordingNow } from "./Elsewhere";
+import { LiveAsk, useJustMeOn } from "./LiveAsk";
+import { PhotoButton, PhotoStrip, usePhotosOn } from "./LivePhotos";
 
 const SOURCE_KEY = "persona.meetings.source";
 const CONSENT_KEY = "persona.meetings.consented";
@@ -30,15 +38,19 @@ function storedSource(): MeetingSource {
 
 export function MeetingsPage() {
   const rec = useRecording();
+  useEffect(() => void finishKeptMeetings(), []);
+  const others = useRecordingsElsewhere(rec?.id);
   const live = rec && (rec.phase === "starting" || rec.phase === "recording" || rec.phase === "paused");
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center border-b border-line px-5">
+      <header className="flex h-14 shrink-0 items-center border-b border-line px-3 sm:px-4">
         <h1 className="text-card-title font-semibold text-ink">{t("recording.meet_meetings_title")}</h1>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-xl flex-col gap-4 px-4 py-5">
-          {live ? <LiveMeeting rec={rec} /> : rec && rec.phase !== "failed" ? <EndedMeeting rec={rec} /> : <QuickStart failed={rec?.phase === "failed" ? rec.error : null} />}
+          <FinishingNotices />
+          <ElsewhereRows list={others} />
+          {live ? <LiveMeeting rec={rec} /> : rec && rec.phase !== "failed" ? <EndedMeeting rec={rec} /> : <QuickStart failed={rec?.phase === "failed" ? rec.error : null} others={others} />}
           <MeetingList />
         </div>
       </div>
@@ -46,7 +58,38 @@ export function MeetingsPage() {
   );
 }
 
-function QuickStart({ failed }: { failed: string | null }) {
+/** The meetings this browser is finishing, or finished: sending, waiting for the hub, sent, or too late (said once). */
+function FinishingNotices() {
+  const list = useSyncExternalStore(subscribeRecording, finishingMeetings, finishingMeetings);
+  if (!list.length) return null;
+  return (
+    <section data-testid="meeting-finishing" className="flex flex-col gap-2">
+      {list.map((f) => (
+        <FinishingRow key={f.id} f={f} />
+      ))}
+    </section>
+  );
+}
+
+function FinishingRow({ f }: { f: Finishing }) {
+  const words = t(`recording.meet_kept_${f.state}`, { name: f.title || t("recording.meet_meeting_now"), duration: durationLabel(f.seconds) });
+  return (
+    <div data-state={f.state} role={f.state === "too_late" ? "alert" : "status"} className="flex items-center gap-2.5 rounded-card bg-surface px-3 py-2.5 text-meta text-ink shadow-card">
+      <span className={cx("flex size-5 shrink-0 items-center justify-center", f.state === "sent" ? "text-green" : f.state === "too_late" ? "text-orange" : "text-ink-3")}>
+        {f.state === "sending" ? <Spinner size={14} /> : <Icon name={f.state === "sent" ? "check" : f.state === "too_late" ? "warning" : "cloud"} size={15} stroke={2} />}
+      </span>
+      <span className="min-w-0 flex-1">{words}</span>
+      {(f.state === "sent" || f.state === "too_late") && (
+        <button type="button" onClick={() => dismissFinishing(f.id)} aria-label={t("recording.meet_kept_dismiss")} title={t("recording.meet_kept_dismiss")} className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-hover">
+          <Icon name="x" size={13} stroke={2.2} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function QuickStart({ failed, others }: { failed: string | null; others: RecordingNow[] }) {
+  const [elsewhere, setElsewhere] = useState<RecordingNow | null>(null);
   const [title, setTitle] = useState("");
   const [source, setSource] = useState<MeetingSource>(storedSource);
   const [asking, setAsking] = useState(false);
@@ -65,12 +108,14 @@ function QuickStart({ failed }: { failed: string | null }) {
   const support = sourceSupport();
   const start = () => {
     clearRecording();
-    void startRecording(support[source] ? source : "mic", title.trim());
+    void startRecording(support.ok[source] ? source : "mic", title.trim());
   };
-  const begin = () => (localStorage.getItem(CONSENT_KEY) ? start() : setAsking(true));
+  const consented = () => (localStorage.getItem(CONSENT_KEY) ? start() : setAsking(true));
+  // another device records a meeting now: ask first, so it is not recorded twice by mistake
+  const begin = () => (others.length ? setElsewhere(others[0]) : consented());
   const items: MenuItem[] = SOURCES.map((s) => ({
-    key: s, label: t(`recording.meet_source_${s}`), detail: support[s] ? t(`recording.meet_source_${s}_hint`) : t(`recording.meet_source_off_${s}`), icon: s === "mic" ? "mic" : s === "tab" ? "web" : "monitor",
-    radio: true, checked: s === source, disabled: !support[s],
+    key: s, ...sourceWords(s, support), icon: s === "mic" ? "mic" : s === "tab" ? "web" : "monitor",
+    radio: true, checked: s === source, disabled: !support.ok[s],
     onSelect: () => {
       setSource(s);
       localStorage.setItem(SOURCE_KEY, s);
@@ -89,7 +134,7 @@ function QuickStart({ failed }: { failed: string | null }) {
         <button type="button" onClick={menu.open} aria-haspopup="menu" className="flex items-center gap-3 rounded-control px-1 py-1.5 text-left text-meta hover:bg-hover">
           <span className="w-16 shrink-0 text-ink-2">{t("recording.meet_sound")}</span>
           <Icon name={source === "mic" ? "mic" : source === "tab" ? "web" : "monitor"} size={15} className="shrink-0 text-ink-2" />
-          <span className="min-w-0 flex-1 truncate text-ink">{t(`recording.meet_source_${source}`)}</span>
+          <span className="min-w-0 flex-1 truncate text-ink">{sourceWords(source, support).label}</span>
           <Icon name="chevronRight" size={13} stroke={2.2} className="shrink-0 text-ink-3" />
         </button>
         {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} width={320} items={items} />}
@@ -109,6 +154,14 @@ function QuickStart({ failed }: { failed: string | null }) {
           {t("recording.meet_start_meeting")}
         </Button>
       </section>
+      <ElsewhereConfirm
+        other={elsewhere}
+        onClose={() => setElsewhere(null)}
+        onStart={() => {
+          setElsewhere(null);
+          consented();
+        }}
+      />
       <Dialog
         open={asking}
         onClose={() => setAsking(false)}
@@ -138,6 +191,8 @@ function QuickStart({ failed }: { failed: string | null }) {
 
 function LiveMeeting({ rec }: { rec: Recording }) {
   const [ending, setEnding] = useState(false);
+  const photosOn = usePhotosOn();
+  const justMeOn = useJustMeOn();
   const shown = [...rec.lines.slice(-8), ...(rec.interim ? [{ ...rec.interim, n: -1 }] : [])];
   const paused = rec.phase === "paused";
   return (
@@ -149,7 +204,7 @@ function LiveMeeting({ rec }: { rec: Recording }) {
       </div>
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-label">
-          <span className="rounded-full bg-field px-2 py-0.5 text-ink-2">{t(`recording.meet_source_${rec.source}`)}</span>
+          <span className="rounded-full bg-field px-2 py-0.5 text-ink-2">{sourceWords(rec.source, sourceSupport()).label}</span>
           {rec.source !== "mic" && !rec.shared && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_no_shared_sound")}</span>}
           {rec.link !== "live" && rec.phase !== "starting" && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_link_down")}</span>}
           {rec.problem && <span className="rounded-full bg-orange-tint px-2 py-0.5 text-orange">{t("recording.meet_transcription_problem")}</span>}
@@ -170,11 +225,14 @@ function LiveMeeting({ rec }: { rec: Recording }) {
           ))
         )}
       </div>
+      {photosOn && <PhotoStrip rec={rec} />}
+      {justMeOn && <LiveAsk rec={rec} />}
       <div className="flex items-center gap-2">
         <Button tone="secondary" icon="flag" testId="meeting-bookmark" onClick={bookmark} disabled={rec.phase === "starting"}>{t("recording.meet_bookmark")}</Button>
         <Button tone="secondary" icon={paused ? "play" : "pause"} testId="meeting-pause" onClick={() => pauseRecording(!paused)} disabled={rec.phase === "starting"}>
           {paused ? t("recording.meet_resume") : t("recording.meet_pause")}
         </Button>
+        {photosOn && <PhotoButton rec={rec} />}
         <Button tone="secondary" icon="stop" testId="meeting-stop" onClick={() => setEnding(true)} disabled={rec.phase === "starting"} className="ml-auto text-red">
           {t("recording.meet_stop")}
         </Button>
@@ -208,6 +266,7 @@ function LiveMeeting({ rec }: { rec: Recording }) {
 
 function EndedMeeting({ rec }: { rec: Recording }) {
   const done = rec.phase === "ended";
+  const photosOn = usePhotosOn();
   return (
     <section data-testid="meeting-ended" className="flex flex-col gap-3 rounded-card bg-surface p-4 shadow-card">
       <div className="text-card-title font-semibold text-ink">{rec.title || t("recording.meet_meeting_now")}</div>
@@ -221,6 +280,7 @@ function EndedMeeting({ rec }: { rec: Recording }) {
           {t("recording.meet_step_minutes")}
         </li>
       </ol>
+      {photosOn && <PhotoStrip rec={rec} />}
       <div className="flex gap-2">
         <Button tone="secondary" onClick={() => navigate(`/kb/recordings/${rec.id}`)} disabled={!done}>{t("recording.meet_open_meeting")}</Button>
         <Button tone="quiet" onClick={clearRecording} disabled={!done}>{t("recording.meet_another")}</Button>

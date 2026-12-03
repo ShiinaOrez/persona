@@ -18,7 +18,7 @@ import re
 SCHEME = "PersonaOfflineUnitTests"
 EXCLUDED = {
     "PersonaWatch", "PersonaWatchWidgets", "PersonaShare",
-    "PersonaVision", "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare",
+    "PersonaVision", "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaVisionUITests",
     "PersonaUITests", "AboutVersionAccessibilityHost", "AboutVersionAccessibilityUITests",
 }
 CANONICAL_SCHEMES = {
@@ -219,7 +219,7 @@ def filtered(project, profile="full", source_root=None):
     if set(project["targets"]) - set(project["schemes"]) != {
         "PersonaTests", "PersonaWidgets", "PersonaNotify", "PersonaWatchWidgets",
         "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaShare", "PersonaUITests",
-        "AboutVersionAccessibilityUITests",
+        "AboutVersionAccessibilityUITests", "PersonaVisionUITests",
     }:
         raise ValueError("the canonical project targets changed; regenerate and review the offline graph")
     validate_canonical_graph(project)

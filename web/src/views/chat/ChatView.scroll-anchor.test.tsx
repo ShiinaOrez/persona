@@ -86,6 +86,56 @@ const olderItems: Item[] = [
 ];
 
 describe("ChatView scroll anchor and loadEarlierNearTop guards", () => {
+  it("keeps the visible turn through consecutive inserts above it with the same history front", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const scroller = this.closest("[data-chat-scroll]");
+      if (this === scroller) return new DOMRect(0, 0, 800, size.clientHeight);
+      const rows = [...(scroller?.querySelectorAll("[data-line]") ?? [])].map((line) => line.firstElementChild);
+      const index = rows.indexOf(this);
+      return index < 0 ? new DOMRect() : new DOMRect(0, 400 + index * 600 - top, 800, 900);
+    });
+    size = { scrollHeight: 2000, clientHeight: 800 };
+    Object.assign(transcript, { items: currentItems, history: "h1", hasMore: false, loading: false, replacing: false });
+    act(() => applyCompleteSessions([row]));
+    const draw = () => act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
+    draw();
+    const scroller = host.querySelector<HTMLElement>("[data-chat-scroll]")!;
+    const offset = () => [...scroller.querySelectorAll("[data-line]")]
+      .find((line) => line.textContent?.includes("current turn"))!.firstElementChild!.getBoundingClientRect().top;
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, bubbles: true }));
+      scroller.scrollTop = 1000;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(offset()).toBe(-600);
+
+    const firstChunk: Item = { ...olderItems[0], id: "first#0", seq: 1, text: "First frame" };
+    size.scrollHeight += 600;
+    transcript.items = [firstChunk, ...currentItems];
+    draw();
+    expect(scroller.scrollTop).toBe(1600);
+    expect(offset()).toBe(-600);
+
+    // The wire's next frame sits between seq 1 and the turn on screen. The first seq stays 1.
+    size.scrollHeight += 600;
+    transcript.items = [firstChunk, ...olderItems, ...currentItems];
+    draw();
+    expect(scroller.scrollTop).toBe(2200);
+    expect(offset()).toBe(-600);
+
+    size.scrollHeight += 600;
+    transcript.items = [...transcript.items, { ...currentItems[0], id: "next#0", seq: 30, text: "New turn below" }];
+    draw();
+    expect(scroller.scrollTop).toBe(2200);
+    expect(offset()).toBe(-600);
+
+    // An out-of-order insert above, paired with removal below, leaves the total height unchanged.
+    transcript.items = [firstChunk, { ...firstChunk, id: "late#0", seq: 5, text: "Late frame" }, ...olderItems, ...currentItems];
+    draw();
+    expect(scroller.scrollTop).toBe(2800);
+    expect(offset()).toBe(-600);
+  });
+
   it("preserves scroll anchor across a deferred earlierPage commit and prevents cascading loads", async () => {
     size = { scrollHeight: 2000, clientHeight: 800 };
     const pageToken = Symbol("earlier-page");

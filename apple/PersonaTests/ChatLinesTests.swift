@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaWire
 
 /// The chat's lines (`ChatLines`) from items, without the chat: one exchange per message, open work lines unfolded,
 /// several messages of a finished turn merged, BeautifulUI's runs of tool calls.
@@ -146,21 +147,79 @@ struct ChatLinesTests {
         #expect(lines.map(\.id) == ["1#0", "w-1#0", "4#0", "w-4#0", "7#0"])
     }
 
-    /// A running turn's words between its steps: the latest out of the work line; while the next ones stream in (drawn
-    /// after the lines), in it already, so the chat does not grow under the new words and then shrink when they land.
-    @Test func theRunningTurnsLatestWordsFoldWhileTheNextStream() {
+    @Test(arguments: [false, true])
+    func theLatestNarrationFollowsWorkDisclosureWhileTheTurnRuns(chipRuns: Bool) {
         let items = [item(1, .text, role: "user", text: "查一下"), item(2, .toolUse, tool: "Bash", id: "a"),
                      item(3, .toolResult, role: "user", text: "ok", id: "a"), item(4, .text, text: "先看了第一处"),
-                     item(5, .toolUse, tool: "Read", id: "b"), item(6, .toolResult, role: "user", text: "ok", id: "b")]
+                     item(5, .toolUse, tool: "Read", id: "b")]
         let b = blocks(items)
         guard case .turn(let t) = b.last else { Issue.record("expected a turn"); return }
-        #expect(kinds(ChatLines(openWork: []).build(b, live: t.id)) == ["user", "work", "answer"])
-        let streaming = ChatLines(openWork: []).build(b, live: t.id, streaming: true)
-        #expect(kinds(streaming) == ["user", "work"])
-        guard case .work(_, let steps, _, _, _) = streaming[1].content else { Issue.record("expected a work line"); return }
-        #expect(steps.count == 3, "the words are a step of the line now")
-        // A finished turn has no streaming words of its own: as before.
-        #expect(kinds(ChatLines(openWork: []).build(b, live: nil, streaming: true)) == ["user", "work", "answer"])
+        let folded = ChatLines(openWork: [], chipRuns: chipRuns)
+        let closed = folded.build(b, live: t.id)
+        let workID = "w-1#0"
+        #expect(closed.map(\.id) == ["1#0", workID, "4#0"])
+        let closedStream = folded.build(b, live: t.id, streaming: true)
+        #expect(kinds(closedStream) == ["user", "work"])
+        guard case .work(_, let steps, _, _, _) = closedStream[1].content else { Issue.record("expected a work line"); return }
+        #expect(steps.map(\.id) == ["2#0", "t-4#0", "5#0"])
+
+        let expanded = ChatLines(openWork: [workID], chipRuns: chipRuns)
+        let open = expanded.build(b, live: t.id)
+        #expect(kinds(open) == ["user", "work", "step", "step", "step", "end"])
+        #expect(open.compactMap { line in
+            if case .workStep(_, let step, _) = line.content { return step.id }
+            return nil
+        } == ["2#0", "t-4#0", "5#0"])
+        let streaming = expanded.build(b, live: t.id, streaming: true)
+        #expect(streaming.map(\.id) == open.map(\.id), "the previous narration stays in place as new words stream")
+
+        let done = blocks(items + [item(6, .toolResult, role: "user", text: "ok", id: "b"), item(7, .text, text: "Final result")])
+        let finished = expanded.build(done, live: nil)
+        #expect(finished.map(\.id) == open.map(\.id) + ["7#0"])
+        #expect(kinds(finished).last == "answer")
+        #expect(folded.build(done, live: nil).map(\.id) == ["1#0", workID, "7#0"])
+    }
+
+    @Test(arguments: ["已中断", "Interrupted", "中断しました"]) // i18n-ignore: hub transcript interruption notices
+    func interruptedHistoryUsesTheSameNarrationPlacement(interruption: String) {
+        let items = [item(1, .text, role: "user", text: "Check the synthetic change"),
+                     item(2, .toolUse, tool: "Read", id: "a"), item(3, .toolResult, role: "user", text: "ok", id: "a"),
+                     item(4, .text, text: "First check finished"), item(5, .toolUse, tool: "Bash", id: "b")]
+        var renderer = ChatLines(openWork: [])
+        let history = blocks(items + [notice(6, interruption)])
+        let closed = renderer.build(history, live: nil)
+        #expect(closed.prefix(3).map(\.id) == ["1#0", "w-1#0", "4#0"])
+        renderer.openWork = ["w-1#0"]
+        let open = renderer.build(history, live: nil)
+        #expect(open.compactMap { line in
+            guard case .workStep(_, let step, _) = line.content, step.id != "6#0" else { return nil }
+            return step.id
+        } == ["2#0", "t-4#0", "5#0"])
+        #expect(!open.contains { $0.id == "4#0" })
+
+        // A completed reply remains below its work, including history with a late tool call.
+        #expect(kinds(renderer.build(blocks(items), live: nil)) == ["user", "work", "step", "step", "end", "answer"])
+        let resumed = blocks(Array(items.dropLast()) + [notice(5, interruption), item(6, .toolUse, tool: "Bash", id: "b")])
+        #expect(renderer.build(resumed, live: nil).contains { $0.id == "4#0" })
+    }
+
+    @Test(arguments: [false, true])
+    func lateToolResultInAnotherExchangeDoesNotUndoInterruption(foldSupervision: Bool) {
+        let interrupted = [item(1, .text, role: "user", text: "Check the synthetic change"),
+                           item(2, .toolUse, tool: "Agent", id: "a"), item(3, .toolResult, role: "user", text: "ok", id: "a"),
+                           item(4, .text, text: "First check finished"), item(5, .toolUse, tool: "Bash", id: "b"),
+                           notice(6, "已中断")] // i18n-ignore: hub transcript interruption notice
+        let reply = item(9, .toolResult, role: "user", text: "ok", id: "a")
+        let newMessage = item(8, .text, role: "user", text: "What is next?")
+        let renderer = ChatLines(openWork: ["w-1#0"], foldSupervision: foldSupervision)
+        let sameExchange = renderer.build(blocks(interrupted + [reply]), live: nil)
+        #expect(sameExchange.contains { $0.id == "4#0" })
+        let nextExchange = renderer.build(blocks(interrupted + [newMessage, reply]), live: nil)
+        #expect(nextExchange.contains { $0.id == "w-1#0/t-4#0" })
+        #expect(!nextExchange.contains { $0.id == "4#0" })
+        let firstDelivery = item(7, .toolResult, role: "user", text: "first delivery", id: "a")
+        let bothExchanges = renderer.build(blocks(interrupted + [firstDelivery, newMessage, reply]), live: nil)
+        #expect(bothExchanges.contains { $0.id == "4#0" })
     }
 
     /// Every style defaults to folded execution; manual choices survive live updates and completion.
@@ -443,7 +502,9 @@ struct ChatLinesTests {
         guard case .work(let id, let work, _, _, _) = closed[1].content else { Issue.record("Missing work summary"); return }
         #expect(work.filter(ChatLines.isCompaction).count == 1)
         renderer.openWork = [id]
-        #expect(kinds(renderer.build(b, live: live)) == ["user", "work", "step", "step", "step", "end", "answer"])
+        let open = kinds(renderer.build(b, live: live))
+        #expect(open == (active ? ["user", "work", "step", "step", "step", "step", "end"]
+                                : ["user", "work", "step", "step", "step", "end", "answer"]))
     }
 
     /// A message that failed to send sits before the first message sent after it, not under everything (#6023); one with
@@ -623,5 +684,46 @@ struct ChatLinesTests {
         #expect(outcome("restart_failed", "start_failed") == "没能重启到「\(all)」：新进程没起来，会话按原来的模式继续")
         #expect(outcome("restart_failed", nil) == "没能重启到「\(all)」")
         #expect(outcome("restart_dropped", "claude 4101, the process it was picked for, has exited") == "已取消，不会重启到「\(all)」")
+    }
+
+    @Test func loadedFromSkipsZeroDatesAndReturnsOldestMeaningfulTimestamp() {
+        let zero = JSON.parseDate("0001-01-01T00:00:00Z")
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let t1 = t0.addingTimeInterval(300)
+        let items = [
+            Item(id: "1#0", seq: 1, ts: nil, role: "user", kind: .text, text: "No date", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+            Item(id: "2#0", seq: 2, ts: zero, role: "assistant", kind: .text, text: "Zero date", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil),
+            sent(3, at: t0),
+            sent(4, at: t1, role: "assistant"),
+        ]
+        #expect(ChatLines.loadedFrom([]) == nil)
+        #expect(ChatLines.loadedFrom(items.prefix(2)) == nil)
+        #expect(ChatLines.loadedFrom(items) == t0)
+    }
+
+    @Test func mergeFeedClipsHistoricalCardsBeforeEarliestWhenHasMore() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let lines = ChatLines(openWork: []).build(blocks([
+            sent(10, at: t0),
+            sent(11, at: t0.addingTimeInterval(60), role: "assistant"),
+            sent(12, at: t0.addingTimeInterval(600)),
+            sent(13, at: t0.addingTimeInterval(660), role: "assistant"),
+        ]), live: nil)
+        let olderCard = FeedItem(id: "yesterday-task", conversation: "c1", at: t0.addingTimeInterval(-3600), kind: .task, ref: "t-old", body: nil)
+        let boundaryCard = FeedItem(id: "boundary-task", conversation: "c1", at: t0, kind: .task, ref: "t-boundary", body: nil)
+        let midCard = FeedItem(id: "today-task", conversation: "c1", at: t0.addingTimeInterval(120), kind: .task, ref: "t-mid", body: nil)
+        let latestCard = FeedItem(id: "latest-task", conversation: "c1", at: t0.addingTimeInterval(720), kind: .task, ref: "t-new", body: nil)
+        let feed = [olderCard, boundaryCard, midCard, latestCard]
+
+        // Partial window (hasMore == true): historical cards before earliest loaded item stay out of the timeline.
+        let clipped = ChatLines.mergeFeed(lines, feed, earliest: t0)
+        #expect(!clipped.contains { $0.id == "feed-yesterday-task" })
+        #expect(clipped.map(\.id) == ["10#0", "11#0", "feed-boundary-task", "feed-today-task", "12#0", "13#0", "feed-latest-task"])
+
+        // Full history loaded (earliest == nil) or empty transcript retains all cards.
+        let full = ChatLines.mergeFeed(lines, feed, earliest: nil)
+        #expect(full.contains { $0.id == "feed-yesterday-task" })
+        let emptyTranscript = ChatLines.mergeFeed([], feed, earliest: nil)
+        #expect(emptyTranscript.map(\.id) == ["feed-yesterday-task", "feed-boundary-task", "feed-today-task", "feed-latest-task"])
     }
 }

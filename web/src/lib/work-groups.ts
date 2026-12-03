@@ -1,5 +1,5 @@
 // One compact execution summary per exchange on every conversation style (#2602).
-// The latest assistant text occupies one replace-in-place slot while running; the final text stays there when done.
+// The latest assistant text occupies one replace-in-place slot while collapsed; the final text stays there when done.
 // Older text and every tool/thinking step remain available inside the manually opened summary: opened, it is cindy's
 // timeline (#5155, messageWorkGroups.ts createCompletedWorkGroup): the narration in order, each run of work between two
 // pieces of it an inner summary of its own. Compaction boundaries and unloaded history gaps retain their behavior.
@@ -41,6 +41,10 @@ interface WorkGroupOptions {
   streaming?: boolean;
   /** Stable conversational exchange identity, independent of which text/tool/fold is currently first. */
   identity?: string;
+  /** The exchange ended in an interruption. */
+  interrupted?: boolean;
+  /** Read the tail group's disclosure state when deciding where to show interleaved narration. */
+  isOpen?: (group: WorkGroupNode) => boolean;
 }
 
 /** History that was never loaded between two steps: further apart than this, they do not share a group. */
@@ -101,6 +105,8 @@ function anchorKey(run: Step[]): string {
   return `${it.seq}.${first.kind === "fold" ? 0 : (it.id.split("#")[1] ?? 0)}`;
 }
 
+export const turnWorkId = (identity: string): string => `work-turn-${identity}`;
+
 function createGroup(run: Step[], next: Step | undefined, live: boolean, prevBoundary: number | null): WorkGroupNode {
   const first = anchorStep(run);
   const anchor = stepStart(first);
@@ -129,9 +135,8 @@ function createGroup(run: Step[], next: Step | undefined, live: boolean, prevBou
 /** cindy's createCompletedWorkGroup: a summary whose steps hold intermediate narration opens to that narration in order,
  *  each maximal run of other steps between two pieces of it an inner group (its clock from the narration before it, or
  *  the turn's start, to the narration after it, else its latest end). Null without narration: the steps stay direct.
- *  A trailing answer stays in the slot and ends the last run. Interleaved progress also appears here at its original
- *  position as a clock boundary, but stays only in the latest-text slot until newer words supersede it. */
-function timeline(work: Step[], answer: Step | undefined, turnStart: number | null, live: boolean, latestText?: Step): WorkNode[] | null {
+ *  A trailing answer stays in the slot and ends the last run. Hoisted narration still defines a clock boundary. */
+function timeline(work: Step[], answer: Step | undefined, turnStart: number | null, live: boolean, hoisted?: Step): WorkNode[] | null {
   if (!work.some(isAnswer)) return null;
   const out: WorkNode[] = [];
   let run: Step[] = [];
@@ -148,7 +153,7 @@ function timeline(work: Step[], answer: Step | undefined, turnStart: number | nu
       continue;
     }
     flush(s, false);
-    if (s !== latestText) out.push({ kind: "step", step: s });
+    if (s !== hoisted) out.push({ kind: "step", step: s });
     prev = stepStart(s);
   }
   flush(answer, live && !answer);
@@ -162,7 +167,7 @@ function timeline(work: Step[], answer: Step | undefined, turnStart: number | nu
 
 /** One summary plus one text slot, irrespective of tool kind, text length or Markdown shape.
  *  A streamed text segment supersedes the persisted text, but the persisted words remain inspectable in the summary. */
-function groupTurn(items: Step[], turnStart: number | null, live: boolean, streaming: boolean, identity?: string): WorkNode[] {
+function groupTurn(items: Step[], turnStart: number | null, { live, streaming, identity, interrupted, isOpen }: WorkGroupOptions): WorkNode[] {
   let latest = -1;
   items.forEach((s, i) => isAnswer(s) && (latest = i));
   // a visualization after the words is the response itself, not work that came after it
@@ -178,11 +183,13 @@ function groupTurn(items: Step[], turnStart: number | null, live: boolean, strea
   const answer = latest >= 0 ? items[latest] : undefined;
   const retired = streaming && !interleaved ? answer : undefined;
   const group = work.length ? createGroup(work, answer, live, turnStart) : retired ? createGroup([retired], undefined, live, turnStart) : undefined;
+  if (group && identity) group.id = turnWorkId(identity);
+  const inTimeline = interleaved && (live || interrupted) && group && isOpen?.(group);
+  const tail = streaming || inTimeline ? undefined : answer;
   if (group) {
     // the latest text ends the last run when nothing but words came after it
     const answered = interleaved ? undefined : answer;
-    const children = timeline(work, answered, turnStart, live, streaming ? undefined : answer);
-    if (identity) group.id = `work-turn-${identity}`;
+    const children = timeline(work, answered, turnStart, live, tail);
     if (children) {
       group.children = children;
       group.clock = "exchange";
@@ -200,7 +207,7 @@ function groupTurn(items: Step[], turnStart: number | null, live: boolean, strea
     const end = items.reduce((latest, s) => Math.max(latest, stepEnd(s) ?? latest), group.startedAt);
     group.durationMs = Math.max(0, end - group.startedAt);
   }
-  return [...(group ? [group] : []), ...kept, ...(answer && !streaming ? [{ kind: "step" as const, step: answer }] : [])];
+  return [...(group ? [group] : []), ...kept, ...(tail ? [{ kind: "step" as const, step: tail }] : [])];
 }
 
 /** A thought without words (Claude Code writes most of them so) says nothing: it is no step of the work, as in cindy
@@ -215,7 +222,7 @@ export function workBlocks(steps: Step[], opts: WorkGroupOptions): WorkNode[] {
   let prevEnd = turnStart;
   const flush = (activeTail: boolean) => {
     if (!turn.length) return;
-    out.push(...groupTurn(turn, turnStart, activeTail && opts.live, activeTail && Boolean(opts.streaming), activeTail ? opts.identity : undefined));
+    out.push(...groupTurn(turn, turnStart, activeTail ? opts : { live: false }));
     turn = [];
   };
   for (const s of steps) {

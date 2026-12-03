@@ -33,12 +33,16 @@ type ResidentReload struct {
 	graceSet              bool
 	idle                  chan struct{}
 	peers                 map[*rpc.Peer]func()
+	servingPeer           *rpc.Peer // peer that has served node.configure or sessions.list
+	servingGen            uint64    // increases once per such peer, not on later calls
+	servingCond           *sync.Cond
 	logger                *log.Logger
 	draining              *proto.NodeUpdateDraining
 	bundleMu              sync.Mutex
 	bundleExit            func()
 	bundleParked          bool
 	bundleParkToken       string
+	bundleParkGen         uint64
 	bundleParkTimer       *time.Timer
 }
 
@@ -138,6 +142,12 @@ func (r *ResidentReload) SetGrace(grace time.Duration) {
 	r.mu.Unlock()
 }
 
+// SetTestPeer registers p the way a serving connection does, so another package's test can
+// mark that connection as serving. Production uses peer from the node's own serve loop.
+func (r *ResidentReload) SetTestPeer(p *rpc.Peer) {
+	r.peer(p, func() {})
+}
+
 func (r *ResidentReload) peer(p *rpc.Peer, disconnect func()) {
 	if r == nil {
 		return
@@ -149,9 +159,96 @@ func (r *ResidentReload) peer(p *rpc.Peer, disconnect func()) {
 	}
 	if disconnect != nil {
 		r.peers[p] = disconnect
-	} else {
-		delete(r.peers, p)
+		return
 	}
+	delete(r.peers, p)
+	if r.servingPeer == p {
+		r.servingPeer = nil
+		if r.servingCond != nil {
+			r.servingCond.Broadcast()
+		}
+	}
+}
+
+func (r *ResidentReload) servingCondLocked() *sync.Cond {
+	if r.servingCond == nil {
+		r.servingCond = sync.NewCond(&r.mu)
+	}
+	return r.servingCond
+}
+
+// MarkServing records that this peer has served node.configure or sessions.list.
+// A deployment handover whose acknowledgement was dropped waits for that before
+// it asks again. Another call on the same peer is still the same connection.
+func (r *ResidentReload) MarkServing(p *rpc.Peer) {
+	if r == nil || p == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.peers[p]; !ok || r.servingPeer == p {
+		return
+	}
+	r.servingPeer = p
+	r.servingGen++
+	if r.servingCond != nil {
+		r.servingCond.Broadcast()
+	}
+}
+
+// ServingGen is how many hub connections have reached node.configure or sessions.list.
+func (r *ResidentReload) ServingGen() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.servingGen
+}
+
+// ServingAfter reports a connection that started serving after gen and is still the serving peer.
+func (r *ResidentReload) ServingAfter(gen uint64) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.servingGen > gen && r.servingPeer != nil
+}
+
+// WaitServingAfter blocks until a hub connection newer than gen is serving, or ctx ends.
+func (r *ResidentReload) WaitServingAfter(ctx context.Context, gen uint64) error {
+	if r == nil {
+		return errors.New("resident reload is not configured")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cond := r.servingCondLocked()
+	stop := context.AfterFunc(ctx, func() { cond.Broadcast() })
+	defer stop()
+	for r.servingGen <= gen || r.servingPeer == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cond.Wait()
+	}
+	return nil
+}
+
+// HandoverAckAbandoned reports an acknowledgement that failed because the hub
+// connection closed or the one-second ack timed out. Canceling the process is not that case.
+func HandoverAckAbandoned(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, rpc.ErrClosed) {
+		return true
+	}
+	var wire *rpc.Error
+	if errors.As(err, &wire) {
+		return wire.Message == rpc.ErrClosed.Error()
+	}
+	return err.Error() == rpc.ErrClosed.Error()
 }
 
 func (n *Node) SetResidentReload(r *ResidentReload) { n.reload = r }

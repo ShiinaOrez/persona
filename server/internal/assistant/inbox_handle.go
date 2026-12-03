@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The processing conversation (docs/assistant/inbox.md"AI twin", phase 1): with the AI twin on, every Needs you event goes to the
@@ -389,13 +390,19 @@ func (s *Service) deliverPending(ctx context.Context) {
 	}
 }
 
-// inboxProcessingPrompt adds the write precondition to each new processing prompt.
+// inboxProcessingSource tags hub-generated Inbox processing prompts and handling notes so unattended permission
+// checks recognize them as non-owner provenance while ProtectUserMessage keeps pasted blocks owner-authored.
+func inboxProcessingSource() *proto.MessageSource {
+	return &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"}
+}
+
+// inboxProcessingPrompt adds the write precondition and provenance to each new processing prompt.
 func inboxProcessingPrompt(turn, text string) string {
-	if turn == "" {
-		return text
+	if turn != "" {
+		text += "\n\n[Persona Inbox processing turn: include processing_turn: \"" + turn +
+			"\" in inbox_suggest or inbox_draft calls for this prompt. If superseded, end this turn.]"
 	}
-	return text + "\n\n[Persona Inbox processing turn: include processing_turn: \"" + turn +
-		"\" in inbox_suggest or inbox_draft calls for this prompt. If superseded, end this turn.]"
+	return prompts.MessageSourceText(text, inboxProcessingSource())
 }
 
 // deliverNotes sends what waits for the event's conversation into it. A conversation found gone is dropped: a note

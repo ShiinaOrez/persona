@@ -5,7 +5,7 @@
 // only card in the chat (#8237): a turn the model service cut off shows on it too, in place, with why.
 import { createContext, lazy, Suspense } from "react";
 import { openAgent, openTask } from "../../lib/handoff";
-import { startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
+import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
 import { interruption, TODO_STATUS_INFO, type Todo, type TodoAgent } from "../../lib/todos";
 import { ago, stateOf } from "../../lib/format";
@@ -22,6 +22,8 @@ import { t } from "../../i18n";
 // off the cold first screen (src/startup-preload.ts FIRST_SCREEN_BUDGET).
 const LazyHandoffGroup = lazy(() => import("./HandoffGroup").then((m) => ({ default: m.HandoffGroup })));
 const LazyHandoffFeedRunImpl = lazy(() => import("./HandoffGroup").then((m) => ({ default: m.HandoffFeedRun })));
+const LazyInboxForwardGroup = lazy(() => import("./InboxForwardGroup").then((m) => ({ default: m.InboxForwardGroup })));
+const LazyInboxForwardLine = lazy(() => import("./InboxForwardGroup").then((m) => ({ default: m.InboxForwardLine })));
 // The action and its strings load only for a task that has a report.
 const LazyTaskResultStatus = lazy(() => import("./TaskResultStatus").then((m) => ({ default: m.TaskResultStatus })));
 
@@ -307,12 +309,23 @@ export function planTaskTodo(plan: TaskPlan, i: number, todos: Todo[]): string |
   return bare.length === 1 && made.length === 1 ? made[0]!.id : undefined;
 }
 
-export type GroupedDisplayLine = DisplayLine | { kind: "handoff_run"; id: string; items: FeedItem[] };
+export type GroupedDisplayLine =
+  | DisplayLine
+  | { kind: "handoff_run"; id: string; items: FeedItem[] }
+  | { kind: "inbox_forward_run"; id: string; items: FeedItem[] };
 
 const isHandoffFeedKind = (item: FeedItem) => item.kind === "plan" || item.kind === "task";
 
-/** Coalesces 2+ consecutive `plan` / `task` feed lines (with no intervening messages, day lines, or other feed items)
- *  into a single hand-off run so back-to-back single-task dispatches collapse cleanly when 3+ cards accumulate. */
+/** Whether a feed item is an inbox auto-forward audit notice (`recordTodoForwardAudit`, `todo_forward_status`). */
+export function isInboxAutoForward(item: FeedItem): boolean {
+  if (!sentByPersona(item)) return false;
+  if (field(item, "todo_forward_status")) return true;
+  const text = field(item, "text") ?? "";
+  return text.startsWith("Inbox auto-forward (");
+}
+
+/** Coalesces 2+ consecutive `plan` / `task` feed lines into a hand-off run, and 2+ consecutive inbox auto-forward
+ *  audit notices into a single collapsible summary run (with no intervening messages, day lines, or other feed items). */
 export function groupAssistantLines(lines: readonly DisplayLine[]): GroupedDisplayLine[] {
   const out: GroupedDisplayLine[] = [];
   let i = 0;
@@ -335,6 +348,23 @@ export function groupAssistantLines(lines: readonly DisplayLine[]): GroupedDispl
         continue;
       }
     }
+    if (cur.kind === "feed" && isInboxAutoForward(cur.item)) {
+      let j = i + 1;
+      while (j < lines.length) {
+        const next = lines[j]!;
+        if (next.kind === "feed" && isInboxAutoForward(next.item)) j++;
+        else break;
+      }
+      if (j - i >= 2) {
+        out.push({
+          kind: "inbox_forward_run",
+          id: cur.id,
+          items: lines.slice(i, j).map((d) => (d as Extract<DisplayLine, { kind: "feed" }>).item),
+        });
+        i = j;
+        continue;
+      }
+    }
     out.push(cur);
     i++;
   }
@@ -345,6 +375,22 @@ export function HandoffFeedRun({ items, renderOther }: { items: readonly FeedIte
   return (
     <Suspense fallback={null}>
       <LazyHandoffFeedRunImpl items={items} renderOther={renderOther} />
+    </Suspense>
+  );
+}
+
+export function InboxForwardFeedRun({ items }: { items: readonly FeedItem[] }) {
+  return (
+    <Suspense fallback={null}>
+      <LazyInboxForwardGroup items={items} groupKey={items[0]?.id} />
+    </Suspense>
+  );
+}
+
+export function InboxForwardFeedLine({ item, title, onOpenTask }: { item: FeedItem; title: string; onOpenTask?: () => void }) {
+  return (
+    <Suspense fallback={null}>
+      <LazyInboxForwardLine item={item} title={title} onOpenTask={onOpenTask} />
     </Suspense>
   );
 }

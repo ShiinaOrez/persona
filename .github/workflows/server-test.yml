@@ -17,8 +17,18 @@ jobs:
       max-parallel: 2
       matrix:
         shard: [node, managers, other, build, core-node, core-managers, core-other]
+        include:
+          - shard: managers
+            recovery-drill: TestReferenceHubBuiltinSplitTableCutover/committed_restore_starts_previous_program
+          - shard: core-managers
+            recovery-drill: TestReferenceHubBuiltinSplitTableCutover/committed_restore_starts_previous_program
+          - shard: other
+            recovery-drill: TestReferenceStandaloneManagerSplitTableRecovery/post_commit_startup_failure
+          - shard: core-other
+            recovery-drill: TestReferenceStandaloneManagerSplitTableRecovery/post_commit_startup_failure
     env:
       CI_SERVER_SHARD: ${{ matrix.shard }}
+      CI_RECOVERY_DRILL: ${{ matrix.recovery-drill }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,8 +73,35 @@ jobs:
             fi
             sudo apparmor_parser -r "${profiles[0]}"
           fi
+      - name: Install PostgreSQL 18 client tools
+        if: env.CI_RECOVERY_DRILL != ''
+        shell: bash
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-18
+          pg_bin=/usr/lib/postgresql/18/bin
+          "$pg_bin/pg_dump" --version
+          "$pg_bin/pg_restore" --version
+          printf '%s\n' "$pg_bin" >> "$GITHUB_PATH"
       - name: Server checks
-        run: scripts/ci/server.sh "$CI_SERVER_SHARD"
+        shell: bash
+        run: |
+          if [ -z "$CI_RECOVERY_DRILL" ]; then
+            exec scripts/ci/server.sh "$CI_SERVER_SHARD"
+          fi
+          log=$(mktemp "$RUNNER_TEMP/recovery-drill.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          scripts/ci/server.sh "$CI_SERVER_SHARD" | tee "$log"
+          drill=${CI_RECOVERY_DRILL%%/*}
+          # Go can report a passing parent when one of its recovery subtests skips.
+          if grep -Eq "^[[:blank:]]*--- SKIP: ${drill}[[:blank:]/]" "$log"; then
+            echo "::error::Recovery drill $drill or one of its subtests was skipped"
+            exit 1
+          fi
+          if ! grep -Eq "^[[:blank:]]*--- PASS: $CI_RECOVERY_DRILL " "$log"; then
+            echo "::error::Recovery drill $CI_RECOVERY_DRILL did not report a pass"
+            exit 1
+          fi
       - name: Save shard Go caches
         if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

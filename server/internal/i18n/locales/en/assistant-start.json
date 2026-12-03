@@ -10,5 +10,9 @@
   "launcher_no_substitute": "{launcher} is unavailable on {machine}, and no configured substitute can run this assistant chat there, so this message wasn’t sent. Choose a launcher in Model configuration › Main chat.",
   "launcher_swapped": "{launcher} can’t run assistant chats on {machine}, so this runs on {to}",
   "launcher_swapped_model": "{launcher} can’t run assistant chats on {machine}, so this runs on {to} with its default model ({model} isn’t in its list)",
-  "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model"
+  "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model",
+  "model_quota_unavailable": "{model} has reached its usage limit. Choose another model or try again after its quota resets.",
+  "manual_quota_no_launcher": "No reachable Antigravity launcher is available to check.",
+  "manual_quota_failed": "The quota and availability check could not complete. Try again shortly.",
+  "manual_quota_unreadable": "Availability was checked, but quota readings could not be retrieved. Update Persona on that computer or try again shortly."
 }

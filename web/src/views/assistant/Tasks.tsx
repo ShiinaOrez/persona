@@ -61,9 +61,9 @@ export const NeedsYouPart = lazy(() => import("./TaskDecision"));
 const ruleLine = (of: RuleCard) => (of.suggestion || underCard.made?.has(of.id!)) && <Suspense fallback={null}><NeedsYouPart rule={of} /></Suspense>;
 underCard.line = ruleLine;
 import { SentLine } from "./Sent";
-import { feedWake, HandoffCard, HandoffCards, planTaskTodo, TASK_LINE_SLACK_MS, taskHandoffs } from "./Handoff";
+import { feedWake, HandoffCard, HandoffCards, InboxForwardFeedLine, isInboxAutoForward, planTaskTodo, TASK_LINE_SLACK_MS, taskHandoffs } from "./Handoff";
 import {  useShownManager } from "../../lib/manager-choice";
-import { underCard } from "../chat/Interactions";
+import { underCard } from "../chat/under-card";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { stateOf } from "../../lib/format";
 import { formatDate, t } from "../../i18n";
@@ -296,7 +296,11 @@ export const FeedLineView = memo(function FeedLineView({ item, simplified = fals
       return <AnsweredLine item={item} title={title} onOpenTask={known && item.ref ? () => openTask(item.ref!) : undefined} />;
     case "routed":
       // Persona's own message to the task's agent is folded, never the user's bubble (#1542)
-      if (sentByPersona(item)) return <SentLine item={item} title={title} onOpenTask={known && item.ref ? () => openTask(item.ref!) : undefined} />;
+      if (sentByPersona(item)) {
+        const open = known && item.ref ? () => openTask(item.ref!) : undefined;
+        if (isInboxAutoForward(item)) return <InboxForwardFeedLine item={item} title={title} onOpenTask={open} />;
+        return <SentLine item={item} title={title} onOpenTask={open} />;
+      }
       // Hub-relayed answers to decision/conclusion/acceptance cards render as a compact expandable capsule (#19825)
       if (relayedAnswer(item)) return <AnsweredLine item={item} title={title} onOpenTask={known && item.ref ? () => openTask(item.ref!) : undefined} />;
       // what the user said straight to the task (its card's Message); interrupted: from a hub before #1542
@@ -578,6 +582,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
+  const criterionReview = useStore((s) => s.features.includes("todo_criterion_review"));
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
@@ -612,7 +617,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const badgeOf = (items: { kind: string; countsOpen?: boolean }[]) =>
     items.reduce((n, item) => n + (item.kind === "task" ? (item.countsOpen ? 1 : 0) : 1), 0);
   // Finished counts its rows (#10922): finished work, never open work, so no To-dos count to agree with
-  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: badgeOf(entries.running), parked: badgeOf(entries.parked), review: badgeOf(entries.review), finished: entries.finished.length };
+  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: entries.runningCount, parked: badgeOf(entries.parked), review: badgeOf(entries.review), finished: entries.finished.length };
   // the card is in the chat already: close the tray onto it and bring it into view. A folded stack shows only its first
   // card, so use its existing expander before looking for another one (#10347).
   const scrollOwn = (id: string, keepBar = false) => {
@@ -700,7 +705,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {decisionPanel}
       {tray && (
         <Suspense fallback={<Loading />}>
-          <LazyAssistantTray tray={tray} id={trayId} label={labels[tray]} expanded={expanded}
+          <LazyAssistantTray tray={tray} id={trayId} label={tray === "verify" && criterionReview ? labels.needs : labels[tray]} expanded={expanded}
             toggleExpanded={() => setExpanded((value) => !value)} openBoard={() => setBoard(true)} close={() => setTray(null)}
             conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting}
             needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}

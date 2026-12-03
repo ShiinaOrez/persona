@@ -74,8 +74,10 @@ func (d *Devices) developmentSite(t devicewire.DevelopmentTarget) (*http.Client,
 	if c.HTTPClient != nil && c.HTTPClient.Transport != nil {
 		transport = c.HTTPClient.Transport // includes the binding's TLS fingerprint
 	}
-	client := &http.Client{Transport: developmentTransport{base, c.Token, t.Commit, transport}, Timeout: packageDownload,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := idleHTTPClient(&http.Client{
+		Transport:     developmentTransport{base, c.Token, t.Commit, transport},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, packageDownloadIdle)
 	return client, address, nil
 }
 

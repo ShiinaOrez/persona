@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -244,5 +246,36 @@ describe("NavRail timeline highlights", () => {
     expect(toggled).toEqual(["seg:3", "seg:4"]);
     expect(closed).not.toHaveBeenCalled();
     expect(jumped).toEqual([]);
+  });
+
+  it("renders needs_you ticks without infinite pulse animation and preserves mounted rail DOM across in-place highlight updates", async () => {
+    const sc = scrollerWith(1000, 600);
+    act(() => root.render(<NavRail ticks={mixedTicks} total={5} scroller={sc} onJump={() => {}} reset="stable-scope" highlights />));
+    await settle();
+
+    // needs_you bar must NOT carry any infinite pulse class, and nav-rail.css must not define nav-hl-needs-pulse.
+    const needsBtn = host.querySelector<HTMLButtonElement>('[data-highlight-primary="needs_you"]')!;
+    expect(needsBtn).not.toBeNull();
+    expect(needsBtn.querySelector(".nav-hl-pulse")).toBeNull();
+    const css = readFileSync(resolve(import.meta.dirname, "./nav-rail.css"), "utf8");
+    expect(css).not.toContain("nav-hl-needs-pulse");
+    expect(css).not.toContain("nav-hl-pulse");
+
+    // Pick a filter and capture the exact <nav> DOM element reference.
+    const navEl = host.querySelector<HTMLElement>("[data-nav-rail]")!;
+    expect(navEl).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("[data-nav-filter-btn]")!.click());
+    act(() => host.querySelector<HTMLButtonElement>('[data-nav-filter-option="decision"]')!.click());
+    expect(host.querySelectorAll("button[data-tick]")).toHaveLength(2);
+
+    // Simulate an in-place highlight refresh with the SAME reset scope (as fixed in useUserInputs):
+    // the exact <nav> DOM node stays mounted with zero unmount flash and preserves the active filter.
+    const refreshedTicks: NavRailTick[] = mixedTicks.map((tk) =>
+      tk.id === "seg:1" ? { ...tk, marks: ["decision"] } : tk,
+    );
+    act(() => root.render(<NavRail ticks={refreshedTicks} total={5} scroller={sc} onJump={() => {}} reset="stable-scope" highlights />));
+    expect(host.querySelector("[data-nav-rail]")).toBe(navEl);
+    expect(host.querySelector("[data-nav-filter-chip]")).not.toBeNull();
+    expect(host.querySelectorAll("button[data-tick]")).toHaveLength(3);
   });
 });

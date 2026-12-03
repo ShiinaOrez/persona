@@ -16,7 +16,7 @@ const (
 	missedNoDevice = "no_device" // no phone, computer or browser could take it
 	missedFiltered = "filtered"  // every device that could turned it off
 	missedKept     = "kept"      // only offline devices keep it for their next connection
-	missedHeld     = "held"      // low-distraction mode kept it for the briefing, and no connected device took it
+	missedHeld     = "held"      // push grading or attention mode held it back, and no connected device took it
 	missedHubAway  = "hub_away"  // the hub was away: the manager's outbox keeps it until the hub is back
 )
 
@@ -38,9 +38,10 @@ func notifyMissed(res NotifyResult) string {
 	return missedNoDevice
 }
 
-// notifyAnswerText is notify_user's result for the model, in the user's language l: sent to how many devices, held for
-// the briefing, kept until a device or the hub is back, or received by nothing, and then where its copies to the chat
-// channels went (copies, channels_copies.go). A hub that does not report devices keeps the old answer.
+// notifyAnswerText is notify_user's result for the model, in the user's language l: sent to how many devices, held by
+// push grading or attention mode (not re-pushed or auto-added to briefings), kept until a device or the hub is back, or
+// received by nothing, and then where its copies to the chat channels went (copies, channels_copies.go). A hub that
+// does not report devices keeps the old answer.
 func notifyAnswerText(l i18n.Lang, res NotifyResult, copies []pushCopy) string {
 	copies = slices.DeleteFunc(slices.Clone(copies), func(c pushCopy) bool { return c.state == copySkipped }) // a channel this hub does not have is not mentioned
 	if len(copies) == 0 {

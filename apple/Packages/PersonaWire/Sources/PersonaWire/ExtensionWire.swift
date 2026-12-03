@@ -996,11 +996,12 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
     public var diskOffload: [ExtensionDiskOffloadItem]?
     public var webShells: [ExtensionWebShellItem]?
     public var cloudHosts: [ExtensionCloudHostItem]?
+    public var codeIntelligence: [ExtensionCodeIntelligenceItem]?
     public var messaging: [ExtensionMessagingItem]?
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
-    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
+    public init(connectors: [ExtensionConnectorItem]? = nil, voice: [ExtensionNamedItem]? = nil, transcription: [ExtensionNamedItem]? = nil, speech: [ExtensionNamedItem]? = nil, computer: [ExtensionNamedItem]? = nil, browser: [ExtensionNamedItem]? = nil, iphone: [ExtensionNamedItem]? = nil, quota: [ExtensionQuotaItem]? = nil, usage: [ExtensionUsageItem]? = nil, providers: [ExtensionProviderItem]? = nil, modelChannels: [ExtensionModelChannelItem]? = nil, api: [ExtensionAPIItem]? = nil, assistant: [ExtensionAssistantItem]? = nil, mcpServers: [ExtensionMCPServerItem]? = nil, ui: [ExtensionUIItem]? = nil, trackKinds: [ExtensionTrackKindItem]? = nil, agentSources: [ExtensionAgentSourceItem]? = nil, channel: [ExtensionChannelItem]? = nil, events: [ExtensionEventsItem]? = nil, shortcuts: [ExtensionShortcutItem]? = nil, skills: [ExtensionSkillItem]? = nil, prompts: [ExtensionPromptItem]? = nil, themes: [ExtensionThemeItem]? = nil, looks: [ExtensionLookItem]? = nil, triageTemplates: [ExtensionTriageTemplateItem]? = nil, agentFilters: [ExtensionAgentFilterItem]? = nil, tunnels: [ExtensionTunnelItem]? = nil, routineFacts: [ExtensionRoutineFactsItem]? = nil, errorReports: [ExtensionErrorReportsItem]? = nil, authRelay: [ExtensionAuthRelayItem]? = nil, secretProviders: [ExtensionSecretProviderItem]? = nil, repositoryProviders: [ExtensionRepositoryProviderItem]? = nil, textLookup: [ExtensionTextLookupItem]? = nil, memorySources: [ExtensionMemorySourceItem]? = nil, diskOffload: [ExtensionDiskOffloadItem]? = nil, webShells: [ExtensionWebShellItem]? = nil, cloudHosts: [ExtensionCloudHostItem]? = nil, codeIntelligence: [ExtensionCodeIntelligenceItem]? = nil, messaging: [ExtensionMessagingItem]? = nil, additionalProperties: [String: JSONValue] = [:]) {
         self.connectors = connectors
         self.voice = voice
         self.transcription = transcription
@@ -1038,6 +1039,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.diskOffload = diskOffload
         self.webShells = webShells
         self.cloudHosts = cloudHosts
+        self.codeIntelligence = codeIntelligence
         self.messaging = messaging
         self.additionalProperties = additionalProperties
     }
@@ -1080,6 +1082,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         case diskOffload = "disk_offload"
         case webShells = "web_shells"
         case cloudHosts = "cloud_hosts"
+        case codeIntelligence = "code_intelligence"
         case messaging
     }
 
@@ -1122,13 +1125,14 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         self.diskOffload = ExtensionWireJSON.decode([ExtensionDiskOffloadItem].self, from: raw["disk_offload"])
         self.webShells = ExtensionWireJSON.decode([ExtensionWebShellItem].self, from: raw["web_shells"])
         self.cloudHosts = ExtensionWireJSON.decode([ExtensionCloudHostItem].self, from: raw["cloud_hosts"])
+        self.codeIntelligence = ExtensionWireJSON.decode([ExtensionCodeIntelligenceItem].self, from: raw["code_intelligence"])
         self.messaging = ExtensionWireJSON.decode([ExtensionMessagingItem].self, from: raw["messaging"])
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         additionalProperties = raw.filter { !known.contains($0.key) }
     }
 
     public func encode(to encoder: Encoder) throws {
-        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "messaging"]
+        let known: Set<String> = ["connectors", "voice", "transcription", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "cloud_hosts", "code_intelligence", "messaging"]
         var fields = additionalProperties.filter { !known.contains($0.key) }
         if let value = connectors { fields["connectors"] = try ExtensionWireJSON.encode(value) }
         if let value = voice { fields["voice"] = try ExtensionWireJSON.encode(value) }
@@ -1167,6 +1171,7 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
         if let value = diskOffload { fields["disk_offload"] = try ExtensionWireJSON.encode(value) }
         if let value = webShells { fields["web_shells"] = try ExtensionWireJSON.encode(value) }
         if let value = cloudHosts { fields["cloud_hosts"] = try ExtensionWireJSON.encode(value) }
+        if let value = codeIntelligence { fields["code_intelligence"] = try ExtensionWireJSON.encode(value) }
         if let value = messaging { fields["messaging"] = try ExtensionWireJSON.encode(value) }
         var container = encoder.singleValueContainer()
         try container.encode(fields)
@@ -1876,6 +1881,123 @@ public nonisolated struct ExtensionTextLookupItem: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? c.decodeIfPresent(ExtensionTextLookupContributionID.self, forKey: .id)) ?? ExtensionTextLookupContributionID("")
         self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+        self.languages = try? c.decodeIfPresent([String].self, forKey: .languages)
+    }
+}
+
+/// Identifies one code_intelligence provider within its extension.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionCodeIntelligenceContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A question a code_intelligence provider answers about a file the built-in file viewer shows: definition,
+/// implementation, references, hover, symbols (the file's outline). workspace_symbols and call_hierarchy are
+/// reserved: a manifest may name them, the manager does not ask for them yet.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionCodeIntelCapability: Codable, Hashable, Sendable {
+    case definition
+    case implementation
+    case references
+    case hover
+    case symbols
+    case workspaceSymbols
+    case callHierarchy
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionCodeIntelCapability] = [.definition, .implementation, .references, .hover, .symbols, .workspaceSymbols, .callHierarchy]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "definition": self = .definition
+        case "implementation": self = .implementation
+        case "references": self = .references
+        case "hover": self = .hover
+        case "symbols": self = .symbols
+        case "workspace_symbols": self = .workspaceSymbols
+        case "call_hierarchy": self = .callHierarchy
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .definition: "definition"
+        case .implementation: "implementation"
+        case .references: "references"
+        case .hover: "hover"
+        case .symbols: "symbols"
+        case .workspaceSymbols: "workspace_symbols"
+        case .callHierarchy: "call_hierarchy"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A provider of code intelligence for the built-in file viewer (docs/extensions/extensions.md "Code intelligence for
+/// the file viewer"): where a name is defined or implemented, where it is used, what it is, and a file's outline, on
+/// a computer's files. The manager asks the program (code_intel.status, code_intel.definition,
+/// code_intel.implementation, code_intel.references, code_intel.hover, code_intel.symbols;
+/// code_intelligence.schema.json). Needs the program to speak the protocol.
+public nonisolated struct ExtensionCodeIntelligenceItem: Codable, Hashable, Sendable {
+    public var id: ExtensionCodeIntelligenceContributionID
+    /// What the provider is called, in a few words.
+    public var name: String?
+    /// The questions it answers, each once.
+    public var capabilities: [ExtensionCodeIntelCapability]
+    /// The language ids it knows (go, typescript, python, rust…), as the Language Server Protocol names them. Omitted
+    /// says nothing.
+    public var languages: [String]?
+
+    public init(id: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), name: String? = nil, capabilities: [ExtensionCodeIntelCapability] = [], languages: [String]? = nil) {
+        self.id = id
+        self.name = name
+        self.capabilities = capabilities
+        self.languages = languages
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case capabilities
+        case languages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .id)) ?? ExtensionCodeIntelligenceContributionID("")
+        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+        self.capabilities = (try? c.decodeIfPresent([ExtensionCodeIntelCapability].self, forKey: .capabilities)) ?? []
         self.languages = try? c.decodeIfPresent([String].self, forKey: .languages)
     }
 }
@@ -15442,6 +15564,759 @@ public nonisolated struct ExtensionCloudError: Codable, Hashable, Sendable {
         self.safety = try? c.decodeIfPresent(ExtensionCloudSafety.self, forKey: .safety)
         self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
         self.machineId = try? c.decodeIfPresent(ExtensionCloudMachineID.self, forKey: .machineId)
+    }
+}
+
+/// A computer's id at the hub.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionCodeIntelMachineID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// What a symbol is, in the provider's own word (function, method, struct, class, interface, variable, constant,
+/// field…): a label to show and pick an icon by, not a closed set.
+/// It encodes as the bare string.
+public nonisolated struct ExtensionCodeIntelSymbolKind: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// Whether a language's server is there on the computer: ok, missing (its program is not installed: binary names it)
+/// or disabled (the user switched it off).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionCodeIntelLanguageStatus: Codable, Hashable, Sendable {
+    case ok
+    case missing
+    case disabled
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionCodeIntelLanguageStatus] = [.ok, .missing, .disabled]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "ok": self = .ok
+        case "missing": self = .missing
+        case "disabled": self = .disabled
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .ok: "ok"
+        case .missing: "missing"
+        case .disabled: "disabled"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// Why a provider did not answer, as its program returns it in the error's code: invalid (the question is malformed,
+/// or a file outside every repository came without repo), not_found (no such file), forbidden (the provider does not
+/// read this path: outside the repositories it was set up with, or a secret), unsupported (no language it knows has
+/// this file), stale (the file changed since the viewer read it: data is CodeIntelStaleData), machine_offline (the
+/// computer is not connected), unavailable (anything else that may pass).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionCodeIntelErrorCode: Codable, Hashable, Sendable {
+    case invalid
+    case notFound
+    case forbidden
+    case unsupported
+    case stale
+    case machineOffline
+    case unavailable
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionCodeIntelErrorCode] = [.invalid, .notFound, .forbidden, .unsupported, .stale, .machineOffline, .unavailable]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "invalid": self = .invalid
+        case "not_found": self = .notFound
+        case "forbidden": self = .forbidden
+        case "unsupported": self = .unsupported
+        case "stale": self = .stale
+        case "machine_offline": self = .machineOffline
+        case "unavailable": self = .unavailable
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .invalid: "invalid"
+        case .notFound: "not_found"
+        case .forbidden: "forbidden"
+        case .unsupported: "unsupported"
+        case .stale: "stale"
+        case .machineOffline: "machine_offline"
+        case .unavailable: "unavailable"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A stale error's data: the file's revision now, for the viewer to read it again.
+public nonisolated struct ExtensionCodeIntelStaleData: Codable, Hashable, Sendable {
+    public var revision: String
+
+    public init(revision: String = "") {
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.revision = (try? c.decodeIfPresent(String.self, forKey: .revision)) ?? ""
+    }
+}
+
+/// One language a provider knows on a computer, and whether its server is there.
+public nonisolated struct ExtensionCodeIntelLanguage: Codable, Hashable, Sendable {
+    public var lang: String
+    public var status: ExtensionCodeIntelLanguageStatus
+    /// The server program it runs, or would run once installed.
+    public var binary: String?
+
+    public init(lang: String = "", status: ExtensionCodeIntelLanguageStatus = .unknown(""), binary: String? = nil) {
+        self.lang = lang
+        self.status = status
+        self.binary = binary
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case lang
+        case status
+        case binary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.lang = (try? c.decodeIfPresent(String.self, forKey: .lang)) ?? ""
+        self.status = (try? c.decodeIfPresent(ExtensionCodeIntelLanguageStatus.self, forKey: .status)) ?? .unknown("")
+        self.binary = try? c.decodeIfPresent(String.self, forKey: .binary)
+    }
+}
+
+/// code_intel.status's parameters: whether the provider works on this computer.
+public nonisolated struct ExtensionCodeIntelStatusParams: Codable, Hashable, Sendable {
+    public var contribution: ExtensionCodeIntelligenceContributionID
+    public var machine: ExtensionCodeIntelMachineID
+    public var uiLang: String?
+
+    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), uiLang: String? = nil) {
+        self.contribution = contribution
+        self.machine = machine
+        self.uiLang = uiLang
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contribution
+        case machine
+        case uiLang = "ui_lang"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
+        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
+        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
+    }
+}
+
+/// code_intel.status's answer: available false says the provider does not work on this computer now; languages are
+/// the ones it knows there, roots the folders it reads.
+public nonisolated struct ExtensionCodeIntelStatusResult: Codable, Hashable, Sendable {
+    public var available: Bool
+    public var languages: [ExtensionCodeIntelLanguage]?
+    public var roots: [String]?
+
+    public init(available: Bool = false, languages: [ExtensionCodeIntelLanguage]? = nil, roots: [String]? = nil) {
+        self.available = available
+        self.languages = languages
+        self.roots = roots
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case languages
+        case roots
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
+        self.languages = try? c.decodeIfPresent([ExtensionCodeIntelLanguage].self, forKey: .languages)
+        self.roots = try? c.decodeIfPresent([String].self, forKey: .roots)
+    }
+}
+
+/// The parameters of code_intel.definition, implementation, references and hover: a place in a file. path is
+/// absolute; repo is the repository it belongs to when the provider cannot tell from path (a file of a toolchain
+/// reached by an earlier answer: send that answer's repo back); revision the viewer's FileContent.revision.
+public nonisolated struct ExtensionCodeIntelPositionParams: Codable, Hashable, Sendable {
+    public var contribution: ExtensionCodeIntelligenceContributionID
+    public var machine: ExtensionCodeIntelMachineID
+    public var path: String
+    public var repo: String?
+    public var line: Int
+    public var col: Int
+    public var revision: String?
+    public var uiLang: String?
+
+    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), path: String = "", repo: String? = nil, line: Int = 0, col: Int = 0, revision: String? = nil, uiLang: String? = nil) {
+        self.contribution = contribution
+        self.machine = machine
+        self.path = path
+        self.repo = repo
+        self.line = line
+        self.col = col
+        self.revision = revision
+        self.uiLang = uiLang
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contribution
+        case machine
+        case path
+        case repo
+        case line
+        case col
+        case revision
+        case uiLang = "ui_lang"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
+        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
+        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
+        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
+        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
+        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
+    }
+}
+
+/// code_intel.symbols's parameters: a whole file, with repo and revision as in CodeIntelPositionParams.
+public nonisolated struct ExtensionCodeIntelFileParams: Codable, Hashable, Sendable {
+    public var contribution: ExtensionCodeIntelligenceContributionID
+    public var machine: ExtensionCodeIntelMachineID
+    public var path: String
+    public var repo: String?
+    public var revision: String?
+    public var uiLang: String?
+
+    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), path: String = "", repo: String? = nil, revision: String? = nil, uiLang: String? = nil) {
+        self.contribution = contribution
+        self.machine = machine
+        self.path = path
+        self.repo = repo
+        self.revision = revision
+        self.uiLang = uiLang
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contribution
+        case machine
+        case path
+        case repo
+        case revision
+        case uiLang = "ui_lang"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
+        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
+        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
+        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
+    }
+}
+
+/// A place an answer points at: path absolute; repo the repository it is in (empty outside every repository, such as
+/// a toolchain's sources); rel the path within repo; preview the line's text, at most 300 characters.
+public nonisolated struct ExtensionCodeIntelLocation: Codable, Hashable, Sendable {
+    public var path: String
+    public var repo: String?
+    public var rel: String?
+    public var line: Int
+    public var col: Int
+    public var preview: String?
+
+    public init(path: String = "", repo: String? = nil, rel: String? = nil, line: Int = 0, col: Int = 0, preview: String? = nil) {
+        self.path = path
+        self.repo = repo
+        self.rel = rel
+        self.line = line
+        self.col = col
+        self.preview = preview
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case repo
+        case rel
+        case line
+        case col
+        case preview
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
+        self.rel = try? c.decodeIfPresent(String.self, forKey: .rel)
+        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
+        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
+        self.preview = try? c.decodeIfPresent(String.self, forKey: .preview)
+    }
+}
+
+/// The answer of code_intel.definition, implementation and references: at most 200 places; word the name asked about;
+/// no_server the language whose server is not installed (not an error: the viewer offers to install it); warming true
+/// when the language's server just started and may not know the answer yet (the viewer asks once more a moment
+/// later).
+public nonisolated struct ExtensionCodeIntelLocationsResult: Codable, Hashable, Sendable {
+    public var locations: [ExtensionCodeIntelLocation]
+    public var word: String?
+    public var noServer: String?
+    public var warming: Bool?
+
+    public init(locations: [ExtensionCodeIntelLocation] = [], word: String? = nil, noServer: String? = nil, warming: Bool? = nil) {
+        self.locations = locations
+        self.word = word
+        self.noServer = noServer
+        self.warming = warming
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case locations
+        case word
+        case noServer = "no_server"
+        case warming
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.locations = (try? c.decodeIfPresent([ExtensionCodeIntelLocation].self, forKey: .locations)) ?? []
+        self.word = try? c.decodeIfPresent(String.self, forKey: .word)
+        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
+        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
+    }
+}
+
+/// code_intel.hover's answer: text says what the name is (at most 16 000 characters), Markdown when markdown is true;
+/// word, no_server and warming as in CodeIntelLocationsResult. An empty text says nothing is known.
+public nonisolated struct ExtensionCodeIntelHoverResult: Codable, Hashable, Sendable {
+    public var text: String
+    public var markdown: Bool?
+    public var word: String?
+    public var noServer: String?
+    public var warming: Bool?
+
+    public init(text: String = "", markdown: Bool? = nil, word: String? = nil, noServer: String? = nil, warming: Bool? = nil) {
+        self.text = text
+        self.markdown = markdown
+        self.word = word
+        self.noServer = noServer
+        self.warming = warming
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case markdown
+        case word
+        case noServer = "no_server"
+        case warming
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self.markdown = try? c.decodeIfPresent(Bool.self, forKey: .markdown)
+        self.word = try? c.decodeIfPresent(String.self, forKey: .word)
+        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
+        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
+    }
+}
+
+/// One entry of a file's outline: depth 0 is top level, 1 inside it and so on; container the enclosing symbol's name.
+public nonisolated struct ExtensionCodeIntelSymbol: Codable, Hashable, Sendable {
+    public var name: String
+    public var kind: ExtensionCodeIntelSymbolKind
+    public var detail: String?
+    public var container: String?
+    public var line: Int
+    public var col: Int
+    public var depth: Int
+
+    public init(name: String = "", kind: ExtensionCodeIntelSymbolKind = ExtensionCodeIntelSymbolKind(""), detail: String? = nil, container: String? = nil, line: Int = 0, col: Int = 0, depth: Int = 0) {
+        self.name = name
+        self.kind = kind
+        self.detail = detail
+        self.container = container
+        self.line = line
+        self.col = col
+        self.depth = depth
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case kind
+        case detail
+        case container
+        case line
+        case col
+        case depth
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self.kind = (try? c.decodeIfPresent(ExtensionCodeIntelSymbolKind.self, forKey: .kind)) ?? ExtensionCodeIntelSymbolKind("")
+        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
+        self.container = try? c.decodeIfPresent(String.self, forKey: .container)
+        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
+        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
+        self.depth = (try? c.decodeIfPresent(Int.self, forKey: .depth)) ?? 0
+    }
+}
+
+/// code_intel.symbols's answer: at most 500 symbols in the file's order; no_server and warming as in
+/// CodeIntelLocationsResult.
+public nonisolated struct ExtensionCodeIntelSymbolsResult: Codable, Hashable, Sendable {
+    public var symbols: [ExtensionCodeIntelSymbol]
+    public var noServer: String?
+    public var warming: Bool?
+
+    public init(symbols: [ExtensionCodeIntelSymbol] = [], noServer: String? = nil, warming: Bool? = nil) {
+        self.symbols = symbols
+        self.noServer = noServer
+        self.warming = warming
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case symbols
+        case noServer = "no_server"
+        case warming
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.symbols = (try? c.decodeIfPresent([ExtensionCodeIntelSymbol].self, forKey: .symbols)) ?? []
+        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
+        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
+    }
+}
+
+/// Why GET /api/v1/machines/{mid}/code-intel/status answered available false: no_provider (no code_intelligence
+/// provider is on), not_on_machine (the provider's program does not run on this computer), offline (the computer is
+/// not connected), failed (the provider did not answer).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionCodeIntelUnavailableReason: Codable, Hashable, Sendable {
+    case noProvider
+    case notOnMachine
+    case offline
+    case failed
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionCodeIntelUnavailableReason] = [.noProvider, .notOnMachine, .offline, .failed]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "no_provider": self = .noProvider
+        case "not_on_machine": self = .notOnMachine
+        case "offline": self = .offline
+        case "failed": self = .failed
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .noProvider: "no_provider"
+        case .notOnMachine: "not_on_machine"
+        case .offline: "offline"
+        case .failed: "failed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// What GET /api/v1/machines/{mid}/code-intel/status answers, always with 200: whether the file viewer offers code
+/// intelligence for this computer's files, from which provider, what it answers (capabilities), the languages it
+/// knows there and the folders it reads. available false carries reason.
+public nonisolated struct ExtensionCodeIntelState: Codable, Hashable, Sendable {
+    public var available: Bool
+    public var reason: ExtensionCodeIntelUnavailableReason?
+    public var `extension`: String?
+    public var contribution: ExtensionCodeIntelligenceContributionID?
+    public var name: String?
+    public var capabilities: [ExtensionCodeIntelCapability]?
+    public var languages: [ExtensionCodeIntelLanguage]?
+    public var roots: [String]?
+
+    public init(available: Bool = false, reason: ExtensionCodeIntelUnavailableReason? = nil, `extension`: String? = nil, contribution: ExtensionCodeIntelligenceContributionID? = nil, name: String? = nil, capabilities: [ExtensionCodeIntelCapability]? = nil, languages: [ExtensionCodeIntelLanguage]? = nil, roots: [String]? = nil) {
+        self.available = available
+        self.reason = reason
+        self.extension = `extension`
+        self.contribution = contribution
+        self.name = name
+        self.capabilities = capabilities
+        self.languages = languages
+        self.roots = roots
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case reason
+        case `extension`
+        case contribution
+        case name
+        case capabilities
+        case languages
+        case roots
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
+        self.reason = try? c.decodeIfPresent(ExtensionCodeIntelUnavailableReason.self, forKey: .reason)
+        self.extension = try? c.decodeIfPresent(String.self, forKey: .`extension`)
+        self.contribution = try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)
+        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+        self.capabilities = try? c.decodeIfPresent([ExtensionCodeIntelCapability].self, forKey: .capabilities)
+        self.languages = try? c.decodeIfPresent([ExtensionCodeIntelLanguage].self, forKey: .languages)
+        self.roots = try? c.decodeIfPresent([String].self, forKey: .roots)
+    }
+}
+
+/// The body of POST /api/v1/machines/{mid}/code-intel/definition, implementation, references and hover: a place in a
+/// file, as in CodeIntelPositionParams.
+public nonisolated struct ExtensionCodeIntelQuery: Codable, Hashable, Sendable {
+    public var path: String
+    public var repo: String?
+    public var line: Int
+    public var col: Int
+    public var revision: String?
+
+    public init(path: String = "", repo: String? = nil, line: Int = 0, col: Int = 0, revision: String? = nil) {
+        self.path = path
+        self.repo = repo
+        self.line = line
+        self.col = col
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case repo
+        case line
+        case col
+        case revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
+        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
+        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
+        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
+    }
+}
+
+/// The body of POST /api/v1/machines/{mid}/code-intel/symbols: a whole file, as in CodeIntelFileParams.
+public nonisolated struct ExtensionCodeIntelFileQuery: Codable, Hashable, Sendable {
+    public var path: String
+    public var repo: String?
+    public var revision: String?
+
+    public init(path: String = "", repo: String? = nil, revision: String? = nil) {
+        self.path = path
+        self.repo = repo
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case repo
+        case revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
+        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
+    }
+}
+
+/// The code of a code-intel route's error: invalid (400), code_intel_unavailable (404: no provider is on or ready),
+/// code_intel_not_on_machine (404), code_intel_machine_offline (409), code_intel_forbidden (403: the provider does
+/// not read this path; the viewer quietly offers nothing), code_intel_not_found (404), code_intel_unsupported (422),
+/// code_intel_stale (409: revision is the file's now), code_intel_timeout (504), code_intel_failed (502).
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum ExtensionCodeIntelRouteErrorCode: Codable, Hashable, Sendable {
+    case invalid
+    case codeIntelUnavailable
+    case codeIntelNotOnMachine
+    case codeIntelMachineOffline
+    case codeIntelForbidden
+    case codeIntelNotFound
+    case codeIntelUnsupported
+    case codeIntelStale
+    case codeIntelTimeout
+    case codeIntelFailed
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [ExtensionCodeIntelRouteErrorCode] = [.invalid, .codeIntelUnavailable, .codeIntelNotOnMachine, .codeIntelMachineOffline, .codeIntelForbidden, .codeIntelNotFound, .codeIntelUnsupported, .codeIntelStale, .codeIntelTimeout, .codeIntelFailed]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "invalid": self = .invalid
+        case "code_intel_unavailable": self = .codeIntelUnavailable
+        case "code_intel_not_on_machine": self = .codeIntelNotOnMachine
+        case "code_intel_machine_offline": self = .codeIntelMachineOffline
+        case "code_intel_forbidden": self = .codeIntelForbidden
+        case "code_intel_not_found": self = .codeIntelNotFound
+        case "code_intel_unsupported": self = .codeIntelUnsupported
+        case "code_intel_stale": self = .codeIntelStale
+        case "code_intel_timeout": self = .codeIntelTimeout
+        case "code_intel_failed": self = .codeIntelFailed
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .invalid: "invalid"
+        case .codeIntelUnavailable: "code_intel_unavailable"
+        case .codeIntelNotOnMachine: "code_intel_not_on_machine"
+        case .codeIntelMachineOffline: "code_intel_machine_offline"
+        case .codeIntelForbidden: "code_intel_forbidden"
+        case .codeIntelNotFound: "code_intel_not_found"
+        case .codeIntelUnsupported: "code_intel_unsupported"
+        case .codeIntelStale: "code_intel_stale"
+        case .codeIntelTimeout: "code_intel_timeout"
+        case .codeIntelFailed: "code_intel_failed"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A code-intel route's error body: message is one line for people, code what the app acts on, revision the file's
+/// current revision with code_intel_stale.
+public nonisolated struct ExtensionCodeIntelError: Codable, Hashable, Sendable {
+    public var message: String
+    public var code: ExtensionCodeIntelRouteErrorCode
+    public var revision: String?
+
+    public init(message: String = "", code: ExtensionCodeIntelRouteErrorCode = .unknown(""), revision: String? = nil) {
+        self.message = message
+        self.code = code
+        self.revision = revision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case message
+        case code
+        case revision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? ""
+        self.code = (try? c.decodeIfPresent(ExtensionCodeIntelRouteErrorCode.self, forKey: .code)) ?? .unknown("")
+        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
     }
 }
 

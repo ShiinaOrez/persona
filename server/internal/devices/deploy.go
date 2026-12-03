@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -219,7 +221,7 @@ func (m *Machine) waitDeploy(ctx context.Context, run *deployRun) error {
 
 // beginDeployLocked starts one outcome wait for every caller that joins this deployment.
 func (m *Machine) beginDeployLocked(phase string) *deployRun {
-	m.deploying, m.deployErr, m.deployPhase = true, "", phase
+	m.deploying, m.deployErr, m.deployFailedInstance, m.deployPhase = true, "", "", phase
 	m.deploySource, m.deployVersion = "", ""
 	m.deployRun = &deployRun{done: make(chan struct{})}
 	return m.deployRun
@@ -298,6 +300,10 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		m.mu.Unlock()
 		return run, nil
 	}
+	var prevInstance proto.NodeInstanceID
+	if m.info.Instance.Valid() {
+		prevInstance = m.info.Instance.ID
+	}
 	run := m.beginDeployLocked("transferring")
 	m.mu.Unlock()
 	m.d.changed()
@@ -315,6 +321,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		m.endDeployLocked(err)
 		if err != nil {
 			m.deployErr = err.Error()
+			m.deployFailedInstance = prevInstance
 		}
 		m.mu.Unlock()
 		if err != nil {
@@ -322,7 +329,7 @@ func (m *Machine) startDeployOf(auto bool) (*deployRun, error) {
 		} else {
 			m.d.logf("[%s] deployed build %s", m.cfg.ID, target)
 		}
-		m.saveDeployOutcome(ctx, target, err)
+		m.saveDeployOutcome(ctx, target, prevInstance, err)
 		m.d.changed()
 	}()
 	return run, nil
@@ -379,9 +386,11 @@ const reloadLegacyResident = `if [ -d /proc ] && command -v systemctl >/dev/null
 	`elif command -v launchctl >/dev/null; then ` +
 	`for label in com.persona.node ` + compat.NodeLabel + `; do ` +
 	`job=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null) || continue; ` +
-	`exe=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*program = //p'); ` +
-	`[ "$exe" = "$b" ] || { [ "$exe" = "$d/` + compat.DaemonBinary + `" ] && [ "$b" = "$d/personad" ]; } || continue; ` +
-	`pid=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*pid = //p'); ` +
+	`exe=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*program = //p' | head -n 1); ` +
+	`[ -n "$exe" ] || continue; ` +
+	`exed=$(cd -P -- "$(dirname -- "$exe")" 2>/dev/null && pwd) && exep="$exed/${exe##*/}" || exep="$exe"; ` +
+	`[ "$exep" = "$b" ] || [ "$exe" = "$b" ] || { [ "$exep" = "$d/` + compat.DaemonBinary + `" ] && [ "$b" = "$d/personad" ]; } || { [ "$exe" = "$d/` + compat.DaemonBinary + `" ] && [ "$b" = "$d/personad" ]; } || continue; ` +
+	`pid=$(printf '%s\n' "$job" | sed -n 's/^[[:space:]]*pid = //p' | head -n 1); ` +
 	`case "$pid" in ''|*[!0-9]*) continue;; esac; ` +
 	`[ "$pid" -gt 1 ] || continue; ` +
 	`kill -HUP "$pid" 2>/dev/null || true; ` +
@@ -407,24 +416,56 @@ func anyShellQuote(s string) string {
 	return "'" + strings.NewReplacer(`'`, `'\''`, `\`, `'\\'`, `!`, `'\!'`).Replace(s) + "'"
 }
 
-// deploy installs bin, the build target, on the machine and waits for its node to come back running it.
+// deployBaseline captures the node connection and process identity observed before a deploy starts, so post-deploy
+// verification never succeeds on the pre-deploy connection or an unreplaced resident process.
+type deployBaseline struct {
+	peer        *rpc.Peer
+	connectedAt time.Time
+	instance    proto.NodeInstanceID
+	version     string
+}
+
+func (m *Machine) deployBaseline() deployBaseline {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var inst proto.NodeInstanceID
+	if m.info.Instance.Valid() {
+		inst = m.info.Instance.ID
+	}
+	return deployBaseline{
+		peer:        m.peer,
+		connectedAt: m.connectedAt,
+		instance:    inst,
+		version:     m.info.Version,
+	}
+}
+
+// deploy installs bin, the build target, on the machine and waits for its new node process to come back running it.
+// Transfer is bounded by inactivity (deployTransferIdle) rather than a short total deadline so slow links that keep
+// moving bytes are not cut off, and post-deploy verification keeps its own deployWait budget.
 func (m *Machine) deploy(ctx context.Context, bin, target string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute) // a slow link: about 8 MB gzipped
-	defer cancel()
+	base := m.deployBaseline()
 	m.mu.Lock()
 	via := m.via
 	m.mu.Unlock()
 	if via == "tailcat" { // no ssh to it now: the node takes the binary over tailcat itself
-		if err := m.deployTailcat(ctx, bin); err != nil {
+		uploadCtx, touch, stopUpload := newIdleContext(ctx, deployTransferIdle)
+		err := m.deployTailcat(uploadCtx, bin, touch)
+		timedOut := errors.Is(uploadCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		stopUpload()
+		if err != nil {
+			if timedOut {
+				err = context.DeadlineExceeded
+			}
 			return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": err.Error()}), err)
 		}
 		// The node exits about a second after answering: reconnecting before that would land on the old one.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(5 * time.Second):
+		case <-time.After(deployTailcatSettle):
 		}
-		return m.waitDeployed(ctx, target)
+		return m.waitDeployedFrom(ctx, target, base)
 	}
 	m.mu.Lock()
 	remote := remoteTarget(m.cfg, m.info, bin)
@@ -447,28 +488,43 @@ func (m *Machine) deploy(ctx context.Context, bin, target string) error {
 	// The guard keeps persona-node off a file that is not the device's own (a personad installed since the node said
 	// what it runs); the device's file takes either program.
 	guard := isPersonaNodeBuild(bin) && !update.IsDeviceFile(remote)
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host, deployScript(remote, guard))
+	uploadCtx, touch, stopUpload := newIdleContext(ctx, deployTransferIdle)
+	defer stopUpload()
+	cmd := exec.CommandContext(uploadCtx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host, deployScript(remote, guard))
 	pr, closePipe := gzipPipe(f)
 	defer closePipe()
-	cmd.Stdin = pr
+	cmd.Stdin = progressReader{r: pr, onProgress: touch}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == deployExitWrapper {
 			return i18n.Err("devices-deploy.wrapper", i18n.Args{"path": remote})
 		}
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
+		timedOut := errors.Is(uploadCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		if timedOut {
+			err = context.DeadlineExceeded
 		}
-		return i18n.Err("devices-deploy.install_failed", i18n.Args{"err": msg})
+		msg := strings.TrimSpace(string(out))
+		switch {
+		case msg == "":
+			msg = err.Error()
+		case timedOut && !strings.Contains(msg, err.Error()):
+			msg = msg + ": " + err.Error()
+		}
+		return explain(i18n.Err("devices-deploy.install_failed", i18n.Args{"err": msg}), err)
 	}
-	return m.waitDeployed(ctx, target)
+	stopUpload()
+	return m.waitDeployedFrom(ctx, target, base)
 }
 
-// deployWait bounds how long waitDeployed waits for the machine to come back (a variable for tests): the new node
+// deployWait bounds how long waitDeployed waits for the machine to come back (variables for tests): the new node
 // answers within a few seconds, a resident one waits for launchd's restart (ThrottleInterval 10 s), and over tailcat
-// the new node first brings its endpoint up again.
-var deployWait, deployPoll = 2 * time.Minute, 2 * time.Second
+// the new node first brings its endpoint up again. deployTransferIdle bounds upload stalls with no byte progress.
+var (
+	deployWait          = 2 * time.Minute
+	deployPoll          = 2 * time.Second
+	deployTransferIdle  = 2 * time.Minute
+	deployTailcatSettle = 5 * time.Second
+)
 
 // waitText is how long a wait was, in the owner's words.
 func waitText(l i18n.Lang, d time.Duration) string {
@@ -478,9 +534,46 @@ func waitText(l i18n.Lang, d time.Duration) string {
 	return i18n.T(l, "devices-deploy.seconds", i18n.Args{"count": int(d.Round(time.Second) / time.Second)})
 }
 
-// waitDeployed reconnects and waits for the machine to come back on the hub's build.
+// deployedReady reports whether a post-deploy connection proves a new process is up and running target.
+func deployedReady(target string, base deployBaseline, online bool, peer *rpc.Peer, connectedAt time.Time, info proto.NodeInfo) bool {
+	if !online || target == "" || info.Version == "" || info.Version != target {
+		return false
+	}
+	if base.peer != nil && (peer == nil || peer == base.peer) {
+		return false
+	}
+	if base.peer == nil && !base.connectedAt.IsZero() && !connectedAt.After(base.connectedAt) {
+		return false
+	}
+	if base.instance != "" {
+		if info.Instance.Valid() {
+			return info.Instance.ID != base.instance
+		}
+		// The pre-deploy node reported node_instance_v1; accept a replacement without Instance only when
+		// downgrading to an older build that does not announce node_instance_v1 and changed version.
+		return !nodeHas(info, nodeproto.NodeInstance) && info.Version != base.version
+	}
+	if base.version != "" && info.Version == base.version && !info.Instance.Valid() {
+		// Pre-deploy node had no node_instance_v1 and version did not change: a fresh SSH/tailcat
+		// connection alone could still be attached to the unreplaced resident process.
+		return false
+	}
+	return true
+}
+
+// waitDeployed reconnects and waits for a new node process to come back running target.
 func (m *Machine) waitDeployed(ctx context.Context, target string) error {
+	return m.waitDeployedFrom(ctx, target, m.deployBaseline())
+}
+
+func (m *Machine) waitDeployedFrom(ctx context.Context, target string, base deployBaseline) error {
 	start := time.Now()
+	m.mu.Lock()
+	alreadyReplaced := (base.peer != nil || !base.connectedAt.IsZero()) && deployedReady(target, base, m.online, m.peer, m.connectedAt, m.info)
+	m.mu.Unlock()
+	if alreadyReplaced {
+		return nil
+	}
 	m.reconnect()
 	deadline := start.Add(deployWait)
 	for time.Now().Before(deadline) {
@@ -490,19 +583,19 @@ func (m *Machine) waitDeployed(ctx context.Context, target string) error {
 		case <-time.After(deployPoll):
 		}
 		m.mu.Lock()
-		online, version := m.online, m.info.Version
+		ready := deployedReady(target, base, m.online, m.peer, m.connectedAt, m.info)
 		m.mu.Unlock()
-		if online && !buildDiffers(target, version) {
+		if ready {
 			return nil
 		}
 	}
 	m.mu.Lock()
-	online, version, why := m.online, m.info.Version, m.err
+	online, peer, connectedAt, info, why := m.online, m.peer, m.connectedAt, m.info, m.err
 	if m.dialErrAt.Before(start) {
 		why = "" // how the old connection ended (our own reconnect), not why the new node is not reached
 	}
 	m.mu.Unlock()
-	if online && !buildDiffers(target, version) {
+	if deployedReady(target, base, online, peer, connectedAt, info) {
 		return nil // came back just now
 	}
 	if !online {
@@ -514,7 +607,10 @@ func (m *Machine) waitDeployed(ctx context.Context, target string) error {
 		}
 		return i18n.Err("devices-deploy.not_back", i18n.Args{"wait": waitText(l, deployWait)})
 	}
-	return i18n.Err("devices-deploy.still_old", i18n.Args{"version": version})
+	if target != "" && info.Version == target {
+		return i18n.Err("devices-deploy.not_restarted", i18n.Args{"version": info.Version})
+	}
+	return i18n.Err("devices-deploy.still_old", i18n.Args{"version": cmp.Or(info.Version, "unknown")})
 }
 
 // updateNodes redeploys each connected machine whose node is not the hub's build, one at a time, and queues the
@@ -548,7 +644,7 @@ func (d *Devices) updateNodes(ctx context.Context) {
 			d.logf("update: [%s] %v", m.cfg.ID, err)
 			continue
 		}
-		for i := 0; i < 500; i++ { // deploy gives up after 15 minutes
+		for i := 0; i < 500; i++ { // cap fleet serialization per machine so one slow update does not block the rest
 			m.mu.Lock()
 			busy := m.deploying
 			m.mu.Unlock()
@@ -621,21 +717,26 @@ func (m *Machine) updateOnConnect(ctx context.Context) {
 	} else if err != nil {
 		m.d.logf("[%s] update: %v", m.cfg.ID, err)
 		// the reason stays on the machine's card, as a failed Redeploy's does
+		var prevInstance proto.NodeInstanceID
+		if info.Instance.Valid() {
+			prevInstance = info.Instance.ID
+		}
 		m.mu.Lock()
 		m.deployErr = err.Error()
+		m.deployFailedInstance = prevInstance
 		m.mu.Unlock()
 		m.d.changed()
-		m.saveDeployOutcome(ctx, version, err)
+		m.saveDeployOutcome(ctx, version, prevInstance, err)
 	}
 }
 
 // saveDeployOutcome keeps what came of a deploy over ssh or tailcat (the update protocol saves its own,
 // deploy_rpc.go), so updateOnConnect does not send a machine the same build again on every reconnect.
-func (m *Machine) saveDeployOutcome(ctx context.Context, target string, err error) {
+func (m *Machine) saveDeployOutcome(ctx context.Context, target string, prevInstance proto.NodeInstanceID, err error) {
 	if target == "" {
 		return
 	}
-	record := nodeDeployRecord{Target: target, State: "succeeded", At: time.Now().UTC()}
+	record := nodeDeployRecord{Target: target, State: "succeeded", At: time.Now().UTC(), PreviousInstance: prevInstance}
 	m.mu.Lock()
 	if m.deployVersion == target {
 		record.Source = m.deploySource

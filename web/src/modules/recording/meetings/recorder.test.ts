@@ -3,7 +3,35 @@
 // shown, a reconnect sending again what the hub lacks, and the end told on the socket and in a complete upload. A hub
 // that would not transcribe it fails the start.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { KeptChunk, KeptMeeting, KeptSound } from "./kept-sound";
 import type { MeetingAudio } from "./recorder-audio";
+
+function memoryKept() {
+  const chunks = new Map<string, KeptChunk[]>();
+  const rows = new Map<string, KeptMeeting>();
+  const kept: KeptSound = {
+    save: async (m) => void rows.set(m.id, m),
+    add: async (id, c) => void chunks.set(id, [...(chunks.get(id) ?? []).filter((x) => x.at !== c.at), c].sort((a, b) => a.at - b.at)),
+    read: async (id, from = -Infinity, to = Infinity) => (chunks.get(id) ?? []).filter((c) => c.at >= from && c.at < to),
+    bounds: async (id) => {
+      const all = chunks.get(id) ?? [];
+      return all.length ? { first: all[0].at, end: all.at(-1)!.at + all.at(-1)!.pcm.length / 16_000, count: all.length } : null;
+    },
+    drop: async (id, before) => void chunks.set(id, (chunks.get(id) ?? []).filter((c) => c.at > before - 1)),
+    remove: async (id, from, to) => void chunks.set(id, (chunks.get(id) ?? []).filter((c) => c.at < from || c.at >= to)),
+    forget: async (id) => {
+      chunks.delete(id);
+      rows.delete(id);
+    },
+    meetings: async () => [...rows.values()],
+  };
+  return { kept, chunks, rows, seconds: (id: string) => (chunks.get(id) ?? []).map((c) => c.at) };
+}
+
+/** Lets the kept writes and sends settle. */
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
 
 type Sock = { binaryType: string; readyState: number; onopen: ((e: unknown) => void) | null; onmessage: ((e: { data: unknown }) => void) | null; onclose: ((e: unknown) => void) | null; sent: (string | ArrayBuffer)[]; url: string; send(d: string | ArrayBuffer): void; close(): void };
 
@@ -12,6 +40,8 @@ function harness(transcription = "hub") {
   const uploads: Record<string, unknown>[] = [];
   const timers: { f: () => void; ms: number }[] = [];
   let frame: ((pcm: Int16Array, level: number) => void) | null = null;
+  const store = memoryKept();
+  const log: string[] = [];
   const audio: MeetingAudio = { shared: false, start: async (f) => void (frame = f), pause: vi.fn(), onShareEnded: () => {}, close: vi.fn() };
   const deps = {
     openAudio: vi.fn(async () => audio),
@@ -21,10 +51,17 @@ function harness(transcription = "hub") {
       sockets.push(s);
       return s;
     },
-    upload: vi.fn(async (_id: string, body: Record<string, unknown>) => {
+    upload: vi.fn(async (_id: string, body: Record<string, unknown>, _opts?: { keepalive?: boolean }) => {
       uploads.push(body);
+      log.push(`upload${body.complete ? " complete" : ""}`);
       return { transcription };
     }),
+    kept: store.kept,
+    uploadAudio: vi.fn(async (_id: string, at: number, pcm: Int16Array) => {
+      log.push(`audio ${at}+${pcm.length / 16_000}`);
+      return { gaps: [] as [number, number][] };
+    }),
+    locks: null,
     now: () => 1_764_000_000_000,
     uuid: () => "0d3c2b1a-0000-4000-8000-000000000001",
     setTimer: (f: () => void, ms: number) => timers.push({ f, ms }),
@@ -32,13 +69,41 @@ function harness(transcription = "hub") {
   };
   const speak = (seconds: number) => frame?.(new Int16Array(16_000 * seconds), 0.4);
   const say = (s: Sock, m: Record<string, unknown>) => s.onmessage?.({ data: JSON.stringify(m) });
-  return { deps, sockets, uploads, timers, audio, speak, say };
+  return { deps, sockets, uploads, timers, audio, speak, say, store, log };
 }
 
 beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a meeting recorded in this browser", () => {
+  it("tells the desktop app's tray once it records, paused or not, and nothing while it starts or once it ends (#21379)", async () => {
+    const sent: { recording?: { name: string; paused: boolean } }[] = [];
+    let pick: ((action: string) => void) | null = null;
+    vi.stubGlobal("window", {
+      personaDesktop: { setLive: (l: (typeof sent)[number]) => void sent.push(l), onLiveAction: (cb: (action: string) => void) => { pick = cb; return () => {}; } },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    const starting = r.startRecording("mic", "产品周会");
+    expect(r.recording()?.phase).toBe("starting");
+    expect(sent.some((l) => l.recording)).toBe(false); // its Stop would do nothing yet
+    await starting;
+    expect(sent.at(-1)?.recording).toEqual({ name: "产品周会", paused: false });
+    r.pauseRecording(true);
+    expect(sent.at(-1)?.recording).toEqual({ name: "产品周会", paused: true });
+    r.pauseRecording(false);
+    // the island's Pause and Resume (#21418) act on it
+    pick!("pause-recording");
+    expect(r.recording()?.phase).toBe("paused");
+    pick!("resume-recording");
+    expect(r.recording()?.phase).toBe("recording");
+    void r.stopRecording();
+    expect(sent.at(-1)?.recording).toBeUndefined();
+  });
+
   it("is created as a computer's hub-mode meeting and sends its sound once the hub is ready", async () => {
     const h = harness();
     const r = await import("./recorder");
@@ -149,6 +214,140 @@ describe("a meeting recorded in this browser", () => {
     const frames = s.sent.filter((d) => typeof d !== "string") as ArrayBuffer[];
     expect(frames.map((f) => f.byteLength)).toEqual([1600, 3200]); // 0.15 → 0.2, then 0.2 → 0.3
     expect(s.sent.some((d) => typeof d === "string" && d.includes("seek"))).toBe(false);
+  });
+
+  it("keeps every second on this computer until the hub's ack passes it", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "Weekly sync");
+    const id = r.recording()!.id;
+    h.say(h.sockets[0], { type: "ready", from: 0, gaps: [], next: 0 });
+    h.speak(3.5);
+    await settle();
+    expect(h.store.seconds(id)).toEqual([0, 1, 2]); // the half second goes in once whole, or at the end
+    expect(h.store.rows.get(id)).toMatchObject({ title: "Weekly sync", ended: false });
+    h.say(h.sockets[0], { type: "ack", at: 2.2 });
+    await settle();
+    expect(h.store.seconds(id)).toEqual([2]);
+  });
+
+  it("after a long outage sends the stretch skipped from what is kept, and drops nothing past it until then", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "");
+    const id = r.recording()!.id;
+    h.say(h.sockets[0], { type: "ready", from: 0, gaps: [], next: 0 });
+    h.speak(1);
+    h.sockets[0].onclose?.({});
+    h.speak(70);
+    h.timers.find((t) => t.ms === 1_000)!.f();
+    const second = h.sockets[1];
+    second.onopen?.({});
+    h.say(second, { type: "ready", from: 1, gaps: [], next: 0 }); // the minute kept in memory runs from 11
+    h.say(second, { type: "ack", at: 71 });
+    await settle();
+    expect(h.log.filter((l) => l.startsWith("audio"))).toEqual(["audio 1+10"]);
+    h.say(second, { type: "ack", at: 71 });
+    await settle();
+    expect(h.store.seconds(id)).toEqual([]);
+  });
+
+  it("sends the hub's own gaps from what is kept", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "");
+    h.speak(5);
+    await settle();
+    h.say(h.sockets[0], { type: "ready", from: 5, gaps: [[1, 2.5]], next: 0 });
+    await settle();
+    expect(h.log.filter((l) => l.startsWith("audio"))).toEqual(["audio 1+1.5"]);
+  });
+
+  it("ends: what is kept goes up before the complete upload, and is forgotten", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "");
+    const id = r.recording()!.id;
+    h.say(h.sockets[0], { type: "ready", from: 0, gaps: [], next: 0 });
+    h.speak(2.5);
+    await r.stopRecording();
+    expect(h.log.slice(-2)).toEqual(["audio 0+2.5", "upload complete"]);
+    expect(h.store.rows.size).toBe(0);
+    expect(h.store.seconds(id)).toEqual([]);
+    expect(r.finishingMeetings()).toEqual([]);
+  });
+
+  it("ends with the hub out of reach: kept, said to be waiting, and finished once it answers", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "Weekly sync");
+    const id = r.recording()!.id;
+    h.speak(2);
+    h.deps.uploadAudio.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await r.stopRecording();
+    expect(r.recording()?.phase).toBe("ended");
+    expect(h.store.rows.get(id)).toMatchObject({ ended: true, seconds: 2 });
+    expect(r.finishingMeetings()).toEqual([{ id, title: "Weekly sync", state: "waiting", seconds: 0 }]);
+    await r.finishKeptMeetings();
+    expect(r.finishingMeetings()).toEqual([{ id, title: "Weekly sync", state: "sent", seconds: 0 }]);
+    expect(h.store.rows.size).toBe(0);
+    r.dismissFinishing(id);
+    expect(r.finishingMeetings()).toEqual([]);
+  });
+
+  it("a tab closing with the hub holding all of it ends the meeting now and keeps nothing", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "");
+    const id = r.recording()!.id;
+    const s = h.sockets[0];
+    h.say(s, { type: "ready", from: 0, gaps: [], next: 0 });
+    h.speak(2);
+    await settle();
+    r.leaveRecording();
+    await settle();
+    expect(JSON.parse(s.sent.at(-1) as string)).toEqual({ type: "end", at: 2 });
+    expect(h.deps.upload.mock.calls.at(-1)?.[2]).toEqual({ keepalive: true });
+    expect(h.uploads.at(-1)).toMatchObject({ complete: true });
+    expect(h.store.rows.size).toBe(0);
+    expect(h.store.seconds(id)).toEqual([]);
+  });
+
+  it("a tab closing while the link is down leaves the meeting uncompleted, kept for later", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    await r.startRecording("mic", "");
+    const id = r.recording()!.id;
+    h.say(h.sockets[0], { type: "ready", from: 0, gaps: [], next: 0 });
+    h.sockets[0].onclose?.({});
+    h.speak(2.5);
+    r.leaveRecording();
+    await settle();
+    expect(h.uploads.some((u) => u.complete)).toBe(false);
+    expect(h.store.rows.get(id)).toMatchObject({ ended: true });
+    expect(h.store.seconds(id)).toEqual([0, 1, 2]);
+  });
+
+  it("finishes a meeting a closed tab cut off, not one another tab may still be recording", async () => {
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    const now = h.deps.now();
+    const row = (id: string, savedAt: number): KeptMeeting => ({ id, title: id, source: "mic", startedAt: "2026-12-02T10:00:00.000Z", seconds: 1, bookmarks: [], language: "en", ended: false, savedAt });
+    await h.store.kept.save(row("cut-off", now - 20 * 60_000));
+    await h.store.kept.add("cut-off", { at: 0, pcm: new Int16Array(16_000) });
+    await h.store.kept.save(row("other-tab", now - 60_000));
+    await r.finishKeptMeetings();
+    expect(r.finishingMeetings().map((f) => [f.id, f.state])).toEqual([["cut-off", "sent"]]);
+    expect([...h.store.rows.keys()]).toEqual(["other-tab"]);
+    expect(h.uploads.at(-1)).toMatchObject({ complete: true, title: "cut-off" });
   });
 
   it("ends: the socket's end at the recording's second, then a complete upload", async () => {

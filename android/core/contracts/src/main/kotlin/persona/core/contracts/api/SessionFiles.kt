@@ -1,7 +1,13 @@
 package persona.core.contracts.api
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.io.File
+import java.io.OutputStream
 
 /** Access to the machine hosting a session: reads and file changes where the hub offers them. */
 interface SessionFiles {
@@ -27,8 +33,55 @@ interface SessionFiles {
      * A file's whole bytes (file/download, not capped at the 2 MB of [file]) written to [into]; the byte count.
      * Transports that can't stream say so with [UnsupportedOperationException].
      */
-    suspend fun download(machineId: String, cwd: String, path: String, into: java.io.File): Long =
+    suspend fun download(machineId: String, cwd: String, path: String, into: File): Long =
         throw UnsupportedOperationException("download")
+
+    /**
+     * [download] with [onProgress] (`downloaded` bytes written so far, `total` bytes from `Content-Length` or `-1` when
+     * unknown). Transports that only implement the four-argument [download] fall back to it and report at the end.
+     */
+    suspend fun download(
+        machineId: String,
+        cwd: String,
+        path: String,
+        into: File,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ): Long = download(machineId, cwd, path, into).also { onProgress(it, it) }
+
+    /**
+     * Streams a file's whole bytes (`file/download`) directly into [into] without buffering the file in memory,
+     * reporting `(downloaded, total)` as chunks arrive (`total` is `-1` when the response carries no length).
+     */
+    suspend fun download(
+        machineId: String,
+        cwd: String,
+        path: String,
+        into: OutputStream,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): Long = withContext(Dispatchers.IO) {
+        val temp = File.createTempFile("persona-download-", ".part")
+        try {
+            val total = download(machineId, cwd, path, temp)
+            temp.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var written = 0L
+                onProgress(0L, total)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    currentCoroutineContext().ensureActive()
+                    into.write(buffer, 0, read)
+                    written += read
+                    onProgress(written, total)
+                }
+                into.flush()
+                written
+            }
+        } finally {
+            val _ = temp.delete()
+        }
+    }
     /** The authenticated file stream's bounded text suffix for a background command's live output. */
     suspend fun readLogTail(machineId: String, cwd: String, path: String, manager: String?): SessionLogTail =
         throw UnsupportedOperationException("log tail")

@@ -185,6 +185,11 @@ func (c *Connector) tokenNow(ctx context.Context, refused string) (string, uint6
 		default:
 			var err error
 			if fresh, err = fetch(ctx, c.cfg.Host()); err != nil {
+				if tok != "" && tok == refused && errors.Is(err, ErrOffline) {
+					// The host cannot refresh an explicitly rejected credential.
+					// Keep both facts for callers that need to distinguish them.
+					err = errors.Join(err, errUnauthorized)
+				}
 				return "", cred, err
 			}
 		}

@@ -67,6 +67,7 @@ type TodoPort interface {
 // InboxPort reads open follow-up Inbox signals for the model-only briefing sections.
 type InboxPort interface {
 	FollowingSignals(ctx context.Context) []BriefInboxSignal
+	SourceSyncFacts(ctx context.Context, now time.Time, lang string) []string
 }
 
 // LaterPort reads deferred questions and marks a question handled when its button is pressed.
@@ -518,6 +519,7 @@ type BriefDeferredSupervision struct {
 // BriefSnapshot is what one run of a routine with facts on says, as it was when the run started.
 type BriefSnapshot struct {
 	DeferredSupervision []BriefDeferredSupervision
+	SourceSync          []string
 
 	Contributions     []RoutineContribution
 	At                time.Time

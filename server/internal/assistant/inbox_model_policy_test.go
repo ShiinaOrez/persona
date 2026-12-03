@@ -541,3 +541,48 @@ func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 		t.Fatalf("confirmTodo todo=%+v present=%v", todo, ok)
 	}
 }
+
+// Even when Antigravity auto-allows Persona MCP calls at the ACP permission layer, every call from an attested
+// origin:inbox agy session still passes through server-side inbox_policy.go: read-only + inbox_suggest succeed,
+// while outbound writes and delegations remain hard-refused.
+func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
+	h, lark, it := handledHub(t)
+	const agySid = "agy-22222222-2222-2222-2222-222222222222"
+	h.inbox.mu.Lock()
+	it.Agent.SessionID = agySid
+	h.inbox.mu.Unlock()
+	ext := &policyExtensions{read: map[string]bool{
+		"lark_messages": true,
+		"message_send":  false,
+		"mail_send":     false,
+	}}
+	h.SetExtensions(ext)
+	h.originSet(t.Context(), "server", agySid, OriginInbox, it.ID, "")
+
+	// Read-only connector/assistant tools + inbox_suggest are allowed for attested origin:inbox agy sessions.
+	if res := h.mcpCallWithOrigin(t.Context(), "server", agySid, "lark_messages", json.RawMessage(`{"chat_id":"c1"}`), true, OriginInbox); res.IsError || toolText(res) != "read lark_messages" {
+		t.Fatalf("agy inbox read-only lark_messages refused: %+v", res)
+	}
+	for _, readTool := range []string{"kb_get", "todo_get", "inbox_suggest", "inbox_draft"} {
+		if _, refused := h.inboxModelRefusal(t.Context(), "server", agySid, OriginInbox, readTool); refused {
+			t.Fatalf("agy inbox refused allowed tool %s", readTool)
+		}
+	}
+	turn := inboxTestProcessingTurn(h, agySid)
+	args := fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Drafted via agy","recap":"Ready for owner"}`, turn)
+	if res := h.mcpCallWithOrigin(t.Context(), "server", agySid, "inbox_suggest", json.RawMessage(args), true, OriginInbox); res.IsError {
+		t.Fatalf("agy inbox inbox_suggest refused: %+v", res)
+	}
+	if len(lark.got) != 0 {
+		t.Fatalf("inbox_suggest unexpectedly sent outbound reply: %v", lark.got)
+	}
+
+	// Outbound writes and delegations MUST still be hard-refused by inbox_policy.go.
+	for _, denied := range []string{"message_send", "mail_send", "agent_send", "agent_start", "conversation_send", "task_plan", "notify_user"} {
+		res := h.mcpCallWithOrigin(t.Context(), "server", agySid, denied, json.RawMessage(`{}`), true, OriginInbox)
+		requireInboxRefusal(t, res, denied)
+	}
+	if len(ext.calls) != 1 || ext.calls[0] != "lark_messages" {
+		t.Fatalf("unexpected extension calls executed: %v", ext.calls)
+	}
+}

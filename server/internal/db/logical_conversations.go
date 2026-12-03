@@ -39,6 +39,9 @@ type LogicalConversation struct {
 	History           string                    `json:"history"`
 	ProjectionVersion int64                     `json:"projection_version"`
 	Revision          int64                     `json:"revision"`
+	ClearFloorOrdinal int                       `json:"-"`
+	ClearFloorSeq     *int                      `json:"clear_floor_seq,omitempty"`
+	ClearFloorAt      *time.Time                `json:"-"`
 	Deleted           bool                      `json:"deleted"`
 	Segments          []conversationlog.Segment `json:"segments"`
 	// Routes are the runtime and channel of each segment that has them, by segment ID: with the segment's model and
@@ -71,13 +74,24 @@ type conversationQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
+// Clear boundaries are the accepted clear operations' target segments. Both the permanent receipt and the
+// segment change commit in ActivateConversationSegment. Segment offsets alone cannot distinguish an empty clear.
+const logicalClearFloorJoin = `LEFT JOIN LATERAL (
+	SELECT segment.ordinal,segment.seq_offset,op.updated_at
+	FROM conversation_switches op JOIN conversation_segments segment ON segment.id=op.target_segment
+	WHERE op.logical_machine=c.machine_id AND op.logical_session=c.session_id AND op.phase='accepted'
+	 AND jsonb_typeof(convert_from(op.request,'UTF8')::jsonb->'direction_clear')='object'
+	ORDER BY op.expected_epoch DESC LIMIT 1
+) clear_floor ON true`
+
 // A physical alias is resolved only inside the manager. It grants no caller authority.
 func readLogicalConversation(ctx context.Context, q conversationQuerier, machine, session string) (*LogicalConversation, error) {
 	c := &LogicalConversation{}
-	err := q.QueryRow(ctx, `SELECT c.machine_id,c.session_id,c.epoch,c.history,c.projection_version,c.revision,c.deleted_at IS NOT NULL
-	 FROM logical_conversations c WHERE (c.machine_id=$1 AND c.session_id=$2) OR EXISTS
+	err := q.QueryRow(ctx, `SELECT c.machine_id,c.session_id,c.epoch,c.history,c.projection_version,c.revision,c.deleted_at IS NOT NULL,
+	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at
+	 FROM logical_conversations c `+logicalClearFloorJoin+` WHERE (c.machine_id=$1 AND c.session_id=$2) OR EXISTS
 	 (SELECT 1 FROM conversation_segments s WHERE s.logical_machine=c.machine_id AND s.logical_session=c.session_id AND s.machine_id=$1 AND s.session_id=$2)`, machine, session).
-		Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted)
+		Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -157,8 +171,9 @@ func (d *DB) LogicalConversations(ctx context.Context) ([]LogicalConversation, e
 
 // readLogicalConversations is LogicalConversations inside its snapshot.
 func readLogicalConversations(ctx context.Context, q conversationQuerier) ([]LogicalConversation, error) {
-	rows, err := q.Query(ctx, `SELECT machine_id,session_id,epoch,history,projection_version,revision,deleted_at IS NOT NULL
-	 FROM logical_conversations WHERE deleted_at IS NULL ORDER BY machine_id,session_id`)
+	rows, err := q.Query(ctx, `SELECT c.machine_id,c.session_id,c.epoch,c.history,c.projection_version,c.revision,c.deleted_at IS NOT NULL,
+	 coalesce(clear_floor.ordinal,0),clear_floor.seq_offset,clear_floor.updated_at
+	 FROM logical_conversations c `+logicalClearFloorJoin+` WHERE c.deleted_at IS NULL ORDER BY c.machine_id,c.session_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +181,7 @@ func readLogicalConversations(ctx context.Context, q conversationQuerier) ([]Log
 	index := map[[2]string]int{}
 	for rows.Next() {
 		var c LogicalConversation
-		if err = rows.Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted); err != nil {
+		if err = rows.Scan(&c.MachineID, &c.SessionID, &c.Epoch, &c.History, &c.ProjectionVersion, &c.Revision, &c.Deleted, &c.ClearFloorOrdinal, &c.ClearFloorSeq, &c.ClearFloorAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -409,6 +424,15 @@ func (d *DB) PrepareConversationSegment(ctx context.Context, machine, session, o
 }
 
 func (d *DB) ActivateConversationSegment(ctx context.Context, machine, session, operation string, expected int64) error {
+	return d.activateConversationSegment(ctx, machine, session, operation, expected, nil)
+}
+
+// ActivateClearedConversationSegment keeps the final source end and the clear receipt in the activation transaction.
+func (d *DB) ActivateClearedConversationSegment(ctx context.Context, machine, session, operation string, expected int64, frozen int) error {
+	return d.activateConversationSegment(ctx, machine, session, operation, expected, &frozen)
+}
+
+func (d *DB) activateConversationSegment(ctx context.Context, machine, session, operation string, expected int64, frozen *int) error {
 	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
 		var epoch int64
 		if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL FOR UPDATE NOWAIT`, machine, session).Scan(&epoch); err != nil {
@@ -422,7 +446,10 @@ func (d *DB) ActivateConversationSegment(ctx context.Context, machine, session, 
 		}
 		var source, target, phase string
 		var opEpoch int64
-		if err := tx.QueryRow(ctx, `SELECT source_segment,target_segment,phase,expected_epoch FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch); err != nil {
+		var clear bool
+		if err := tx.QueryRow(ctx, `SELECT source_segment,target_segment,phase,expected_epoch,
+		 coalesce(jsonb_typeof(convert_from(request,'UTF8')::jsonb->'direction_clear')='object',false)
+		 FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&source, &target, &phase, &opEpoch, &clear); err != nil {
 			return err
 		}
 		if phase != "prepared" || opEpoch != expected {
@@ -430,6 +457,24 @@ func (d *DB) ActivateConversationSegment(ctx context.Context, machine, session, 
 		}
 		if err := requireNoUnresolvedConversationInput(ctx, tx, machine, session); err != nil {
 			return err
+		}
+		if frozen != nil {
+			if !clear {
+				return ErrConversationEpoch
+			}
+			var offset, preparedEnd int
+			if err := tx.QueryRow(ctx, `SELECT seq_offset,frozen_end FROM conversation_segments WHERE id=$1 AND state='active'`, source).Scan(&offset, &preparedEnd); err != nil {
+				return err
+			}
+			if *frozen < preparedEnd || offset >= conversationlog.MaxLogicalSeq-*frozen {
+				return conversationlog.ErrSequenceOverflow
+			}
+			if _, err := tx.Exec(ctx, `UPDATE conversation_segments SET frozen_end=$2 WHERE id=$1`, source, *frozen); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE conversation_segments SET seq_offset=$2 WHERE id=$1 AND state='prepared'`, target, offset+*frozen); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE conversation_segments SET state='retired' WHERE id=$1 AND state='active'`, source); err != nil {
 			return err
@@ -441,7 +486,10 @@ func (d *DB) ActivateConversationSegment(ctx context.Context, machine, session, 
 		if tag.RowsAffected() != 1 {
 			return ErrConversationEpoch
 		}
-		tag, err = tx.Exec(ctx, `UPDATE logical_conversations SET epoch=epoch+1,revision=revision+1 WHERE machine_id=$1 AND session_id=$2 AND epoch=$3 AND deleted_at IS NULL`, machine, session, expected)
+		tag, err = tx.Exec(ctx, `UPDATE logical_conversations SET epoch=epoch+1,revision=revision+1,
+		 projection_version=projection_version+CASE WHEN $4 THEN 1 ELSE 0 END,
+		 history=CASE WHEN $4 THEN 'logical:'||md5(history||$5||(epoch+1)::text) ELSE history END
+		 WHERE machine_id=$1 AND session_id=$2 AND epoch=$3 AND deleted_at IS NULL`, machine, session, expected, clear, operation)
 		if err != nil {
 			return err
 		}
@@ -449,7 +497,11 @@ func (d *DB) ActivateConversationSegment(ctx context.Context, machine, session, 
 			return ErrConversationEpoch
 		}
 		_, err = tx.Exec(ctx, `UPDATE conversation_switches SET phase='active',updated_at=now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation)
-		return err
+		if err != nil || !clear {
+			return err
+		}
+		// A successful clear stands on its own. A later rejected input must remain on the new segment.
+		return resolveConversationSwitch(ctx, tx, machine, session, operation, "accepted", "", switchSettlement{keepHandoff: true})
 	})
 }
 
@@ -1013,14 +1065,30 @@ func (d *DB) ConversationPendingHandoff(ctx context.Context, machine, session, s
 	return json.RawMessage(raw), err
 }
 
+// ClearConversationPreparedSupervision settles the policy used by an accepted direct input without a queue receipt.
+func (d *DB) ClearConversationPreparedSupervision(ctx context.Context, machine, session, segment string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET handoff=convert_to((convert_from(handoff,'UTF8')::jsonb - 'prepared_supervision')::text,'UTF8')
+	 WHERE logical_machine=$1 AND logical_session=$2 AND target_segment=$3 AND phase='accepted'
+	 AND convert_from(handoff,'UTF8')::jsonb ? 'prepared_supervision'`, machine, session, segment)
+	return err
+}
+
 func (d *DB) ConversationPreparation(ctx context.Context, machine, session, operation string) (json.RawMessage, bool, error) {
 	var raw []byte
 	var claimed bool
 	err := d.pool.QueryRow(ctx, `SELECT handoff,start_claimed FROM conversation_switches WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3`, machine, session, operation).Scan(&raw, &claimed)
 	return json.RawMessage(raw), claimed, err
 }
-func (d *DB) ClaimConversationPreparation(ctx context.Context, machine, session, operation string) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,updated_at=now() WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND NOT start_claimed`, machine, session, operation)
+
+// ClaimConversationPreparation saves the policy sent by the winning preparation alongside its first-turn handoff.
+// A retry can recover the prepared session without guessing which policy its preparation saw.
+func (d *DB) ClaimConversationPreparation(ctx context.Context, machine, session, operation, policy string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE conversation_switches SET start_claimed=true,updated_at=now(),
+	 handoff=CASE WHEN $4::text='' AND NOT (convert_from(handoff,'UTF8')::jsonb ? 'prepared_supervision') THEN handoff
+	 ELSE convert_to(((convert_from(handoff,'UTF8')::jsonb - 'prepared_supervision') ||
+	 jsonb_strip_nulls(jsonb_build_object('prepared_supervision',NULLIF($4::text,''))))::text,'UTF8') END
+	 WHERE logical_machine=$1 AND logical_session=$2 AND operation_id=$3 AND phase='preparing' AND handoff IS NOT NULL AND NOT start_claimed`,
+		machine, session, operation, policy)
 	return tag.RowsAffected() == 1, err
 }
 

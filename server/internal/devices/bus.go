@@ -98,6 +98,10 @@ func (d *Devices) Request(ctx context.Context, method string, params json.RawMes
 			addr, version, err := d.PairConnector(ctx, p)
 			return devicewire.PairConnectorReply{Address: addr, Version: version}, err
 		})
+	case devicewire.MethodSSHProbe:
+		return handleDeviceRequest(devicewire.SSHProbeMethod, decode, func(p devicewire.SSHProbeRequest) (devicewire.SSHProbeReply, error) {
+			return devicewire.SSHProbeReply{Outcome: probeSSH(ctx, p, runSSHProbe)}, nil
+		})
 	}
 	return nil, false, nil
 }
@@ -293,6 +297,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	route("GET /api/v1/machines/{mid}/codex/{sid}/takeover", d.prepareCodexTakeover)
+	route("GET /api/v1/machines/{mid}/claude/{sid}/takeover", claudeTakeover.prepare)
 	route("GET /api/v1/sessions/{mid}/{sid}/skills", d.getSessionSkills)
 	route("GET /api/v1/sessions/{mid}/{sid}/mode-changes", d.getModeChanges)
 	route("POST /api/v1/sessions/{mid}/{sid}/start/continue", d.postStartContinue)
@@ -303,6 +308,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	route(devicewire.HeldStartRetryRoute, d.postHeldStartRetry)
 	route(devicewire.HeldStartDeleteRoute, d.deleteHeldStart)
 	route("POST /api/v1/machines/{mid}/codex/{sid}/takeover", d.commitCodexTakeover)
+	route("POST /api/v1/machines/{mid}/claude/{sid}/takeover", claudeTakeover.commit)
 	route("PUT /api/v1/machines/{mid}/engine", d.putEngine)
 	route("GET /api/v1/machines/{mid}/herdr", d.getHerdr)
 	route("PUT /api/v1/machines/{mid}/herdr", d.putHerdr)

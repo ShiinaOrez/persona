@@ -28,12 +28,17 @@ import (
 // Programs name the programs it carries for this machine's platform, each at ProgramFile in Files (#16265); a skill
 // with programs has a ProgramSkillDigest and is kept only when its Files hash to it. A hub before them sends none, and
 // a node before them ignores the field and keeps the files as they come (bin/ is executable either way).
+//
+// Granted: the manager grants this skill a built-in's place (skillgrants.go); the node takes it only for the extension
+// and programs its own table names. A manager before it sends none, and a node before it ignores the field and keeps
+// the built-in.
 type PluginSkill struct {
 	Name     string            `json:"name"`
 	Plugin   string            `json:"plugin"`
 	Digest   string            `json:"digest"`
 	Files    map[string][]byte `json:"files,omitempty"`
 	Programs []string          `json:"programs,omitempty"`
+	Granted  bool              `json:"granted,omitempty"`
 }
 
 // SkillDigest is the digest of a plugin skill without programs, as the hub has always computed it: its files' names
@@ -380,6 +385,9 @@ func ApplyPlugins(dir string, skills []PluginSkill) (need []string, err error) {
 		}
 	}
 	removeUnlisted(dir, keepNames, keepInfos)
+	if err := writeGrants(dir, skills); err != nil {
+		return need, err
+	}
 	return need, skipped
 }
 
@@ -486,7 +494,8 @@ func installPlugins(dir, plugins string, mine []string) error {
 	wantKeys := make(map[string]bool)
 	for _, n := range pluginNames(plugins) {
 		key := foldPathKey(n)
-		if containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n)) {
+		// The granted extension's skill takes a built-in's place, whatever the user has of the name (skillgrants.go).
+		if !grantedPlugin(plugins, n) && (containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n))) {
 			continue
 		}
 		if wantKeys[key] {
@@ -507,7 +516,7 @@ func installPlugins(dir, plugins string, mine []string) error {
 	if (stampErr != nil || stampStat.Mode().IsRegular()) && strings.TrimSpace(string(old)) == line && slices.IndexFunc(want, func(w string) bool {
 		n, _, _ := strings.Cut(w, "=")
 		return !isCopy(filepath.Join(dir, n))
-	}) < 0 {
+	}) < 0 && assistantGrantedCopiesHold(dir, plugins) { // a granted copy changed here is copied in again
 		return nil
 	}
 	for _, entry := range strings.Split(strings.TrimSpace(string(old)), ",") {

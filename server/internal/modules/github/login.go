@@ -120,26 +120,66 @@ func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) e
 	c.saving.Lock()
 	defer c.saving.Unlock()
 	var s connectorwire.Secrets
+	var next deviceLogin
+	var gen uint64
 	for try := 0; ; try++ {
-		c.deviceState(ctx) // what is kept already, so that the save does not drop it
 		c.mu.Lock()
-		// A store that cannot be read has nothing this save could drop: a new sign-in writes over it, the way out
-		// of a secret that no longer opens.
-		if s = c.secrets; s == nil || c.devLoaded || c.devUnreadable {
+		s = c.secrets
+		if s == nil {
+			c.mu.Unlock()
+			return errors.New("no secrets store")
+		}
+		if c.devLoaded || c.devUnreadable {
+			next = cloneDeviceLogin(c.dev)
+			gen = c.devGen
 			break
 		}
-		c.mu.Unlock() // Reload forgot it meanwhile: read again, or the save would drop what is kept there
-		if try == 8 {
-			return errors.New("the GitHub sign-in store keeps changing")
-		}
-	}
-	if s == nil {
+		loadGen := c.devGen
 		c.mu.Unlock()
-		return errors.New("no secrets store")
+
+		raw, err := s.Load(ctx)
+		var loadedDev deviceLogin
+		if err == nil {
+			_ = json.Unmarshal(raw, &loadedDev)
+		}
+		c.mu.Lock()
+		if c.secrets != s {
+			c.mu.Unlock()
+			if try == 8 {
+				return errors.New("the GitHub sign-in store keeps changing")
+			}
+			continue
+		}
+		if c.devLoaded || c.devUnreadable {
+			next = cloneDeviceLogin(c.dev)
+			gen = c.devGen
+			break
+		}
+		if c.devGen == loadGen {
+			if err != nil {
+				c.devUnreadable = true
+			} else {
+				c.dev, c.devLoaded, c.devUnreadable = loadedDev, true, false
+				c.devGen++
+			}
+			next = cloneDeviceLogin(c.dev)
+			gen = c.devGen
+			break
+		}
+		// Reload ran while s.Load was in flight; retry a couple of times so a single hand-back reads the updated
+		// store, then proceed with the freshly loaded snapshot under sustained Reload churn without falsely marking
+		// c.devLoaded = true before s.Save completes.
+		if try < 2 {
+			c.mu.Unlock()
+			continue
+		}
+		if err == nil {
+			next = loadedDev
+		}
+		gen = c.devGen
+		break
 	}
-	next := cloneDeviceLogin(c.dev)
 	change(&next)
-	gen := c.devGen
 	raw, _ := json.Marshal(next)
 	c.mu.Unlock()
 	if err := s.Save(ctx, raw); err != nil {

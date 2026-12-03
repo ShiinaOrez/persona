@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -34,12 +35,13 @@ const (
 
 // ConnectorInfo is a registered connector as subscriptions see it.
 type ConnectorInfo struct {
-	ID        string
-	Extension string // the extension that brings it; "" for a built-in one
-	Status    string // connector.StateOK when it can be called
-	Enabled   bool
-	Direct    Direct
-	Conn      connector.Connector
+	ID           string
+	Extension    string // the extension that brings it; "" for a built-in one
+	Status       string // connector.StateOK when it can be called
+	Enabled      bool
+	Direct       Direct
+	Conn         connector.Connector
+	LoginRefused bool
 }
 
 func (c ConnectorInfo) ready() bool {
@@ -757,6 +759,8 @@ func withRecipe(sub Subscription, t target, dr DryRun, origin string, now time.T
 	next.ToolFingerprint, next.WeakDedup, next.Shape = fingerprint(t.tool), dr.WeakDedup, dr.Shape
 	next.SourceMin, next.MaxCallsPerHour = intOr(t.source.MinIntervalSeconds), intOr(t.source.MaxCallsPerHour)
 	next.RunState, next.Error, next.FailCount, next.FailingSince, next.ShapeMisses = StateOK, nil, 0, nil, 0
+	next.syncReconnectSince = time.Time{}
+	next.syncFailure = connectorwire.SyncHealth{}
 	if !SameRecipe(t.recipe, sub.Recipe) {
 		next.Continuation = nil
 		next.Answer, next.AnswerAt = nil, nil // another recipe's answer: each thread's newest stored until its next run

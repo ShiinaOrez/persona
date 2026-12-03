@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spacepro_nav_assistant">アシスタント</string>
+    <string name="spacepro_nav_settings">設定</string>
+    <string name="spacepro_main_chat">メインチャット</string>
+    <string name="spacepro_recent_chats">最近</string>
+    <string name="spacepro_new_chat">新しいチャット</string>
+    <string name="spacepro_close">閉じる</string>
+    <string name="spacepro_cancel">キャンセル</string>
+    <string name="spacepro_send">送信</string>
+    <string name="spacepro_retry">再試行</string>
+    <string name="spacepro_processing">処理中</string>
+    <string name="spacepro_delivered">配信済み</string>
+    <string name="spacepro_failed_to_send">送信に失敗しました</string>
+
+    <string name="spacepro_welcome_title">Persona</string>
+    <string name="spacepro_welcome_subtitle">共有空間でアシスタントとエージェントを操作できます。ハブがなくてもデモをすぐに体験できます。</string>
+    <string name="spacepro_try_demo">ハブがありませんか？デモを試す</string>
+    <string name="spacepro_scan_qr_button">ヘッドセットカメラでQRスキャン</string>
+    <string name="spacepro_connect_link_button">ペアリングリンクで接続</string>
+    <string name="spacepro_demo_badge">デモモード</string>
+    <string name="spacepro_demo_banner">デモモードで動作中です。ハブのマシンに接続するまで操作はローカルに留まります。</string>
+    <string name="spacepro_exit_demo">デモを終了</string>
+    <string name="spacepro_live_badge">ハブ接続中</string>
+    <string name="spacepro_offline_badge">停止中</string>
+    <string name="spacepro_connecting_badge">接続中</string>
+
+    <string name="spacepro_composer_placeholder">アシスタントにメッセージ…</string>
+    <string name="spacepro_agent_composer_placeholder">このエージェントにメッセージ…</string>
+    <string name="spacepro_tools_summary_collapsed">%1$d件のステップを確認済み・タップで展開</string>
+    <string name="spacepro_tools_summary_expanded">%1$d件のステップを折りたたむ</string>
+    <string name="spacepro_empty_chat">下から会話を開始してください。画面を切り替えても下書きは保持されます。</string>
+    <string name="spacepro_you_label">自分</string>
+
+    <string name="spacepro_state_needs_you">要対応</string>
+    <string name="spacepro_state_working">作業中</string>
+    <string name="spacepro_state_unread">未確認</string>
+    <string name="spacepro_state_seen">確認済み</string>
+    <string name="spacepro_state_offline">停止中</string>
+    <string name="spacepro_state_unknown">不明</string>
+
+    <string name="spacepro_computers_heading">コンピューター</string>
+    <string name="spacepro_all_computers">すべてのコンピューター</string>
+    <string name="spacepro_filter_all">すべて</string>
+    <string name="spacepro_filter_needs_you">要対応</string>
+    <string name="spacepro_filter_working">作業中</string>
+    <string name="spacepro_sessions_count">%1$d件のセッション</string>
+    <string name="spacepro_no_agents">条件に一致するエージェントはありません。</string>
+    <string name="spacepro_inspect_subwindow">サブウィンドウ</string>
+    <string name="spacepro_popout_window">新しいウィンドウで開く</string>
+    <string name="spacepro_open_remote_screen">リモート画面</string>
+
+    <string name="spacepro_needs_you_capsule">要対応・%1$d</string>
+    <string name="spacepro_needs_you_caught_up">対応待ちなし</string>
+    <string name="spacepro_review_next">次を確認</string>
+    <string name="spacepro_approve">承認</string>
+    <string name="spacepro_allow">許可</string>
+    <string name="spacepro_always_allow">常に許可</string>
+    <string name="spacepro_deny">拒否</string>
+    <string name="spacepro_submit_answer">送信</string>
+    <string name="spacepro_pending_requests_title">保留中のリクエスト</string>
+    <string name="spacepro_no_pending_requests">現在対応が必要なリクエストはありません。</string>
+    <string name="spacepro_request_kind_permission">権限確認</string>
+    <string name="spacepro_request_kind_plan">プラン承認</string>
+    <string name="spacepro_request_kind_question">質問</string>
+    <string name="spacepro_request_kind_screen">ターミナル確認</string>
+    <string name="spacepro_request_kind_other">リクエスト</string>
+    <string name="spacepro_plan_mark_read">プラン全文を確認済みにする</string>
+    <string name="spacepro_plan_read_ready">プラン確認済み</string>
+    <string name="spacepro_quick_chip_allow_once">今回のみ許可</string>
+    <string name="spacepro_quick_chip_summarize_diff">先に差分を要約</string>
+    <string name="spacepro_quick_chip_run_tests">テスト後に続行</string>
+
+    <string name="spacepro_subwindow_terminal_tab">ターミナル</string>
+    <string name="spacepro_subwindow_chat_tab">チャット</string>
+    <string name="spacepro_subwindow_approvals_tab">承認</string>
+    <string name="spacepro_terminal_live">ライブターミナル</string>
+    <string name="spacepro_terminal_demo">デモターミナル</string>
+    <string name="spacepro_terminal_send_hint">コマンドまたはキー入力…</string>
+
+    <string name="spacepro_remote_screen_title">リモート画面・%1$s</string>
+    <string name="spacepro_remote_screen_view_only">閲覧のみ</string>
+    <string name="spacepro_remote_screen_control">操作を有効化</string>
+    <string name="spacepro_remote_screen_reconnect">再接続</string>
+    <string name="spacepro_remote_screen_demo_note">デモモードのフローティング空間ディスプレイプレビューです。ハブとペアリングするとライブ画面共有やVNCを表示できます。</string>
+    <string name="spacepro_remote_screen_pin_failed">ペアリング済みハブのTLS証明書フィンガープリントを検証できなかったため、接続をブロックしました。</string>
+    <string name="spacepro_held">送信待機中</string>
+    <string name="spacepro_remote_screen_direct_vnc_label">直接VNCホスト（host:port）</string>
+    <string name="spacepro_remote_screen_connect_vnc">VNCに接続</string>
+    <string name="spacepro_remote_screen_empty">オンラインのコンピューターを選択すると空間リモート画面が開きます。</string>
+
+    <string name="spacepro_voice_orb_title">空間ボイスオーブ</string>
+    <string name="spacepro_voice_orb_subtitle">音声またはクイック操作でアシスタントに指示を送ります。</string>
+    <string name="spacepro_voice_orb_listen">音声入力を開始</string>
+    <string name="spacepro_voice_orb_stop">音声入力を停止</string>
+    <string name="spacepro_voice_orb_recenter">視点をリセット</string>
+    <string name="spacepro_voice_prompt_status">要対応の項目を確認してください</string>
+    <string name="spacepro_voice_prompt_summary">作業中のエージェントの進捗をまとめてください</string>
+
+    <string name="spacepro_qr_scan_title">ペアリングQRコードをスキャン</string>
+    <string name="spacepro_qr_scan_hint">ハブのマシンに表示されたQRコードにヘッドセットのカメラを向けてください。マクロオートフォーカスが自動で合います。</string>
+    <string name="spacepro_qr_enter_manually">手動でリンクを入力</string>
+    <string name="spacepro_qr_camera_unavailable">このデバイスではカメラプレビューを利用できません。手動入力またはデモモードをご利用ください。</string>
+
+    <string name="spacepro_settings_connection">接続</string>
+    <string name="spacepro_settings_language">言語</string>
+    <string name="spacepro_settings_spatial_hooks">PICO OS 6連携</string>
+    <string name="spacepro_settings_about">このアプリについて</string>
+    <string name="spacepro_settings_lang_system">システムと同じ</string>
+    <string name="spacepro_settings_pair_link_label">ペアリングリンクまたはハブURL</string>
+    <string name="spacepro_settings_pair_link_placeholder">persona://pair?url=https://&lt;hub&gt;&amp;token=…</string>
+    <string name="spacepro_settings_pair_token_label">デバイストークン（完全なリンクの場合は不要）</string>
+    <string name="spacepro_settings_pair_connect">ハブに接続</string>
+    <string name="spacepro_settings_disconnect">ハブを切断</string>
+    <string name="spacepro_settings_connected_to">%1$sに接続済み</string>
+    <string name="spacepro_settings_not_connected">ハブのマシンに未接続</string>
+    <string name="spacepro_settings_pair_invalid">有効なpersona://pairリンク、またはHTTPSハブURLとトークンを入力してください。</string>
+    <string name="spacepro_settings_pair_failed">ハブに接続できませんでした：%1$s</string>
+    <string name="spacepro_settings_replace_hub_title">受信したペアリングリンクで現在のハブ接続を置き換えますか？</string>
+    <string name="spacepro_settings_replace_hub_confirm">ハブを置き換える</string>
+    <string name="spacepro_settings_replace_hub_cancel">現在の接続を維持</string>
+    <string name="spacepro_settings_hooks_desc">PICO OS 6 App Functions、システムQRスキャナー、pico-cli連携向けの安全な参照・ナビゲーションフックです。</string>
+    <string name="spacepro_settings_hooks_launch_qr">PICOシステムQRを開く</string>
+    <string name="spacepro_settings_hooks_voice_orb">空間ボイスオーブを開く</string>
+    <string name="spacepro_settings_hooks_recenter">コックピット視点をリセット</string>
+    <string name="spacepro_settings_hooks_contract_title">登録済みApp Functions</string>
+    <string name="spacepro_settings_about_version">バージョン%1$s・PICO Spatial Compose 6.3.4</string>
+    <string name="spacepro_settings_about_desc">PICO Space Pro（PICO OS 6 / Android 16）向けのPersonaセルフホスト型SuperAgentネイティブ空間クライアントです。</string>
+</resources>

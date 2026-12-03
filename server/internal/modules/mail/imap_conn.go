@@ -10,6 +10,8 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
 // conn is a cached, logged-in IMAP client.
@@ -249,10 +251,17 @@ func (s *Service) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op s
 			continue
 		case lost:
 			return &UnreachableError{Account: a.ID.String(), err: err}
+		case step == "connect" && loginRefused(err):
+			return loginRefusal{err}
 		}
 		return err
 	}
 }
+
+type loginRefusal struct{ error }
+
+func (e loginRefusal) Unwrap() error        { return e.error }
+func (e loginRefusal) Is(target error) bool { return target == mailwire.ErrLoginRefused }
 
 // logTry writes one line for a failed try: the account, the operation, the step that failed (the stepError in err,
 // or connecting), what happens next, the raw error, and why the connection had ended when it had.

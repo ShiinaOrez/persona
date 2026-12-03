@@ -9,7 +9,8 @@ import { navigate } from "../../lib/router";
 import {
   InvalidRepositoryReply, isExtensionProvider, loadRepositoryCatalog, loadRepositoryProviders, previewRepository,
   repositoryProviderName, repositorySource, repositoryVerificationFailed, saveRepository, validRepositoryBinding,
-  type RepositoryBinding as Binding, type RepositoryPreview, type RepositoryProvider, type RepositorySaveInput, type RepositoryTaskWorkflow,
+  type RepositoryBinding as Binding, type RepositoryCatalog, type RepositoryPreview, type RepositoryProvider,
+  type RepositoryRequestContext, type RepositorySaveInput, type RepositoryTaskWorkflow,
 } from "../../lib/task-repositories";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { RepositoryMark } from "../../ui/RepositoryMark";
@@ -26,11 +27,25 @@ const publicHosts = ["github.com", "www.github.com", "api.github.com", "ssh.gith
 /** How long typing pauses before an extension source is asked to read the address. */
 const PREVIEW_PAUSE_MS = 400;
 
-export function Repositories({ manager, owner }: { manager: string; owner: string }) {
+export interface RepositoriesTransport {
+  loadCatalog: (context: RepositoryRequestContext, includeReferences?: boolean) => Promise<RepositoryCatalog>;
+  loadProviders: (context: RepositoryRequestContext) => Promise<readonly RepositoryProvider[]>;
+  preview: (context: RepositoryRequestContext, input: RepositorySaveInput, signal?: AbortSignal) => Promise<RepositoryPreview>;
+  save: (context: RepositoryRequestContext, input: RepositorySaveInput, id?: string) => Promise<Binding>;
+  unbind: (context: RepositoryRequestContext, id: string) => Promise<{ receipt?: string }>;
+  restore: (context: RepositoryRequestContext, id: string, receipt: string) => Promise<{ repository?: Binding }>;
+}
+
+export function Repositories({ manager, owner, transport, defaultExpanded = false }: {
+  manager: string;
+  owner: string;
+  transport?: RepositoriesTransport;
+  defaultExpanded?: boolean;
+}) {
   const [token] = useState(getToken);
   const alive = useRef(true);
   const locked = useRef(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [rows, setRows] = useState<Binding[] | null>(null);
   const [supportsReferences, setSupportsReferences] = useState(false);
   const [busy, setBusy] = useState("");
@@ -101,7 +116,7 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
   const loadProviders = () => {
     const read = ++providersRead.current;
     const isCurrent = () => current() && read === providersRead.current && managerNow.current === manager;
-    loadRepositoryProviders({ manager, owner, token, isCurrent }).then((list) => { if (isCurrent()) setProviders(list); }, () => {});
+    (transport?.loadProviders ?? loadRepositoryProviders)({ manager, owner, token, isCurrent }).then((list) => { if (isCurrent()) setProviders(list); }, () => {});
   };
   // The source reads an extension's address once typing pauses; a newer address or a closed dialog retires the read.
   const previewRead = useRef(0);
@@ -113,7 +128,7 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
     const [provider, url] = [previewKey.slice(0, split), previewKey.slice(split + 1)];
     const settle = (value: Omit<Preview, "key">) => { if (read === previewRead.current && current()) setPreview({ key: previewKey, ...value }); };
     const timer = setTimeout(() => {
-      previewRepository(context, { url, provider }, controller.signal).then((result) => {
+      (transport?.preview ?? previewRepository)(context, { url, provider }, controller.signal).then((result) => {
         if (!isExtensionProvider(result.identity.provider)) throw new InvalidRepositoryReply();
         settle({ identity: result.identity, name: result.provider_name });
       }).catch((e) => {
@@ -145,7 +160,7 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
     finally { locked.current = false; if (current()) setBusy(""); }
   }
   const load = () => run("load", async () => {
-    const result = await loadRepositoryCatalog(context, true);
+    const result = await (transport?.loadCatalog ?? loadRepositoryCatalog)(context, true);
     setRows(result.repositories);
     setSupportsReferences(result.supports_repository_references === true);
   });
@@ -155,7 +170,7 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
     ...(draft!.task_workflow === "shared_branch" ? { task_workflow: "shared_branch" as const } : {}),
   });
   const commit = async (input: RepositorySaveInput, expected: Identity) => {
-    const saved = await saveRepository(context, input, draft!.id);
+    const saved = await (transport?.save ?? saveRepository)(context, input, draft!.id);
     if (saved.provider !== expected.provider || saved.canonical_url !== expected.canonical_url) {
       throw new InvalidRepositoryReply();
     }
@@ -177,18 +192,22 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
     // A checked public or extension page already has a root. Keep the entered transport for custom roots.
     const url = ((publicHost || extensionId) && identity?.canonical_url) || draft!.url;
     const input: RepositorySaveInput = { ...details(), url, save_mode: "reference" };
-    const preview = await previewRepository(context, input);
+    const preview = await (transport?.preview ?? previewRepository)(context, input);
     setReference({ preview, input });
   });
   const unbind = () => run("unbind", async () => {
     const target = removing!;
-    const result = await request(`/${encodeURIComponent(target.id)}`, "DELETE");
+    const result = transport
+      ? await transport.unbind(context, target.id)
+      : await request(`/${encodeURIComponent(target.id)}`, "DELETE");
     if (!result.receipt) throw new Error(t("settings-repositories.save_unconfirmed"));
     if (!current()) return;
     setRows((values) => values!.filter((v) => v.id !== target.id)); setRemoving(null);
     toast(t("settings-repositories.unbound"), "info", { label: t("settings-repositories.undo"), run: () => {
       void run("restore", async () => {
-        const restored = await request(`/${encodeURIComponent(target.id)}/restore`, "POST", { receipt: result.receipt });
+        const restored = transport
+          ? await transport.restore(context, target.id, result.receipt!)
+          : await request(`/${encodeURIComponent(target.id)}/restore`, "POST", { receipt: result.receipt });
         if (!validRepositoryBinding(restored.repository, supportsReferences)) throw new InvalidRepositoryReply();
         if (current()) setRows((values) => [...(values ?? []).filter((v) => v.id !== target.id), restored.repository!]);
       });
@@ -204,6 +223,12 @@ export function Repositories({ manager, owner }: { manager: string; owner: strin
   };
   // The list first, the sources beside it: the list never waits on them.
   const refresh = () => { void load(); loadProviders(); };
+  const autoLoad = useRef(defaultExpanded);
+  useEffect(() => {
+    if (!autoLoad.current) return;
+    autoLoad.current = false;
+    refresh();
+  });
   const showSources = !!providers && (!!sources?.length || !!rows?.some((value) => isExtensionProvider(value.provider)));
   const askAssistant = (details?: Draft) => {
     setDraft(null); setError("");

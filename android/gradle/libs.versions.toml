@@ -38,6 +38,10 @@ healthConnect = "1.1.0-alpha08"
 turbine = "1.2.1"
 haze = "2.0.1"
 glance = "1.2.0"
+picoSpatialBom = "6.3.4"
+appcompat = "1.7.0"
+annotation = "1.9.1"
+lifecycleSpatial = "2.8.7"
 
 [libraries]
 androidx-material3-adaptive = { module = "androidx.compose.material3.adaptive:adaptive", version.ref = "materialAdaptive" }
@@ -96,6 +100,17 @@ haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 haze-blur = { module = "dev.chrisbanes.haze:haze-blur", version.ref = "haze" }
 haze-glass = { module = "dev.chrisbanes.haze:haze-glass", version.ref = "haze" }
 glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
+androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "annotation" }
+androidx-lifecycle-spatial = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycleSpatial" }
+pico-spatial-bom = { group = "com.pico.spatial", name = "bom", version.ref = "picoSpatialBom" }
+pico-spatial-core = { group = "com.pico.spatial.core", name = "core" }
+pico-spatial-foundation = { group = "com.pico.spatial.foundation", name = "foundation" }
+pico-spatial-ui-platform = { group = "com.pico.spatial.ui", name = "platform" }
+pico-spatial-ui-foundation = { group = "com.pico.spatial.ui", name = "foundation" }
+pico-spatial-ui-design = { group = "com.pico.spatial.ui", name = "design" }
+pico-spatial-sense = { group = "com.pico.spatial.sense", name = "sense" }
+pico-spatial-tracking = { group = "com.pico.spatial.tracking", name = "tracking" }
 
 [plugins]
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

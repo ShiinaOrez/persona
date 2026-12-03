@@ -1,3 +1,4 @@
 {
-  "text_not_sent": "The voice connection dropped. Your message wasn't sent."
+  "text_not_sent": "The voice connection dropped. Your message wasn't sent.",
+  "ended_elsewhere": "This call was ended from another of your devices."
 }

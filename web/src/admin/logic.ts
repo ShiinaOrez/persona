@@ -268,9 +268,9 @@ export function canRemove(m: AdminMachine): boolean {
   return m.kind !== "hub" && m.state !== "pending_remove";
 }
 
-// ssh and tailcat entries keep working, but new computers come through the node service instead.
+// Existing Tailcat entries keep working without a setup flow.
 export function isLegacy(m: AdminMachine): boolean {
-  return m.kind === "ssh" || m.kind === "tailcat";
+  return m.kind === "tailcat";
 }
 
 // needsRepair: a service computer whose connector no longer takes this hub's credential (paired with another hub,

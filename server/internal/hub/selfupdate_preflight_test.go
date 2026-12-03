@@ -3,16 +3,24 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
+	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
 func TestUndeclaredCandidatePreflightDoesNoWork(t *testing.T) {
@@ -29,6 +37,7 @@ func TestUndeclaredCandidatePreflightDoesNoWork(t *testing.T) {
 }
 
 func TestExplicitClientFloorBlocksInitiatingDeviceAndLeavesControlsReachable(t *testing.T) {
+	t.Parallel()
 	commit := strings.Repeat("a", 40)
 	p := newPublisherWith(t, "v2.0.0", 202611021700, func(m *update.Manifest) {
 		m.MinAppBuild, m.Commit = 20, commit
@@ -84,6 +93,100 @@ func TestExplicitClientFloorBlocksInitiatingDeviceAndLeavesControlsReachable(t *
 	}
 }
 
+func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
+	t.Parallel()
+	p := newPublisherWith(t, "v2.0.0", 202611021700, func(m *update.Manifest) {
+		m.MinClientProtocol = 2
+	})
+	h, _, _, _ := updatingHub(t, p, update.Release)
+	token := "jd_" + randomHex(24)
+	store := newMeshStore()
+	if err := store.CreateDeviceToken(t.Context(), db.DeviceToken{ID: "dev_update", Role: roleFull, Kind: "phone"}, hashToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	h.store = store
+	api := httptest.NewServer(h.routes())
+	t.Cleanup(api.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	auth := "Bearer " + token
+	conn, _, err := websocket.Dial(ctx, api.URL+"/api/v1/ws", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {auth}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = conn.CloseNow()
+		h.wsHandlers.Wait()
+	}()
+	waitFrame := func(want string) {
+		t.Helper()
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %s: %v", want, err)
+			}
+			var frame struct{ Type string }
+			if err := json.Unmarshal(data, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Type == want {
+				return
+			}
+		}
+	}
+	hello := func(protocol int) {
+		t.Helper()
+		frame := fmt.Sprintf(`{"type":"client_hello","platform":"ios-app","version":"1.2+12","client_protocol":%d}`, protocol)
+		if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		waitFrame("client_hello_ack")
+	}
+	request := func(method, path, body string, status int) updateView {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, api.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := api.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var view updateView
+		if err := json.NewDecoder(resp.Body).Decode(&view); err != nil || resp.StatusCode != status {
+			t.Fatalf("%s %s returned %d, want %d: %+v (%v)", method, path, resp.StatusCode, status, view, err)
+		}
+		return view
+	}
+
+	waitFrame("hello")
+	hello(1)
+	const updatePath = "/api/v1/hub/update"
+	check := request(http.MethodPost, updatePath+"/check", `{"preview":true}`, http.StatusOK)
+	if check.CanUpdate || check.Upgrade == nil || len(check.Upgrade.Checks) != 1 {
+		t.Fatalf("older client preflight: %+v", check)
+	}
+	finding := check.Upgrade.Checks[0]
+	if finding.Code != proto.HubUpgradeCodeClientIncompatible || finding.Severity != proto.HubUpgradeSeverityBlocking ||
+		len(finding.Affected) != 1 || finding.Affected[0] != proto.HubUpgradeAffectedInitiatingClient {
+		t.Fatalf("older client finding: %+v", finding)
+	}
+	request(http.MethodPost, updatePath, `{"now":true}`, http.StatusConflict)
+	request(http.MethodGet, updatePath, "", http.StatusOK)
+
+	// The same authenticated connection can still negotiate, and its new report changes the next preflight.
+	hello(2)
+	check = request(http.MethodPost, updatePath+"/check", `{"preview":true}`, http.StatusOK)
+	if !check.CanUpdate || check.Upgrade != nil && len(check.Upgrade.Checks) != 0 {
+		t.Fatalf("compatible client preflight: %+v", check)
+	}
+}
+
 func TestBlockingCandidateAtFinalSwitchCannotBeBypassedByNow(t *testing.T) {
 	p := newPublisherWith(t, "v2.0.0", 202611021700, func(m *update.Manifest) { m.MinAppBuild = 20 })
 	h, _, target, execs := updatingHub(t, p, update.Release)
@@ -104,6 +207,108 @@ func TestBlockingCandidateAtFinalSwitchCannotBeBypassedByNow(t *testing.T) {
 	}
 	if data, err := os.ReadFile(target); err != nil || !strings.Contains(string(data), "echo old") {
 		t.Fatalf("switch changed the installed program: %q %v", data, err)
+	}
+}
+
+func TestReleaseAdmissionUsesLiveGenerationAfterResolution(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		track    db.MigrationTrack
+		now      bool
+		auto     bool
+		affected proto.HubUpgradeAffected
+	}{
+		{name: "generation one"},
+		{name: "scheduled Hub update", track: db.HubMigrationTrack(), auto: true, affected: proto.HubUpgradeAffectedHubDatabase},
+		{name: "manual Hub update", track: db.HubMigrationTrack(), affected: proto.HubUpgradeAffectedHubDatabase},
+		{name: "update now with a split Manager", track: db.ManagerMigrationTrack(), now: true, affected: proto.HubUpgradeAffectedManagerDatabase},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := newPublisher(t, "v2.0.0", 202611021700)
+			h, _, target, execs := updatingHub(t, p, update.Release)
+			u := h.upd
+			releaseAdmissionDatabases(t, h, test.track)
+			r, err := update.CheckFeed(t.Context(), p.srv.Client(), p.srv.URL+"/dl", update.ThisEdition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.release = r // Exercise the final gate without a cached preview finding.
+			if test.auto {
+				u.install(t.Context(), true)
+			} else if err := u.begin(t.Context(), test.now); err != nil {
+				t.Fatal(err)
+			}
+			if test.affected == "" {
+				waitForUpdate(t, u, "ordinary restart", func() bool { return len(execs()) == 1 })
+				return
+			}
+			waitForUpdate(t, u, "generation refusal", func() bool { return u.view().State == "failed" || len(execs()) > 0 })
+			if view := u.view(); view.Upgrade == nil || len(view.Upgrade.Checks) != 1 ||
+				view.Upgrade.Checks[0].Code != proto.HubUpgradeCodeDatabaseIncompatible ||
+				len(view.Upgrade.Checks[0].Affected) != 1 || view.Upgrade.Checks[0].Affected[0] != test.affected || len(execs()) != 0 {
+				t.Fatalf("release passed the live generation gate: %+v", view)
+			}
+			if old, err := os.ReadFile(target); err != nil || !strings.Contains(string(old), "echo old") {
+				t.Fatalf("old release was installed: %v", err)
+			}
+			if _, err := os.Stat(update.PendingPath(u.dir)); !os.IsNotExist(err) {
+				t.Fatalf("blocked release left a pending switch: %v", err)
+			}
+		})
+	}
+}
+
+func releaseAdmissionDatabases(t *testing.T, h *Hub, advanced db.MigrationTrack) {
+	t.Helper()
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip(dbtest.Env + " is required to verify live generation admission")
+	}
+	hubURL, _ := drillDatabase(t, base, db.HubSet)
+	h.cfg.DatabaseURL = hubURL
+	hub, err := db.Attach(t.Context(), hubURL, db.HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store = hub
+	t.Cleanup(hub.Close)
+	if advanced == (db.MigrationTrack{}) {
+		return
+	}
+	active := hub
+	if advanced == db.ManagerMigrationTrack() {
+		managerURL, _ := drillDatabase(t, base, db.ManagerSet)
+		own := managerconf.OwnDatabase{URL: managerURL, Container: "fixture", Moved: time.Now()}
+		if err := managerconf.WriteOwnDatabase(h.cfg.dir, own); err != nil {
+			t.Fatal(err)
+		}
+		active, err = db.Attach(t.Context(), managerURL, db.ManagerSet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer active.Close()
+	}
+	if err := active.Transaction(t.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), "INSERT INTO schema_migrations (version, name, part) VALUES (-2, 'upgrade:fixture', $1)", "upgrade:"+advanced.String())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store, p := prepareControlledAttempt(t, h.upd.dir)
+	id, err := installupgrade.ParseAttemptID(p.ControlledAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func(installupgrade.AttemptID) error{store.MarkMayCommit, store.RecordCommitted, store.Resolve} {
+		if err := step(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(update.PendingPath(h.upd.dir)); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := store.Inspect(); err != nil || status.Phase() != installupgrade.NoAttempt() {
+		t.Fatalf("fixture still has an active attempt: %v, %v", status.Phase(), err)
 	}
 }
 

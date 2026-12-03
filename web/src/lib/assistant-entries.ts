@@ -1,11 +1,11 @@
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { backgroundWork, taskBackgroundWork, type BackgroundWork } from "./background-work";
-import { cardDismissed, cardFiled, cardSent, startFailure, type FeedItem, type TaskPlan } from "./feed";
+import { cardDismissed, cardFiled, cardSent, startFailure, startInFlight, type FeedItem, type TaskPlan } from "./feed";
 import { cardBucket, taskCardSlots, type TaskCardMetadata } from "./task-cards";
 import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInteraction } from "./supervision";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hubNeedsYou, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
-import { activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isCancelled, isClosedForHistory, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeKey } from "./folded-rows";
 import { sameManager } from "./manager-choice";
@@ -36,9 +36,11 @@ export type NeedsYouItem =
   /** A message card waiting for Send. */
   | { kind: "message"; key: string; item: FeedItem };
 
+/** An open to-do in the drawer. `countsOpen`: see NeedsYouItem. */
+export type RunningTask = { kind: "task"; key: string; card: TaskCardMetadata; todo: Todo; status: TodoStatus; activity?: BackgroundWork; countsOpen: boolean };
+
 export type RunningItem =
-  /** A dispatched task not finished and not waiting on the user. `countsOpen`: see NeedsYouItem. */
-  | { kind: "task"; key: string; card: TaskCardMetadata; todo: Todo; status: TodoStatus; activity?: BackgroundWork; countsOpen: boolean }
+  | RunningTask
   /** A working Agent that belongs to no task. */
   | { kind: "agent"; key: string; session: Session; activity?: BackgroundWork };
 
@@ -53,6 +55,8 @@ export interface AssistantEntries {
    *  one-click Pass/Accept in a calm secondary tray, without inflating the urgent red Needs you count. */
   verify: Extract<NeedsYouItem, { kind: "task" }>[];
   running: RunningItem[];
+  /** The In progress capsule excludes the personal to-dos shown under Not started. */
+  runningCount: number;
   /** Open tasks with no progress for 48 hours and nothing running (the To-dos page's shelved, #3331): folded under
    *  In progress, not counted. */
   shelved: RunningItem[];
@@ -133,6 +137,17 @@ export function unmetPrerequisiteIds(todo: Todo, byId: ReadonlyMap<string, Todo>
     ids.push(id);
   }
   return ids;
+}
+
+/** An untouched personal to-do can be folded once live work, projected waits and legacy dispatch signals are ruled out. */
+export function isNotStartedPersonalTask(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>): boolean {
+  const todo = byId.get(item.todo.id) ?? item.todo;
+  if (item.status !== "not_started" || item.activity || isClosedTodo(todo) || isAgentTask(todo)) return false;
+  if (todo.kind === "concern" || todo.item_type === "concern" || (todo.view && todo.view.reason !== "rest")) return false;
+  if (todo.wait || todo.primary_wait || todo.result_report || todo.check || todo.supervision?.parked || reviewState(todo)) return false;
+  if (todo.repo_gate || todo.pr_status || todo.other_prs?.length) return false;
+  return !todo.agents?.some((agent) => !agent.released_at && !agent.dismissed_at) &&
+    !todo.active_blockers?.length && unmetPrerequisiteIds(todo, byId).length === 0 && !startInFlight(todo, plans ?? {});
 }
 
 /**
@@ -311,7 +326,9 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       if (rolled) status = rolled;
     }
     const key = `task:${todo.id}`;
-    const bucket = cardBucket(card, todo, plans, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id));
+    const ownBucket = cardBucket(card, todo, plans, lookup, now, input.restored?.get(todo.id) ?? 0, superseded.has(todo.id));
+    // A parent's own timestamp can be stale while one of its children is working.
+    const bucket = ownBucket === "shelved" && status === "working" ? "open" : ownBucket;
     const countsOpen = bucket === "open";
     // a failed start carries done_at (the hub ends it), yet it is the user's to retry while its bucket says open; a
     // supervised task's failed start is its supervisor's to retry or remedy, and an Agent whose every card its
@@ -448,10 +465,13 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     return steps.length > 0 || item.asks.length > 0 || taskAwaitsDecision(item.todo) ||
       heldDelivery(item.todo)?.unblock === "user" || WAITS_ON_YOU.has(item.status);
   });
+  const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
+  const runningCount = running.filter((item) => item.kind === "agent" || (item.countsOpen && !isNotStartedPersonalTask(item, byTodo, plans))).length;
   return {
     needsYou,
     verify: verify.sort(newest).map((row) => row.item),
-    running: [...open.sort(newest).map((row) => row.item), ...agentsRunning],
+    running,
+    runningCount,
     shelved: shelved.sort(newest).map((row) => row.item),
     parked: parked.sort(newest).map((row) => row.item),
     review: review.sort(newest).map((row) => row.item),

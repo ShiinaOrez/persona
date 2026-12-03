@@ -162,6 +162,10 @@ func (s *durableLogicalTestStore) ConversationItems(ctx context.Context, machine
 	return s.hist.ConversationItems(ctx, machine, sid, history, from, through, limit, newest)
 }
 
+func (s *durableLogicalTestStore) ConversationItemsContaining(ctx context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+	return s.hist.ConversationItemsContaining(ctx, machine, sid, history, after, through, needle, limit)
+}
+
 func (s *durableLogicalTestStore) ConversationItem(ctx context.Context, machine, sid, history, id string) (*conversationlog.Item, error) {
 	return s.hist.ConversationItem(ctx, machine, sid, history, id)
 }

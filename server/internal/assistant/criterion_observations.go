@@ -1,0 +1,129 @@
+package assistant
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+const criterionObservationsKey = "assistant.criterion_observations"
+
+// Observations have their own durable cache: refreshing provider facts must not count as Agent progress.
+type criterionObservationBook struct {
+	mu     sync.Mutex
+	loaded bool
+	byTodo map[string][]assistantwire.CriterionArtifact
+}
+
+func (s *Service) loadCriterionObservationsLocked(ctx context.Context) error {
+	b := &s.criterionObservations
+	if b.loaded {
+		return nil
+	}
+	rows := map[string][]assistantwire.CriterionArtifact{}
+	if st := s.store(); st != nil {
+		if _, err := st.Setting(ctx, criterionObservationsKey, &rows); err != nil {
+			return err
+		}
+	}
+	if rows == nil {
+		rows = map[string][]assistantwire.CriterionArtifact{}
+	}
+	b.byTodo, b.loaded = rows, true
+	return nil
+}
+
+func (s *Service) criterionObservationRows(ctx context.Context) (map[string][]assistantwire.CriterionArtifact, error) {
+	b := &s.criterionObservations
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := s.loadCriterionObservationsLocked(ctx); err != nil {
+		return nil, err
+	}
+	out := make(map[string][]assistantwire.CriterionArtifact, len(b.byTodo))
+	for id, rows := range b.byTodo {
+		out[id] = slices.Clone(rows)
+	}
+	return out, nil
+}
+
+func (s *Service) recordCriterionObservation(ctx context.Context, id string, observation assistantwire.CriterionArtifact) error {
+	b := &s.criterionObservations
+	b.mu.Lock()
+	if err := s.loadCriterionObservationsLocked(ctx); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	rows := slices.Clone(b.byTodo[id])
+	index := -1
+	for i, old := range rows {
+		if old.Kind == observation.Kind && triageNormalizePRURL(old.URL) == triageNormalizePRURL(observation.URL) && (old.Kind != assistantwire.CriterionArtifactKindDeploy || old.HeadOid == observation.HeadOid) {
+			index = i
+			break
+		}
+	}
+	if index >= 0 {
+		old := rows[index]
+		prior, _ := time.Parse(time.RFC3339Nano, old.ObservedAt)
+		at, _ := time.Parse(time.RFC3339Nano, observation.ObservedAt)
+		if at.Before(prior) {
+			b.mu.Unlock()
+			return nil
+		}
+		// A merged PR cannot reopen; reject inconsistent later provider observations.
+		if old.Kind == assistantwire.CriterionArtifactKindPr && old.ObservedState == "merged" && observation.ObservedState != "merged" {
+			b.mu.Unlock()
+			return nil
+		}
+		observation.VersionChangedAt = old.VersionChangedAt
+		if old.Kind == assistantwire.CriterionArtifactKindPr && old.ObservedState != "merged" && observation.ObservedState != "merged" && old.CurrentHeadOid != "" && observation.CurrentHeadOid != "" && old.CurrentHeadOid != observation.CurrentHeadOid {
+			observation.VersionChangedAt = observation.ObservedAt
+		}
+		if old == observation {
+			b.mu.Unlock()
+			return nil
+		}
+		rows[index] = observation
+	} else {
+		rows = append(rows, observation)
+	}
+	next := maps.Clone(b.byTodo)
+	next[id] = rows
+	if st := s.store(); st != nil {
+		if err := st.PutSetting(ctx, criterionObservationsKey, next); err != nil {
+			b.mu.Unlock()
+			return err
+		}
+	}
+	b.byTodo = next
+	b.mu.Unlock()
+	// The book lock is released before taking todos.mu (startup loads in the opposite order).
+
+	s.todos.mu.Lock()
+	if task := s.todos.todos[id]; task != nil {
+		current := slices.Clone(task.criterionObservations)
+		found := false
+		for i, old := range current {
+			if old.Kind == observation.Kind && triageNormalizePRURL(old.URL) == triageNormalizePRURL(observation.URL) && (old.Kind != assistantwire.CriterionArtifactKindDeploy || old.HeadOid == observation.HeadOid) {
+				found = true
+				prior, _ := time.Parse(time.RFC3339Nano, old.ObservedAt)
+				at, _ := time.Parse(time.RFC3339Nano, observation.ObservedAt)
+				if !at.Before(prior) {
+					current[i] = observation
+				}
+				break
+			}
+		}
+		if !found {
+			current = append(current, observation)
+		}
+		task.criterionObservations = current
+	}
+	s.todos.mu.Unlock()
+	s.todosChanged(ctx)
+	return nil
+}

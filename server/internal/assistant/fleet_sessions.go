@@ -38,6 +38,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	reconnected := len(before) > 0 && !connected.Equal(beforeConn)
 	var unsure []proto.Session
 	var inlineUpdates []SessionRef
+	var workingInlineUpdates []workingInlineUpdate
 	var a2aIdleRefs []a2aRef
 	fm, hasMachine := s.fleetMachine(machine)
 	_, hasInlineStore := s.store().(inlineViewStore)
@@ -102,17 +103,25 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 			(sess.Status != prev || sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt)) &&
 			s.takeTaskAnswerRetry(machine, sess.SessionID):
 			ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
-			s.inOrder(func() { s.afterSettle(context.Background(), s.taskTurnSettled, ref.MachineID, ref.SessionID) })
+			s.inOrder(func() { s.scheduleTaskTurnSettle(context.Background(), ref.MachineID, ref.SessionID) })
 		}
-		// A stopped assistant session whose rev or last text advances (for example after an unexported runtime turn
-		// flushes to disk with final persisted item ids) registers its latest persona-view blocks without waiting for
-		// the full settle window.
-		if hasInlineStore && hasMachine &&
-			(prev == proto.StatusDone || prev == proto.StatusIdle) &&
-			(sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
-			(sess.Rev != was.Rev || sess.LastText != was.LastText) &&
-			fm.isAssistant(sess) {
-			inlineUpdates = append(inlineUpdates, SessionRef{MachineID: machine, SessionID: sess.SessionID})
+		// Register inline persona-view blocks when an assistant session advances without a normal turn-end settle:
+		//   - stopped -> stopped (for example an unexported runtime turn flushing final persisted item ids), or
+		//   - working -> working / stopped -> working (continuous queued turns or wakes keeping StatusWorking).
+		isAsst := sess.Assistant || (hasMachine && fm.isAssistant(sess))
+		if hasInlineStore && isAsst {
+			if (prev == proto.StatusDone || prev == proto.StatusIdle) &&
+				(sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
+				(sess.Rev != was.Rev || sess.LastText != was.LastText) {
+				inlineUpdates = append(inlineUpdates, SessionRef{MachineID: machine, SessionID: sess.SessionID})
+			} else if sess.Status == proto.StatusWorking &&
+				(wasWorking || prev == proto.StatusDone || prev == proto.StatusIdle) &&
+				(sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt) || (sess.WokeByTask && !was.WokeByTask)) {
+				workingInlineUpdates = append(workingInlineUpdates, workingInlineUpdate{
+					ref: SessionRef{MachineID: machine, SessionID: sess.SessionID},
+					agy: isAntigravityInlineSession(sess.SessionID, sess),
+				})
+			}
 		}
 		if sess.Status != prev && sess.Status != proto.StatusWorking && !(wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle)) {
 			// Stopped with no end seen (a restart, an interrupt, a card): a meeting turn there is over (meeting_turns.go).
@@ -133,9 +142,6 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.reconcileAgentSendReplyWaits(machine, list, now)
 	}
 	s.fleetKeep(machine, list, connected, unsure, before, reconnected)
-	for _, ref := range a2aIdleRefs {
-		s.inOrder(func() { s.a2aRecipientIdle(context.Background(), ref) })
-	}
 	cfg := s.settings(context.Background())
 	mainSession, mainMachine := cfg.Main, cfg.mainRouteMachine()
 	for _, sess := range list {
@@ -147,11 +153,17 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	for _, ref := range inlineUpdates {
 		s.inOrder(func() { go s.registerInlineTurn(context.Background(), ref) })
 	}
+	for _, u := range workingInlineUpdates {
+		s.inOrder(func() { s.reconcileWorkingInlineTurn(s.runCtx(), u.ref, u.agy) })
+	}
 	for _, sess := range unsure {
 		go s.reconnectedTurnEnd(machine, sess, now)
 	}
 	s.roundsSeen(list)      // whose round each conversation is on (owner_preempt.go)
 	s.ownerRoundsSeen(list) // the owner-turn gates end with their rounds (relay_presence.go, #6394)
+	for _, ref := range a2aIdleRefs {
+		s.inOrder(func() { s.a2aRecipientIdle(context.Background(), ref) })
+	}
 	s.sessionsChanged(machine)
 	s.searchWake() // the chat search index reads what changed (search_index.go)
 	s.historyWake()

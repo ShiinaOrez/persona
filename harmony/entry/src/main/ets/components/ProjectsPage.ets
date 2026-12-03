@@ -713,7 +713,7 @@ export struct ProjectsPage {
   @Builder headerLine(line:ProjectLine) {
     Row({space:8}) {
       if (line.kind === 'host') {
-        Stack() { SymbolGlyph(Symbols.device).fontSize('17vp').fontColor([Colors.ink]) }.width(29).height(29).backgroundColor(Colors.surface).borderRadius(Tokens.radiusControl)
+        Stack() { SymbolGlyph(Symbols.machine).fontSize('17vp').fontColor([Colors.ink]) }.width(29).height(29).backgroundColor(Colors.surface).borderRadius(Tokens.radiusControl)
         Column({ space: 3 }) {
           Text(line.project.machine).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
             .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis}).id('projects.host_name')
@@ -721,7 +721,7 @@ export struct ProjectsPage {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (!this.narrowOutline()) this.counts(line.project.hostKey)
       } else {
-        SymbolGlyph(Symbols.folder).fontSize('17vp').fontColor([Colors.secondary]).width(18)
+        SymbolGlyph(Symbols.folder).fontSize('16vp').fontColor([Colors.secondary]).width(18)
         Text(line.project.title).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(FontWeight.Bold)
           .fontColor(Colors.ink).layoutWeight(1).maxLines(this.narrowOutline() ? 3 : 1).textOverflow({overflow:TextOverflow.Ellipsis})
       }
@@ -748,22 +748,23 @@ export struct ProjectsPage {
       Row({space:6}) {
         Stack() {
           if (line.tree!.main) SymbolGlyph($r('sys.symbol.house')).fontSize('14vp').fontColor([Colors.secondary])
+          else if (line.level === 0) SymbolGlyph(Symbols.folder).fontSize('16vp').fontColor([Colors.secondary])
         }.width(18)
         if (this.narrowOutline()) {
           Column({space:3}) {
             Row({space:5}) {
-              Text(line.tree!.title).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600).fontColor(line.tree!.online && line.tree!.activeCount ? Colors.ink : Colors.secondary).layoutWeight(1)
+              Text(line.tree!.title).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontWeight(FontWeight.Medium).fontColor(line.tree!.online && line.tree!.activeCount ? Colors.ink : Colors.secondary).layoutWeight(1)
               if (line.tree!.pinnedAt > 0) SymbolGlyph($r('sys.symbol.pin')).fontSize('12vp').fontColor([Colors.link])
             }.width('100%')
             if (this.treeSummary(line)) Text(this.treeSummary(line)).fontSize(Tokens.typeSize('label', this.isCompact)).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary).maxLines(4)
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         } else {
-          Text(line.tree!.title).fontSize(Tokens.typeSize('cardTitle', this.isCompact)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600).fontColor(line.tree!.online && line.tree!.activeCount ? Colors.ink : Colors.secondary)
+          Text(line.tree!.title).fontSize(Tokens.typeSize('secondary', this.isCompact)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontWeight(FontWeight.Medium).fontColor(line.tree!.online && line.tree!.activeCount ? Colors.ink : Colors.secondary)
             .constraintSize({maxWidth:this.treeDetail(line.tree!) ? '56%' : '74%'}).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis})
           if (line.tree!.pinnedAt > 0) SymbolGlyph($r('sys.symbol.pin')).fontSize('12vp').fontColor([Colors.link])
           if (line.tree!.main) Text(tr('project_checkout_primary')).fontSize(Tokens.typeSize('badge', this.isCompact)).minFontScale(Tokens.typeMinScale('badge')).maxFontScale(Tokens.typeMaxScale('badge'))
-            .fontWeight(FontWeight.Medium).fontColor(Colors.link)
-            .backgroundColor(Colors.selection).borderRadius(Tokens.radiusBadge).padding({left:6,right:6,top:2,bottom:2}).maxLines(1)
+            .fontWeight(FontWeight.Medium).fontColor(Colors.secondary)
+            .backgroundColor(Colors.control).borderRadius(Tokens.radiusBadge).padding({left:6,right:6,top:2,bottom:2}).maxLines(1)
           if (this.treeDetail(line.tree!)) {
             Row() {
               Text(this.treeDetail(line.tree!)).fontSize(Tokens.typeSize('badge', this.isCompact)).minFontScale(Tokens.typeMinScale('badge')).maxFontScale(Tokens.typeMaxScale('badge'))
@@ -864,7 +865,7 @@ export struct ProjectsPage {
             bottomLeft:entry.item.last ? PhoneStyle.cardRadius : 0,bottomRight:entry.item.last ? PhoneStyle.cardRadius : 0})
           .shadow(entry.item.last && entry.item.kind !== 'host' && entry.item.kind !== 'idle-projects' && !this.floatingAgentCards ?
             PhoneStyle.cardElevation(nativeEnvironment.dark) : { radius: 0, color: Color.Transparent })
-          .margin({bottom:entry.item.last && this.lines[entry.index+1]?.kind !== 'host' ? 12 : 0})
+          .margin({bottom:entry.item.last && this.lines[entry.index+1]?.kind !== 'host' ? 10 : 0})
       }
     }).key((line:ProjectLine) => line.key).virtualScroll({totalCount:this.lines.length,reusable:false})
   }
@@ -907,7 +908,7 @@ export struct ProjectsPage {
         Flex({wrap:FlexWrap.Wrap,alignItems:ItemAlign.Center,alignContent:FlexAlign.Center,space:{main:LengthMetrics.vp(8),cross:LengthMetrics.vp(5)}}) {
           Button({type:ButtonType.Capsule}) {
             Row({space:6}) {
-              SymbolGlyph(Symbols.device).fontSize(String(19*this.spaceCaptionScale(13))+'vp').fontColor([Colors.link])
+              SymbolGlyph(Symbols.machine).fontSize(String(19*this.spaceCaptionScale(13))+'vp').fontColor([Colors.link])
                 .width(22.5*this.spaceCaptionScale(13)).height(15.5*this.spaceCaptionScale(13))
               Text(tree.machineTitle).fontSize(Tokens.typeSize('caption', this.isCompact)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontWeight(600).fontColor(Colors.link).maxLines(2)
               SymbolGlyph(Symbols.expand).fontSize(String(11*this.spaceCaptionScale(12))+'vp').fontColor([Colors.link])

@@ -28,16 +28,48 @@ const (
 // Missing policies on older saved plans are fixed too: inferred intent cannot
 // authorize moving work (and its local directory) to a different computer.
 func (t *PlanTask) normalizeMachinePolicy() error {
-	if t.backendWorkspace() {
-		t.MachinePolicy = machineFixed
-	}
 	if t.MachinePolicy == "" {
 		t.MachinePolicy = machineFixed
 	}
 	if t.MachinePolicy != machineFixed && t.MachinePolicy != machineFlexible {
 		return fmt.Errorf("unknown machine_policy %q; use fixed or flexible", t.MachinePolicy)
 	}
+	if t.machineLocalWorkspace() {
+		t.MachinePolicy = machineFixed
+	}
 	return nil
+}
+
+// A checkout selected explicitly or already allocated belongs to its computer. An inferred directory can be resolved again.
+func (t *PlanTask) machineLocalWorkspace() bool {
+	return t.inPane != "" || t.Start != nil && t.Start.State == remedying && t.Start.Pane != "" ||
+		t.usesPreparedWorkspace() ||
+		t.Workspace != nil && t.Workspace.Mode == workspaceExisting && !t.WorkspaceInferred ||
+		t.WorkspaceResolved != nil && (t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused)
+}
+
+func (t *PlanTask) canReroute() bool {
+	return t.MachinePolicy == machineFlexible && !t.machineLocalWorkspace()
+}
+
+func (s *Service) taskRerouteWorkspace(ctx context.Context, task PlanTask, from, alt Device) bool {
+	p := placementOf(ctx)
+	if key, args, err := s.machineMatchesPlacementConstraintsWith(ctx, task, alt, true); err != nil {
+		p.hit(alt.ID, key, args)
+		return false
+	}
+	if task.scratchWorkspace() {
+		if !alt.ScratchWorkspace {
+			p.hit(alt.ID, "scratch_unsupported", nil)
+		}
+		return alt.ScratchWorkspace
+	}
+	cwd := rehome(task.Cwd, from, alt)
+	if assistantWorkspace(alt, cwd) {
+		p.hit(alt.ID, "assistant_workspace", nil)
+		return false
+	}
+	return s.taskDirectoryExists(ctx, alt.ID, cwd)
 }
 
 // placeTask names t's machine by its id and makes ~ in its directory that machine's home; false: no such machine.
@@ -54,7 +86,7 @@ func (s *Service) placeTask(ctx context.Context, t *PlanTask) bool {
 // healthyPlace moves t off a machine where its launcher failed its health check, to one where it works and the directory exists
 // (launcher_health_check.go); its why says so. False: it stays.
 func (s *Service) healthyPlace(ctx context.Context, t *PlanTask) bool {
-	if t.MachinePolicy != machineFlexible {
+	if !t.canReroute() {
 		return false
 	}
 	m, ok := s.machineByName(ctx, t.Machine)
@@ -62,16 +94,7 @@ func (s *Service) healthyPlace(ctx context.Context, t *PlanTask) bool {
 		return false
 	}
 	launcher := s.startLauncher(ctx, t.Launcher)
-	suitable := func(alt Device) bool {
-		if t.scratchWorkspace() {
-			if !alt.ScratchWorkspace {
-				placementOf(ctx).hit(alt.ID, "scratch_unsupported", nil)
-				return false
-			}
-			return true
-		}
-		return s.taskDirectoryExists(ctx, alt.ID, rehome(t.Cwd, m, alt))
-	}
+	suitable := func(alt Device) bool { return s.taskRerouteWorkspace(ctx, *t, m, alt) }
 	var alt Device
 	var note string
 	var moved bool
@@ -145,6 +168,11 @@ func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, ow
 		if err := s.readonlyLauncherRefusal(ctx, m, params, agent); err != nil {
 			return startAgent{}, err
 		}
+	}
+	if _, bare := bareModelFamily(t.Model); bare {
+		// A bare family name ("gemini") is now the launcher's model of that family, or left out for its default
+		// (fitStartModel), on the task too whether or not the launcher was swapped: the card and a retry name that.
+		t.Model, _ = params["model"].(string)
 	}
 	if note == "" {
 		return agent, nil
@@ -314,7 +342,7 @@ func appendDeferredPromptSection(prompt, section string) string {
 // up again after the start could find another, or none). A failed start counts against the launcher there.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
 	p := newPlacement(t.Machine, "enforce")
-	if prev := t.Placement; prev != nil && (prev.TaskID == "" && t.Reroute != nil || prev.ReasonKey == placementReasonExtension || prev.ReasonKey == placementReasonFallback) {
+	if prev := t.Placement; prev != nil && prev.isPending() && (prev.TaskID == "" && t.Reroute != nil || prev.ReasonKey == placementReasonExtension || prev.ReasonKey == placementReasonFallback) {
 		// Start on the landing shown on the plan card or chosen by automatic placement, retaining its audit evidence.
 		if prev.ID != "" && (prev.ReasonKey == placementReasonExtension || prev.ReasonKey == placementReasonFallback) {
 			p.ID = prev.ID
@@ -322,12 +350,12 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				p.At = prev.At
 			}
 		}
-		p.Requested, p.ReasonKey, p.Reason = prev.Requested, prev.ReasonKey, prev.Reason
+		p.Requested, p.Target, p.ReasonKey, p.Reason = prev.Requested, firstNonEmpty(prev.Target, t.Machine), prev.ReasonKey, prev.Reason
 		p.Candidates = prev.cloneCandidates()
 	}
 	p.TaskID = t.TodoID
 	ctx = context.WithValue(ctx, placementKey{}, p)
-	defer func() { s.finishPlanPlacement(ctx, p, t, sid, err) }()
+	defer func() { s.finishPlanPlacement(ctx, p, t, mid, sid, err) }()
 	t.startedAgent = ""
 	t.deferredStart = nil
 	if err := s.checkClaimedGatewayStart(ctx, *t); err != nil {
@@ -555,6 +583,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			})
 		}
 	}
+	if _, blocked := s.modelQuotaUnavailable(ctx, m.ID, t.Launcher, t.Model); blocked {
+		return "", "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": t.Model})
+	}
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}
@@ -771,10 +802,40 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	// Remember the sessions already there, so a start whose answer never comes back can adopt only the session it
 	// created (the same reconciliation agent_start gets, tools.go): a slow link can leave the node building the tab
-	// after the hub's wait ends (#6540). Its own short bound keeps a slow list out of the start's wait.
-	lctx, lcancel := context.WithTimeout(ctx, agentStartListTimeout)
-	knownIDs := s.knownSessionIDs(lctx, m.ID)
-	lcancel()
+	// after the hub's wait ends (#6540). Capture once per start lifecycle so automatic retries still recognize a late
+	// session created by the first timed-out attempt (#21106). Its own short bound keeps a slow list out of the wait.
+	if t.startAttemptAt.IsZero() {
+		t.startAttemptAt = time.Now().UTC()
+	}
+	knownIDs := t.preStartSessionIDs
+	if knownIDs == nil {
+		lctx, lcancel := context.WithTimeout(ctx, agentStartListTimeout)
+		knownIDs = s.knownSessionIDs(lctx, m.ID)
+		lcancel()
+		t.preStartSessionIDs = knownIDs
+	}
+	// Assign a durable op_id before dispatching session.start so retries and manual task_retry can reconcile via
+	// start.status(op_id) and node-side beginStartOp deduplication (#21106).
+	if _, hasOp := params["op_id"]; !hasOp && t.TodoID != "" {
+		if t.StartOpID == "" {
+			t.StartOpID = "op_" + randomHex(12)
+			if t.planID != "" {
+				pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
+				if saveErr := s.patchPlanTask(pctx, t.planID, t.planIndex, func(pt *PlanTask) {
+					if pt.TodoID == t.TodoID && pt.StartOpID == "" {
+						pt.StartOpID = t.StartOpID
+					}
+				}); saveErr != nil {
+					s.logf("task %s: save start_op_id: %v", t.TodoID, saveErr)
+				}
+				pcancel()
+			}
+		}
+		params["op_id"] = t.StartOpID
+	}
+	if t.TodoID != "" && t.hasDedicatedTaskWorkspace() {
+		params["exclusive_workspace"] = true
+	}
 	// Name the session ourselves for a Claude start, so an unanswered start is reconciled by this exact id: two
 	// workspace-none tasks share a directory and would otherwise be able to adopt each other's sessions. Agents that
 	// pick their own ids keep the heuristic fallback with its open-todo exclusion (session_adopt.go).
@@ -793,7 +854,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if companionTarget && (t.Role == roleLeader || t.Parent != "") && (deferredText != "" || len(deferredImages) > 0) {
 		params["defer_mcp"] = true
 		if id, _ := params["client_msg_id"].(string); id == "" {
-			params["client_msg_id"] = newStartSessionID() // the post-link send has the same once-only identity as an immediate start
+			params["client_msg_id"] = "task-start:" + newStartSessionID() // once-only task-start identity, never mistaken for owner input
 		}
 	}
 	noteDeferredStart := func(session proto.Session) {
@@ -872,6 +933,45 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			return "", "", err
 		}
 		s.recordStartFailure(ctx, m.ID, s.startLauncher(ctx, picked), err)
+		if refusedWith(err, proto.CodeWorkspaceSessionActive) && t.hasDedicatedTaskWorkspace() {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
+			rm, rsid, found, _, _ := s.startedMeanwhile(rctx, *t)
+			rcancel()
+			if found && rsid != "" {
+				s.logf("task %s: workspace already holds late session %s/%s; adopting instead of failing", t.TodoID, rm, rsid)
+				sess, _ := s.session(context.WithoutCancel(ctx), rm, rsid)
+				t.startedAgent = cmp.Or(sess.Agent, fit.snapshot)
+				noteDeferredStart(sess)
+				s.nameAgentTabLater(agentTabNameStart(rm, sess, params["tab_name"].(string), t.Title))
+				return rm, rsid, nil
+			}
+		}
+		if startResultUnknown(err) {
+			if opID := cmp.Or(t.StartOpID, t.HandoffID); opID != "" {
+				qctx, qcancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartListTimeout)
+				st, ok := s.queryStartOpStatus(qctx, m.ID, opID)
+				qcancel()
+				if ok {
+					switch st.State {
+					case proto.StartStatusStarted:
+						if rsid := strings.TrimSpace(st.SessionID.String()); rsid != "" {
+							if linked, lok := s.openTodoSessionIDs(context.WithoutCancel(ctx), m.ID); lok && !linked[rsid] {
+								s.logf("task %s: start.status(%s) confirmed session %s/%s; adopting", t.TodoID, opID, m.ID, rsid)
+								sess, _ := s.session(context.WithoutCancel(ctx), m.ID, rsid)
+								t.startedAgent = cmp.Or(sess.Agent, fit.snapshot)
+								noteDeferredStart(sess)
+								s.nameAgentTabLater(agentTabNameStart(m.ID, sess, params["tab_name"].(string), t.Title))
+								return m.ID, rsid, nil
+							}
+						}
+					case proto.StartStatusPending:
+						// The node confirmed the original start is still running; hand back to auto-retry's
+						// start.status wait rather than polling or launching another start (#21106).
+						return "", "", err
+					}
+				}
+			}
+		}
 		if !t.usesPreparedWorkspace() && startResultUnknown(err) {
 			if t.startWithoutReplay() {
 				if expectID != "" {

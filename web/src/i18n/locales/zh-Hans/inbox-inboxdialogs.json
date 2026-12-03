@@ -26,5 +26,6 @@
   "target_new_agent": "新建 Agent…",
   "target_new_agent_sub": "选择电脑、目录和模型",
   "last_time": "上次",
-  "last_gone": "上次处理此事项的 Agent 已结束，本次将默认交由主对话处理。"
+  "last_gone": "上次处理此事项的 Agent 已结束，本次将默认交由主对话处理。",
+  "last_conversation_gone": "上次选的对话当前不可用，已改选主对话。"
 }

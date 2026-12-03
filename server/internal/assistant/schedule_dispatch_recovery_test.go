@@ -1,0 +1,564 @@
+package assistant
+
+import (
+	"context"
+	"runtime"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// crashAfterTasksSaveStore persists tasksKey to the underlying store and immediately kills the caller goroutine,
+// modeling a manager restart between marking a scheduled run started in assistant.tasks and dispatching runTask.
+type crashAfterTasksSaveStore struct {
+	Store
+	mu      sync.Mutex
+	armed   bool
+	crashed chan struct{}
+}
+
+func (st *crashAfterTasksSaveStore) PutSetting(ctx context.Context, key string, value any) error {
+	err := st.Store.PutSetting(ctx, key, value)
+	if err != nil || key != tasksKey {
+		return err
+	}
+	st.mu.Lock()
+	crash := st.armed
+	if crash {
+		st.armed = false
+	}
+	st.mu.Unlock()
+	if crash {
+		close(st.crashed)
+		runtime.Goexit()
+	}
+	return nil
+}
+
+func (st *crashAfterTasksSaveStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
+	return st.Store.(delayedWaitCAS).CompareSetting(ctx, key, revision, value)
+}
+
+// crashBeforeTasksSaveStore aborts right before saving tasksKey, modeling a restart after persisting a pending
+// dispatch in delayed_waits but before assistant.tasks committed started(now).
+type crashBeforeTasksSaveStore struct {
+	Store
+	mu      sync.Mutex
+	armed   bool
+	crashed chan struct{}
+}
+
+func (st *crashBeforeTasksSaveStore) PutSetting(ctx context.Context, key string, value any) error {
+	if key == tasksKey {
+		st.mu.Lock()
+		crash := st.armed
+		if crash {
+			st.armed = false
+		}
+		st.mu.Unlock()
+		if crash {
+			close(st.crashed)
+			runtime.Goexit()
+		}
+	}
+	return st.Store.PutSetting(ctx, key, value)
+}
+
+func (st *crashBeforeTasksSaveStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
+	return st.Store.(delayedWaitCAS).CompareSetting(ctx, key, revision, value)
+}
+
+func saveTasksForDispatchTest(t *testing.T, s *Service, tasks ...Task) {
+	t.Helper()
+	sc := setTasks(s, tasks...)
+	sc.mu.Lock()
+	err := s.saveLocked(sc, sc.tasks)
+	sc.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunDueRestartBetweenStartedAndDispatch(t *testing.T) {
+	stores := []struct {
+		name string
+		make func(*testing.T) Store
+	}{
+		{name: "shared store", make: func(*testing.T) Store { return withDelayedWaitCAS(&memStore{}) }},
+		{name: "postgresql", make: func(t *testing.T) Store { return taskRecoveryDatabase(t) }},
+	}
+
+	for _, backend := range stores {
+		t.Run(backend.name, func(t *testing.T) {
+			t.Run("one-off dispatches on replacement manager", func(t *testing.T) {
+				st := backend.make(t)
+				n := readyHub()
+				first := newServiceOn(t, n, st)
+				now := time.Now().UTC()
+				due := now.Add(-time.Minute)
+				task := Task{ID: "once_crash", Title: "Check deployment", Prompt: "Check status", Repeat: repeatOnce,
+					At: due, Enabled: true}
+				saveTasksForDispatchTest(t, first, task)
+
+				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+				first.setStore(func() Store { return crashStore })
+				go first.runDue(context.Background(), now)
+				select {
+				case <-crashStore.crashed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("first manager did not commit assistant.tasks")
+				}
+				if got := n.sent(); got != 0 {
+					t.Fatalf("crashed manager sent %d times before restart, want 0", got)
+				}
+
+				// Confirm assistant.tasks already consumed the one-off before the replacement boots.
+				var persisted []Task
+				if _, err := st.Setting(context.Background(), tasksKey, &persisted); err != nil {
+					t.Fatal(err)
+				}
+				if len(persisted) != 1 || persisted[0].Enabled || !persisted[0].LastRun.Equal(now) {
+					t.Fatalf("persisted tasks = %+v, want disabled one-off marked started at %v", persisted, now)
+				}
+
+				// Keep s1 working until watchScheduledRun itself polls it, then mark it done so delayed_waits clears deterministically.
+				n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusWorking,
+					State: proto.StateWorking, Assistant: true})
+
+				second := newServiceOn(t, n, st)
+				second.turnPoll = 20 * time.Millisecond
+				runCtx, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go second.Run(runCtx)
+				waitFor(t, "replacement manager to dispatch the interrupted one-off", func() bool {
+					return n.sent() == 1
+				})
+				waitFor(t, "recovered one-off run to be recorded", func() bool {
+					_, runs := scheduleState(second)
+					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+					})
+				})
+				waitFor(t, "watchScheduledRun to observe the running one-off session", func() bool {
+					return n.watcherReadAfter(0, "s1") != ""
+				})
+				n.setItems(proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"})
+				n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusDone,
+					State: proto.StateIdle, Assistant: true, LastText: "Checked"})
+				waitFor(t, "completed watcher to clear delayed_waits", func() bool {
+					doc, err := second.readDelayedWaits(context.Background())
+					return err == nil && len(doc.Waits) == 0
+				})
+				stop()
+
+				third := newServiceOn(t, n, st)
+				third.restoreDelayedWaits(context.Background())
+				if got := n.sent(); got != 1 {
+					t.Fatalf("third manager dispatched again: sends=%d, want 1", got)
+				}
+			})
+
+			t.Run("timely daily dispatches within catch-up window", func(t *testing.T) {
+				st := backend.make(t)
+				n := readyHub()
+				n.settings = &Settings{Timezone: "UTC"}
+				first := newServiceOn(t, n, st)
+				due := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Minute)
+				admitAt := due.Add(time.Second)
+				task := Task{ID: "daily_timely", Title: "Morning brief", Prompt: "Summarize", Repeat: repeatDaily,
+					Time: due.Format("15:04"), Enabled: true, LastRun: due.Add(-24 * time.Hour)}
+				saveTasksForDispatchTest(t, first, task)
+
+				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+				first.setStore(func() Store { return crashStore })
+				go first.runDue(context.Background(), admitAt)
+				select {
+				case <-crashStore.crashed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("first manager did not commit assistant.tasks")
+				}
+				if got := n.sent(); got != 0 {
+					t.Fatalf("crashed manager sent %d times before restart, want 0", got)
+				}
+
+				second := newServiceOn(t, n, st)
+				runCtx, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go second.Run(runCtx)
+				waitFor(t, "replacement manager to dispatch the timely daily task", func() bool {
+					return n.sent() == 1
+				})
+				waitFor(t, "timely daily run to be recorded", func() bool {
+					_, runs := scheduleState(second)
+					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+					})
+				})
+			})
+
+			t.Run("stale daily records visible skip after long outage", func(t *testing.T) {
+				st := backend.make(t)
+				n := readyHub()
+				n.settings = &Settings{Timezone: "UTC"}
+				first := newServiceOn(t, n, st)
+				due := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute)
+				admitAt := due.Add(time.Minute)
+				task := Task{ID: "daily_stale", Title: "Morning brief", Prompt: "Summarize", Repeat: repeatDaily,
+					Time: due.Format("15:04"), Enabled: true, LastRun: due.Add(-24 * time.Hour)}
+				saveTasksForDispatchTest(t, first, task)
+
+				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+				first.setStore(func() Store { return crashStore })
+				go first.runDue(context.Background(), admitAt)
+				select {
+				case <-crashStore.crashed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("first manager did not commit assistant.tasks")
+				}
+				if got := n.sent(); got != 0 {
+					t.Fatalf("crashed manager sent %d times before restart, want 0", got)
+				}
+
+				second := newServiceOn(t, n, st)
+				runCtx, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go second.Run(runCtx)
+				wantReason := i18n.T(second.lang(context.Background()), "assistant-schedule.missed")
+				waitFor(t, "stale interrupted daily run to record a visible skip", func() bool {
+					_, runs := scheduleState(second)
+					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runSkipped && r.Error == wantReason && r.Due.Equal(due)
+					})
+				})
+				if got := n.sent(); got != 0 {
+					t.Fatalf("stale interrupted daily run dispatched %d times, want 0", got)
+				}
+				waitFor(t, "stale skip recovery to clear delayed_waits", func() bool {
+					doc, err := second.readDelayedWaits(context.Background())
+					return err == nil && len(doc.Waits) == 0
+				})
+				cur, ok := taskByID(second, task.ID)
+				if !ok || cur.LastStatus != runSkipped || cur.LastError != wantReason {
+					t.Fatalf("task status after stale skip = %+v, want skipped (%q)", cur, wantReason)
+				}
+			})
+
+			t.Run("timely interval dispatches before next slot", func(t *testing.T) {
+				st := backend.make(t)
+				n := readyHub()
+				first := newServiceOn(t, n, st)
+				now := time.Now().UTC()
+				due := now.Add(-time.Minute)
+				task := Task{ID: "interval_timely", Title: "Patrol", Prompt: "Check", Repeat: repeatInterval,
+					EveryMinutes: 30, At: due, Enabled: true}
+				saveTasksForDispatchTest(t, first, task)
+
+				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+				first.setStore(func() Store { return crashStore })
+				go first.runDue(context.Background(), now)
+				select {
+				case <-crashStore.crashed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("first manager did not commit assistant.tasks")
+				}
+
+				second := newServiceOn(t, n, st)
+				runCtx, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go second.Run(runCtx)
+				waitFor(t, "replacement manager to dispatch the timely interval run", func() bool {
+					return n.sent() == 1
+				})
+				waitFor(t, "recovered interval run to be recorded", func() bool {
+					_, runs := scheduleState(second)
+					return slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runOK && r.Due.Equal(due)
+					})
+				})
+			})
+
+			t.Run("stale interval records visible skip when next slot is already due", func(t *testing.T) {
+				st := backend.make(t)
+				n := readyHub()
+				first := newServiceOn(t, n, st)
+				admitAt := time.Now().UTC().Add(-2 * time.Hour)
+				due := admitAt.Add(-time.Minute)
+				task := Task{ID: "interval_stale", Title: "Patrol", Prompt: "Check", Repeat: repeatInterval,
+					EveryMinutes: 30, At: due, Enabled: true}
+				saveTasksForDispatchTest(t, first, task)
+
+				crashStore := &crashAfterTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+				first.setStore(func() Store { return crashStore })
+				go first.runDue(context.Background(), admitAt)
+				select {
+				case <-crashStore.crashed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("first manager did not commit assistant.tasks")
+				}
+
+				second := newServiceOn(t, n, st)
+				runCtx, stop := context.WithCancel(context.Background())
+				t.Cleanup(stop)
+				go second.Run(runCtx)
+				// Crashed occurrence must be visibly skipped, while scheduleLoop dispatches the current slot once.
+				waitFor(t, "crashed interval occurrence to be recorded as skipped and current slot to dispatch once", func() bool {
+					_, runs := scheduleState(second)
+					hasSkip := slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runSkipped && r.Due.Equal(due)
+					})
+					hasCurrent := slices.ContainsFunc(runs, func(r ScheduleRun) bool {
+						return r.RefID == task.ID && r.Status == runOK && !r.Due.Equal(due)
+					})
+					return hasSkip && hasCurrent
+				})
+				if got := n.sent(); got != 1 {
+					t.Fatalf("stale interval restart dispatched %d times, want 1 (only current slot)", got)
+				}
+			})
+		})
+	}
+}
+
+func TestRunDueUncommittedPendingDispatchDropsWithoutDoubleSend(t *testing.T) {
+	st := withDelayedWaitCAS(&memStore{})
+	n := readyHub()
+	first := newServiceOn(t, n, st)
+	now := time.Now().UTC()
+	due := now.Add(-time.Minute)
+	task := Task{ID: "uncommitted_once", Title: "Once", Prompt: "Go", Repeat: repeatOnce, At: due, Enabled: true}
+	saveTasksForDispatchTest(t, first, task)
+
+	crashStore := &crashBeforeTasksSaveStore{Store: st, armed: true, crashed: make(chan struct{})}
+	first.setStore(func() Store { return crashStore })
+	go first.runDue(context.Background(), now)
+	select {
+	case <-crashStore.crashed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first manager did not reach tasksKey save")
+	}
+
+	// delayed_waits holds the uncommitted wait, while assistant.tasks still has the task enabled with zero LastRun.
+	doc, err := first.readDelayedWaits(context.Background())
+	if err != nil || len(doc.Waits) != 1 || doc.Waits[0].Kind != delayedScheduledDispatch {
+		t.Fatalf("pending waits before restart = %+v, err=%v", doc.Waits, err)
+	}
+
+	second := newServiceOn(t, n, st)
+	runCtx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go second.Run(runCtx)
+	waitFor(t, "replacement manager to run the uncommitted task once", func() bool {
+		_, runs := scheduleState(second)
+		return len(runs) == 1 && runs[0].RefID == task.ID && runs[0].Status == runOK
+	})
+	if got := n.sent(); got != 1 {
+		t.Fatalf("uncommitted dispatch produced %d sends, want 1", got)
+	}
+}
+
+func TestRunDueClaimedDispatchRecoversDeliveryUnknownWithoutResend(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(*testing.T) Store
+	}{
+		{name: "shared store", make: func(*testing.T) Store { return withDelayedWaitCAS(&memStore{}) }},
+		{name: "postgresql", make: func(t *testing.T) Store { return taskRecoveryDatabase(t) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := tc.make(t)
+			n := readyHub()
+			first := newServiceOn(t, n, st)
+			now := time.Now().UTC()
+			due := now.Add(-time.Minute)
+			task := Task{ID: "claimed_crash", Title: "Daily sync", Prompt: "Sync", Repeat: repeatDaily,
+				Time: due.Format("15:04"), Enabled: true, LastRun: now}
+			saveTasksForDispatchTest(t, first, task)
+
+			w := newScheduledDispatchWait(task, due, now, now)
+			if err := first.persistScheduledDispatches(context.Background(), []delayedWait{w}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := first.claimDelayedWait(context.Background(), w.ID, "interrupted", now); err != nil || !ok {
+				t.Fatalf("claimDelayedWait = %v, %v", ok, err)
+			}
+
+			// First recovery attempt fails runsKey write: wait must remain fenced (Unknown=true) and not notify twice.
+			failedWrite := &failOnePutStore{Store: st, key: runsKey}
+			second := newServiceOn(t, n, failedWrite)
+			if second.restoreDelayedWaits(context.Background()) {
+				t.Fatal("restoreDelayedWaits unexpectedly succeeded when runsKey write failed")
+			}
+			doc, err := second.readDelayedWaits(context.Background())
+			if err != nil || len(doc.Waits) != 1 || !doc.Waits[0].Unknown {
+				t.Fatalf("fenced unknown dispatch was lost after runsKey failure: %+v, err=%v", doc.Waits, err)
+			}
+			if got := n.sent(); got != 0 {
+				t.Fatalf("claimed dispatch was resent %d times during failed recovery", got)
+			}
+			if got := len(n.pushed()); got != 0 {
+				t.Fatalf("failed persistence pushed %d times prematurely, want 0", got)
+			}
+
+			// Next recovery succeeds: records delivery_unknown, notifies once, never resends, clears delayed_waits.
+			third := newServiceOn(t, n, st)
+			if !third.restoreDelayedWaits(context.Background()) {
+				t.Fatal("third.restoreDelayedWaits returned false")
+			}
+			if got := n.sent(); got != 0 {
+				t.Fatalf("claimed dispatch was resent %d times, want 0", got)
+			}
+			wantBody := i18n.T(third.lang(context.Background()), "assistant-schedule.dispatch_unknown")
+			_, runs := scheduleState(third)
+			if len(runs) != 1 || runs[0].RefID != task.ID || runs[0].Status != runFailed || !runs[0].DeliveryUnknown ||
+				runs[0].Error != wantBody || !runs[0].Due.Equal(due) {
+				t.Fatalf("recovered unknown run = %+v", runs)
+			}
+			cur, ok := taskByID(third, task.ID)
+			if !ok || cur.LastStatus != runFailed || cur.LastError != wantBody {
+				t.Fatalf("task status after delivery_unknown = %+v", cur)
+			}
+			pushes := n.pushed()
+			if len(pushes) != 1 || pushes[0].Body != wantBody {
+				t.Fatalf("delivery_unknown pushes = %+v, want 1 with %q", pushes, wantBody)
+			}
+			doc, err = third.readDelayedWaits(context.Background())
+			if err != nil || len(doc.Waits) != 0 {
+				t.Fatalf("recovered unknown dispatch remained in delayed_waits: %+v, err=%v", doc.Waits, err)
+			}
+
+			// Fourth boot is idempotent: no resend, no second notification, no duplicate history entry.
+			fourth := newServiceOn(t, n, st)
+			fourth.restoreDelayedWaits(context.Background())
+			if n.sent() != 0 || len(n.pushed()) != 1 {
+				t.Fatalf("repeated recovery resent or notified again: sends=%d pushes=%d", n.sent(), len(n.pushed()))
+			}
+			if _, runs := scheduleState(fourth); len(runs) != 1 {
+				t.Fatalf("repeated recovery duplicated history: %+v", runs)
+			}
+		})
+	}
+}
+
+func TestRunDueDispatchedRunRebuildsWatcherAfterRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(*testing.T) Store
+	}{
+		{name: "shared store", make: func(*testing.T) Store { return withDelayedWaitCAS(&memStore{}) }},
+		{name: "postgresql", make: func(t *testing.T) Store { return taskRecoveryDatabase(t) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := tc.make(t)
+			n := readyHub()
+			n.setSessions("server", proto.Session{
+				MachineID: "server", SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking,
+				Assistant: true, Cwd: "/home/me/.persona/assistant",
+			})
+
+			ctx1, cancel1 := context.WithCancel(context.Background())
+			first := newServiceOn(t, n, st)
+			first.running.Store(&ctx1)
+			first.turnPoll = 20 * time.Millisecond
+			first.runRetry = time.Hour
+
+			now := time.Now().UTC()
+			due := now.Add(-time.Minute)
+			task := Task{ID: "watch_rebuild", Title: "Nightly check", Prompt: "Check logs", Repeat: repeatInterval,
+				EveryMinutes: 60, At: due, Enabled: true}
+			saveTasksForDispatchTest(t, first, task)
+
+			first.runDue(ctx1, now)
+			first.sched.inflight.Wait()
+			if got := n.sent(); got != 1 {
+				t.Fatalf("first manager sent %d times, want 1", got)
+			}
+			waitFor(t, "dispatched run to enter watching state in delayed_waits", func() bool {
+				doc, err := first.readDelayedWaits(context.Background())
+				return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
+			})
+
+			// Manager 1 shuts down while the turn is still running.
+			cancel1()
+			// While restarted, the turn finishes on the node with a terminal model API error.
+			errText := "API Error: 400 invalid_request_error: bad request"
+			n.setItems(proto.Item{ID: "err-1", Role: "assistant", Kind: proto.KindText, Text: errText})
+			n.setSessions("server", proto.Session{
+				MachineID: "server", SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle,
+				Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: errText, TurnError: errText,
+			})
+
+			// Manager 2 boots: must NOT resend the initial run and must rebuild watchScheduledRun to catch the failure.
+			ctx2, cancel2 := context.WithCancel(context.Background())
+			t.Cleanup(cancel2)
+			second := newServiceOn(t, n, st)
+			second.turnPoll = 20 * time.Millisecond
+			second.runRetry = time.Hour
+			go second.Run(ctx2)
+
+			waitFor(t, "rebuilt watcher to mark the recorded run failed", func() bool {
+				_, runs := scheduleState(second)
+				return len(runs) == 1 && runs[0].Status == runFailed && runs[0].Error == errText && !runs[0].DeliveryUnknown
+			})
+			waitFor(t, "rebuilt watcher to clear delayed_waits once settled", func() bool {
+				doc, err := second.readDelayedWaits(context.Background())
+				return err == nil && len(doc.Waits) == 0
+			})
+			if got := n.sent(); got != 1 {
+				t.Fatalf("rebuilt watcher resent the prompt: sends=%d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestRunDueClaimedDispatchAlreadyRecordedRebuildsWatcher(t *testing.T) {
+	st := withDelayedWaitCAS(&memStore{})
+	n := readyHub()
+	first := newServiceOn(t, n, st)
+	now := time.Now().UTC()
+	due := now.Add(-time.Minute)
+	task := Task{ID: "recorded_before_watch", Title: "Patrol", Prompt: "Check", Repeat: repeatInterval,
+		EveryMinutes: 60, At: now.Add(time.Hour), Enabled: true, LastRun: now}
+	saveTasksForDispatchTest(t, first, task)
+
+	// Simulate crash after claimDelayedWait and recordRun, before markScheduledDispatchWatching persisted RunID.
+	w := newScheduledDispatchWait(task, due, now, now)
+	if err := first.persistScheduledDispatches(context.Background(), []delayedWait{w}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := first.claimDelayedWait(context.Background(), w.ID, "tok-1", now); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
+	}
+	runID := first.recordRun(ScheduleRun{Kind: "routine", RefID: task.ID, Title: task.Title, Due: due, At: now,
+		Status: runOK, MachineID: "server", SessionID: "s1", of: now})
+
+	errText := "API Error: 400 invalid_request_error: context exceeded"
+	n.setItems(proto.Item{ID: "err-1", Role: "assistant", Kind: proto.KindText, Text: errText})
+	n.setSessions("server", proto.Session{
+		MachineID: "server", SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle,
+		Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: errText, TurnError: errText,
+	})
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	t.Cleanup(cancel2)
+	second := newServiceOn(t, n, st)
+	second.turnPoll = 20 * time.Millisecond
+	second.runRetry = time.Hour
+	go second.Run(ctx2)
+
+	waitFor(t, "upgraded watcher to record the session error without delivery_unknown", func() bool {
+		_, runs := scheduleState(second)
+		return len(runs) == 1 && runs[0].ID == runID && runs[0].Status == runFailed &&
+			runs[0].Error == errText && !runs[0].DeliveryUnknown
+	})
+	waitFor(t, "upgraded watcher to clear delayed_waits", func() bool {
+		doc, err := second.readDelayedWaits(context.Background())
+		return err == nil && len(doc.Waits) == 0
+	})
+	if got := n.sent(); got != 0 {
+		t.Fatalf("already-recorded dispatch was resent %d times, want 0", got)
+	}
+}

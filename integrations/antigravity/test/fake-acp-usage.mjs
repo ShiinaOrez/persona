@@ -53,6 +53,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return
   }
   if (req.method === 'session/prompt') {
+    if (existsSync(`${directory}/prompt-error`)) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: readFileSync(`${directory}/prompt-error`, 'utf8') } }) + '\n')
+      return
+    }
     process.stdout.write(JSON.stringify({
       jsonrpc: '2.0', method: 'session/update',
       params: { sessionId: req.params?.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } },

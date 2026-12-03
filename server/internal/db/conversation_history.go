@@ -245,6 +245,50 @@ func (d *DB) ConversationItems(ctx context.Context, machine, session, history st
 	return out, err
 }
 
+// ConversationItemsContaining returns up to limit durable items of the expected generation
+// in (after, through] whose stored JSON payload contains needle, ordered newest-first.
+// It scans conversation_items_sequence backwards without a join so Postgres cannot pick a
+// nested-loop semi-join when table statistics lag behind a new or busy conversation.
+func (d *DB) ConversationItemsContaining(ctx context.Context, machine, session, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+	if limit <= 0 || limit > 1000 {
+		return nil, errors.New("conversation item search limit must be between 1 and 1000")
+	}
+	if len(needle) == 0 || through <= after {
+		return nil, nil
+	}
+	var out []conversationlog.Item
+	err := pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var current string
+		if err := tx.QueryRow(ctx, `SELECT history FROM conversation_histories WHERE machine_id=$1 AND session_id=$2`, machine, session).Scan(&current); err != nil {
+			return err
+		}
+		if current != history {
+			return ErrConversationHistoryChanged
+		}
+		rows, err := tx.Query(ctx, `SELECT payload,complete,source_bytes FROM conversation_items
+			WHERE machine_id=$1 AND session_id=$2 AND seq>$3 AND seq<=$4 AND position($5::bytea in payload)>0
+			ORDER BY seq DESC,position DESC,item_id DESC LIMIT $6`,
+			machine, session, after, through, needle, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row conversationlog.Item
+			var raw []byte
+			if err := rows.Scan(&raw, &row.Complete, &row.SourceBytes); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(raw, &row.Item); err != nil {
+				return err
+			}
+			out = append(out, row)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 func dropConversationHistoryTx(ctx context.Context, tx pgx.Tx, machine, session string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM conversation_histories WHERE machine_id=$1 AND session_id=$2`, machine, session); err != nil {
 		return err

@@ -79,6 +79,7 @@ func TestStorageChecksMatchTheCode(t *testing.T) {
 	assertCheck(t, "manager", "net_tunnel_audit_via_check", append([]string{""}, netVias...)...)
 	assertCheck(t, "manager", "held_operations_kind_check", HeldKindMessage, HeldKindStart)
 	assertCheck(t, "manager", "todos_kind_check", "", KindConcern)
+	assertCheck(t, "manager", "todos_waiting_kind_valid", "", WaitingKindOwnerDecision, WaitingKindOwnerAction, WaitingKindExternal)
 	assertCheck(t, "manager", "project_review_deliveries_outcome_check", "", "self_source",
 		"review_receipt_triage_only", "review_receipt_facts_recorded", "review_receipt_no_change",
 		"review_receipt_needs_evidence", "review_receipt_missing", "send_echo_missing", "send_unconfirmed",

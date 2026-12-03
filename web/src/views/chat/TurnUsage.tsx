@@ -6,13 +6,14 @@
 // says only "≈ $0.12" and what that is in plain words; without a cost it says nothing. On a touch screen it ends the
 // reply's copy + ⋯ row (MessageActions): a tap opens the card or the tooltip, a second tap closes it. Lines and prices:
 // lib/turn-cost.ts.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { formatTokens } from "../../lib/tokens";
 import { formatCost, parseUsage, personaLines, turnCost, usageLines, usageTotals, usePrices } from "../../lib/turn-cost";
 import { cx, EASE, EXIT_MS, useExit } from "../../ui/atoms";
 import { placeMenu, useEscapeClose } from "../../ui/overlay";
+import { TurnUsageDetails } from "./TurnUsageDetails";
 
 type Mode = "closed" | "hover" | "pinned";
 
@@ -59,10 +60,12 @@ export function TurnUsage({ usage: key, ms, ttftMs, persona, touch, onOpen }: {
   const label = priced ? t(persona ? "chat-replybar.approx" : "chat-replybar.worth", { cost: formatCost(priced.total) }) : t("chat-replybar.tokens", { tokens: formatTokens(total) });
   const lines = persona && priced ? personaLines(priced) : usageLines(usage, priced, ms, ttftMs);
   const title = persona ? t("chat-replybar.persona_title") : t("chat-replybar.details_title");
-  return <UsageTrigger label={label} lines={lines} title={title} tip={!priced} touch={touch} onOpen={onOpen} />;
+  // a priced Agent exchange's card is drawn to be read at a glance; Persona's plain sentence and the tooltip stay text
+  const details = priced && !persona ? <TurnUsageDetails usage={usage} cost={priced} ms={ms} ttftMs={ttftMs} /> : undefined;
+  return <UsageTrigger label={label} lines={lines} details={details} title={title} tip={!priced} touch={touch} onOpen={onOpen} />;
 }
 
-function UsageTrigger({ label, lines, title, tip, touch, onOpen }: { label: string; lines: string[]; title: string; tip: boolean; touch?: boolean; onOpen?: (open: boolean) => void }) {
+function UsageTrigger({ label, lines, details, title, tip, touch, onOpen }: { label: string; lines: string[]; details?: ReactNode; title: string; tip: boolean; touch?: boolean; onOpen?: (open: boolean) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<Mode>("closed");
@@ -152,6 +155,7 @@ function UsageTrigger({ label, lines, title, tip, touch, onOpen }: { label: stri
         tip={tip}
         title={title}
         lines={lines}
+        details={details}
         onPointerEnter={tip ? undefined : clear}
         onPointerLeave={tip ? undefined : leave}
       />
@@ -207,7 +211,7 @@ function usePlace(shown: boolean, anchor: RefObject<HTMLElement | null>, card: R
   return shown ? place : null;
 }
 
-function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, onPointerEnter, onPointerLeave }: {
+function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, details, onPointerEnter, onPointerLeave }: {
   cardRef: RefObject<HTMLDivElement | null>;
   id: string;
   anchor: RefObject<HTMLElement | null>;
@@ -216,6 +220,7 @@ function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, 
   tip: boolean;
   title: string;
   lines: string[];
+  details?: ReactNode;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
@@ -251,7 +256,7 @@ function UsageCard({ cardRef: ref, id, anchor, open, pinned, tip, title, lines, 
         style={{ ...at, width: place?.width ?? CARD_WIDTH, animation: place ? `pop-in 160ms ${EASE} both` : undefined, transformOrigin: place?.below === false ? "bottom left" : "top left" }}
         data-usage-card={state}
       >
-        {text}
+        {details ?? text}
       </div>
     ),
     document.body,

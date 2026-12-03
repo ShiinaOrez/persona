@@ -256,6 +256,13 @@ func (ps *extensions) agentSkills(platform string, specOf func(id string) (strin
 				ps.dataLog(key, fmt.Sprintf("plugin %s: skill %s: not sent to Agents, %s has one with that name", p.Record.ID, name, by))
 				continue
 			}
+			reserved, granted := skillGranted(p, s, name, cachedSpec)
+			if reserved && !granted {
+				ps.reservedSkillLog(p.Record.ID, name, "Agents")
+				continue
+			} else if granted {
+				ps.reservedSkillSent(p.Record.ID, name, "Agents")
+			}
 			b, ok, err := ps.programSkill(p, s, platform)
 			switch {
 			case !ok:
@@ -269,7 +276,8 @@ func (ps *extensions) agentSkills(platform string, specOf func(id string) (strin
 			total += b.size
 			taken[assistantskills.PluginSkillKey(name)] = p.Record.ID
 			out = append(out, agentSkill{
-				wire:  nodeproto.AgentSkill{Name: name, Extension: p.Record.ID, Digest: b.digest, Programs: slices.Sorted(maps.Keys(s.Programs))},
+				wire: nodeproto.AgentSkill{Name: name, Extension: p.Record.ID, Digest: b.digest, Programs: slices.Sorted(maps.Keys(s.Programs)),
+					Granted: granted},
 				files: ps.programFilesLoader(p, s, platform, b.digest),
 			})
 		}

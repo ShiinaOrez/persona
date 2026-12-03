@@ -78,7 +78,7 @@ func TestOrcaWorkspacePinsSurviveSnapshotsAndFailures(t *testing.T) {
 	s, _ := newBoardService(t, store, d)
 	read := func(service *Service) map[string]int {
 		t.Helper()
-		w := boardCall(service, "GET", "/api/v1/workspaces", "", roleFull)
+		w := discoverBoardCatalog(service)
 		var result proto.WorkspacesResponse
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Workspaces) != 4 {
 			t.Fatalf("workspace catalog: %d %s", w.Code, w.Body)

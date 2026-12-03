@@ -1232,8 +1232,8 @@ func TestNetForwardRemoteHalfCloseFirst(t *testing.T) {
 
 func TestNetSOCKSCancelUnblocksIdleHandshake(t *testing.T) {
 	cases := []struct {
-		name           string
-		completeGreet  bool
+		name          string
+		completeGreet bool
 	}{
 		{name: "idle before greeting", completeGreet: false},
 		{name: "idle after greeting", completeGreet: true},

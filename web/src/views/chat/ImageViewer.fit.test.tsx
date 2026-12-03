@@ -158,3 +158,22 @@ it("gives the round buttons and the bar's buttons the touch target", async () =>
   const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.getAttribute("aria-label") === name || b.textContent?.trim() === name)!;
   for (const name of [t("chat-imageviewer.close"), t("chat-imageviewer.open_in_new_tab"), t("chat-imageviewer.download")]) expect(button(name).classList).toContain("touch-hit");
 });
+
+it("closes on a click on the dark around the picture, the bars' empty stretches included, but not on the picture or a button", async () => {
+  pictures["/a.png"] = { complete: true, width: 256, height: 256 };
+  const onClose = vi.fn();
+  await act(async () => root.render(<ImageViewer images={[{ id: "a", src: "/a.png" }]} start={0} onClose={onClose} />));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const click = (el: Element, detail = 1) => act(() => void el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail })));
+  click(picture());
+  click(dialog.querySelector<HTMLElement>("[data-dialog-footer] button") ?? picture());
+  expect(onClose).not.toHaveBeenCalled();
+  const header = dialog.firstElementChild!;
+  click(header.querySelector("[data-viewer-backdrop]")!); // the empty stretch of the top bar
+  click(dialog.querySelector("[data-dialog-footer]")!); // the bottom bar beside its buttons
+  click(area()); // beside the picture
+  click(dialog); // the dialog's own dark
+  expect(onClose).toHaveBeenCalledTimes(4);
+  click(area(), 2); // a double click's second click never closes
+  expect(onClose).toHaveBeenCalledTimes(4);
+});

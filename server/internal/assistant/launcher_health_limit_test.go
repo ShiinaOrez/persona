@@ -119,9 +119,9 @@ func TestLauncherHealthUsageLimitUnusableUntilTheReset(t *testing.T) {
 }
 
 // A launcher at its usage limit is routed around and listed with its reset until then; no repair round takes it
-// however many times it fails, and no round spends a check on it before the reset (a check asked for still runs).
+// however many times it fails. Periodic rounds recheck before the reset; a failed probe keeps the limit.
 // The first round after the reset checks it, whatever the interval, and a pass clears it.
-func TestLauncherHealthUsageLimitWaitsForTheReset(t *testing.T) {
+func TestLauncherHealthUsageLimitRechecksUntilRecovery(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	f.hello.Agents.LauncherHealth.Repair.Skill = "agent-cli-setup" // any other failure gets a repair agent
 	line, reset := sessionLimitLine(3 * time.Hour)
@@ -138,9 +138,10 @@ func TestLauncherHealthUsageLimitWaitsForTheReset(t *testing.T) {
 	n := checkedCount(f, "l4/work")
 	s.healthRound(ctx, true)
 	r = healthState(s, "l4", "work")
-	if !r.unusable() || r.State != healthFailing || r.Repairs != 0 || len(f.starts) != 0 || len(f.repairs) != 0 || checkedCount(f, "l4/work") != n {
+	if !r.unusable() || r.State != healthFailing || r.Repairs != 0 || len(f.starts) != 0 || len(f.repairs) != 0 || checkedCount(f, "l4/work") != n+1 {
 		t.Fatalf("before the reset: %+v, starts %v, checks %d → %d", r, f.starts, n, checkedCount(f, "l4/work"))
 	}
+	n++ // the periodic probe confirmed the quota failure, without repairing it
 	s.repairMachine(ctx, Device{ID: "l4", Reachable: true}, s.healthConfig(ctx), []string{"work"})
 	if r := healthState(s, "l4", "work"); r.State != healthFailing || len(f.starts) != 0 {
 		t.Fatalf("repaired: %+v, starts %v", r, f.starts)
@@ -150,6 +151,8 @@ func TestLauncherHealthUsageLimitWaitsForTheReset(t *testing.T) {
 	if list := s.describeAgents(ctx, "all", "", ""); !strings.Contains(list, "machine=l4 launcher=work · failing · usage_limit") || !strings.Contains(list, resets) {
 		t.Fatalf("agents_list:\n%s", list)
 	}
+	// The start is later than the just-confirmed periodic failure's 30-second throttle.
+	editHealth(s, "l4", "work", func(r *LauncherHealth) { r.CheckedAt = time.Now().Add(-time.Minute) })
 	res, err := s.runTool(ctx, "server", "conv9", "agent_start", json.RawMessage(`{"machine":"l4","cwd":"/home/me/code/app","prompt":"修 CI"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +188,7 @@ func TestLauncherHealthUsageLimitWaitsForTheReset(t *testing.T) {
 	recent := func(ago time.Duration) {
 		editHealth(s, "l4", "work", func(r *LauncherHealth) {
 			at := time.Now().Add(-ago)
-			r.CheckedAt, r.ResetsAt = time.Now().Add(-10*time.Minute), &at
+			r.CheckedAt, r.ResetsAt = at.Add(-10*time.Second), &at
 		})
 	}
 	recent(20 * time.Second)

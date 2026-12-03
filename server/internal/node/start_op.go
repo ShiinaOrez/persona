@@ -1,8 +1,10 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -200,4 +202,77 @@ func (n *Node) startStatus(ctx context.Context, raw json.RawMessage) (any, error
 		return proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID(sid)}, nil
 	}
 	return proto.StartStatus{State: proto.StartStatusUnknown}, nil
+}
+
+// workspaceStartGuard prevents two concurrent exclusive task starts from entering
+// runtime/terminal launch simultaneously for the same normalized workspace directory (#21106).
+type workspaceStartGuard struct {
+	mu       sync.Mutex
+	inFlight map[string]struct{}
+}
+
+func (n *Node) beginWorkspaceStart(cwd string) (release func(), ok bool) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return func() {}, true
+	}
+	key := realPath(filepath.Clean(cwd))
+	n.workspaceStarts.mu.Lock()
+	if n.workspaceStarts.inFlight == nil {
+		n.workspaceStarts.inFlight = map[string]struct{}{}
+	}
+	if _, busy := n.workspaceStarts.inFlight[key]; busy {
+		n.workspaceStarts.mu.Unlock()
+		return nil, false
+	}
+	n.workspaceStarts.inFlight[key] = struct{}{}
+	n.workspaceStarts.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			n.workspaceStarts.mu.Lock()
+			delete(n.workspaceStarts.inFlight, key)
+			n.workspaceStarts.mu.Unlock()
+		})
+	}, true
+}
+
+// liveSessionInWorkspace reports whether a live non-assistant session already
+// runs in the exact normalized workspace directory cwd (#21106).
+func (n *Node) liveSessionInWorkspace(cwd string) (proto.Session, bool) {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		return proto.Session{}, false
+	}
+	key := realPath(filepath.Clean(cwd))
+	if n.runtimes != nil {
+		for _, row := range n.runtimes.appendSessions(nil) {
+			if row.Assistant || row.Archived || row.StartError != "" ||
+				row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted ||
+				row.ReadOnlyReason == stoppedReason || strings.TrimSpace(row.Cwd) == "" {
+				continue
+			}
+			if realPath(filepath.Clean(row.Cwd)) == key {
+				return row, true
+			}
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for sid, a := range n.agents {
+		if a.AgentStatus == proto.StatusOffline {
+			continue
+		}
+		for _, dir := range []string{a.ForegroundCwd, a.Cwd} {
+			if strings.TrimSpace(dir) != "" && realPath(filepath.Clean(dir)) == key {
+				return proto.Session{
+					SessionID: sid,
+					Cwd:       cmp.Or(a.ForegroundCwd, a.Cwd),
+					Agent:     a.Agent,
+					Status:    a.AgentStatus,
+				}, true
+			}
+		}
+	}
+	return proto.Session{}, false
 }

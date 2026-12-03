@@ -45,6 +45,9 @@ export interface MenuItem {
   dim?: boolean;
   state?: StatusMarkState;
   checked?: boolean;
+  /** The row is the page on screen (a list of places, as the pinned Agents' menu): drawn in the sidebar's current-row
+   *  shade, aria-current. */
+  current?: boolean;
   /** The row is one choice of a set and `checked` marks the chosen one (permission mode, effort, model): it is a
    *  menuitemradio with aria-checked, so screen readers say which is selected. A row that sets only `checked` (an
    *  on/off toggle, a filter) stays a plain menuitem. */

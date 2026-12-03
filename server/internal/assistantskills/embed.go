@@ -66,16 +66,33 @@ type builtinRule struct {
 	// the node wrote them to and only while that copy is still the node's (NoAskScripts). Such a built-in keeps its
 	// name: a user's skill of that name is never linked over it, so it cannot inherit the rule (reserved).
 	noAsk []string
+	// grant names the one extension whose skill of this name takes the built-in's place once the manager grants it
+	// (skillgrants.go): nil for every other built-in.
+	grant *skillGrant
+}
+
+// skillGrant is a built-in skill's place granted to one extension package (#16265): the manager grants it only to
+// that extension's package from the official market (extmgr officialPackage), and the node takes the grant only for
+// the extension and programs named here, so neither the manifest nor the manager alone can widen it. Its programs run
+// without a card on the phone, at the exact path the node wrote them to, only while that copy hashes to the digest
+// the grant names (NoAskPrograms).
+type skillGrant struct {
+	extension string
+	programs  []string
 }
 
 // officeSkillName is personad office's skill (docs/assistant/office.md).
 const officeSkillName = "persona-office"
 
+// officeExtension is the extension whose persona-office skill takes the built-in's place (the official office package,
+// docs/assistant/office.md "From the office extension").
+const officeExtension = "office"
+
 // builtinRules are the built-ins that do not take the defaults. Read through the predicates below, never by name.
 var builtinRules = map[string]builtinRule{
 	workGuideName:       {selected: func(s Selection) bool { return s.WorkGuide }, yields: true},
 	MachineOpsSkillName: {selected: func(s Selection) bool { return s.MachineOps }, yields: true},
-	officeSkillName:     {noAsk: []string{"scripts/office.sh"}},
+	officeSkillName:     {noAsk: []string{"scripts/office.sh"}, grant: &skillGrant{extension: officeExtension, programs: []string{"office"}}},
 }
 
 // yieldsToExtension says whether the built-in skill name gives way to an extension's skill of exactly that name: the
@@ -93,6 +110,9 @@ func reserved(name string) bool { return len(builtinRules[name].noAsk) > 0 }
 func (s Selection) wanted(name string) bool {
 	if yieldsToExtension(name) && slices.Contains(pluginNames(PluginDir()), name) {
 		return false
+	}
+	if grantedPlugin(PluginDir(), name) {
+		return false // the granted extension's skill takes its place (skillgrants.go)
 	}
 	if rule := builtinRules[name]; rule.selected != nil {
 		return rule.selected(s)
@@ -578,7 +598,7 @@ func List(user string, selection Selection) []Skill {
 		}
 	}
 	for _, n := range pluginNames(PluginDir()) {
-		if !slices.Contains(mine, n) && (yieldsToExtension(n) || !slices.Contains(builtinNames(), n)) {
+		if grantedPlugin(PluginDir(), n) || !slices.Contains(mine, n) && (yieldsToExtension(n) || !slices.Contains(builtinNames(), n)) {
 			b, _ := os.ReadFile(filepath.Join(PluginDir(), n, "SKILL.md"))
 			out = append(out, Skill{Name: n, Description: description(string(b)), Source: "plugin"})
 		}

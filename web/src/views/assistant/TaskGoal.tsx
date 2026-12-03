@@ -1,0 +1,51 @@
+import { useRef, useState } from "react";
+import { t } from "../../i18n";
+import { credentialOwner, errorText } from "../../lib/api";
+import { defaultManager } from "../../lib/manager-choice";
+import { sendRouted } from "../../lib/feed";
+import { personalVerificationAsk, type Todo } from "../../lib/todos";
+import { Icon } from "../../ui/icons";
+import { Button, Dialog, toast } from "../../ui/atoms";
+
+/** The manager has classified this as a goal, never a countable acceptance criterion. */
+export function TaskGoal({ todo }: { todo: Todo }) {
+  const goal = todo.goal_review;
+  if (!goal) return null;
+  return <details data-task-goal className="group mt-2 min-w-0 text-meta">
+    <summary className="touch-hit flex cursor-pointer items-baseline gap-2 text-ink-2">
+      <span className="shrink-0">{t("assistant-taskbrief.goal")}</span><span className="min-w-0 truncate">{goal.text}</span><Icon name="chevron" size={14} className="ml-auto shrink-0 text-ink-3 group-open:rotate-180" />
+    </summary>
+    <p className="mt-2 whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{todo.brief?.request?.text || goal.text}</p>
+  </details>;
+}
+
+/** Task-level feedback uses the existing round-bound route, never a synthetic criterion write. */
+export function GoalReturn({ todo, disabled }: { todo: Todo; disabled?: boolean }) {
+  const ask = personalVerificationAsk(todo);
+  const origin = todo.origin;
+  const [target, setTarget] = useState<{ askedAt: string; owner: string; todoId: string; origin: string; manager?: string }>();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const admitted = useRef(false);
+  if (!todo.goal_review || !origin || !ask) return null;
+  const submit = async () => {
+    if (!target || !reason.trim() || admitted.current || target.owner !== credentialOwner() || target.todoId !== todo.id) return;
+    admitted.current = true; setBusy(true);
+    try {
+      await sendRouted(target.origin, t("criterion-review.goal_return_message", { reason: reason.trim() }), { todoId: target.todoId, askedAt: target.askedAt, manager: target.manager, verification: true });
+      setTarget(undefined); setReason("");
+    } catch (error) { toast(errorText(error), "error"); }
+    finally { admitted.current = false; setBusy(false); }
+  };
+  return <>
+    <Button size="sm" tone="secondary" className="touch-hit font-normal!" disabled={disabled || busy} onClick={() => setTarget({ askedAt: ask.asked_at, owner: credentialOwner(), todoId: todo.id, origin, manager: todo.manager ?? defaultManager() })}>{t("criterion-review.acceptance_return_short")}</Button>
+    <Dialog open={!!target} onClose={() => { if (!busy) setTarget(undefined); }} title={t("criterion-review.goal_return_title")} footer={<>
+      <Button disabled={busy} onClick={() => setTarget(undefined)}>{t("common.cancel")}</Button>
+      <Button busy={busy} disabled={!reason.trim()} onClick={() => void submit()}>{t("criterion-review.acceptance_return_short")}</Button>
+    </>}>
+      <label className="block text-meta text-ink-2">{t("criterion-review.acceptance_reason")}
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} maxLength={1000} className="mt-2 min-h-24 w-full rounded-control border border-line bg-field p-3 text-body text-ink" />
+      </label>
+    </Dialog>
+  </>;
+}

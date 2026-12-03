@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { blankTask, runsWith, sameTask, taskBody, validateTask } from "./routines";
+import { blankTask, runsWith, sameTask, taskBody, taskExecutionSummary, validateTask } from "./routines";
 
 it("keeps legacy title edits sparse after canonical empty fields enter the draft", () => {
   for (const binding of [{ launcher: "claude" }, { effort: "high" }, { launcher: "claude", effort: "high" }]) {
@@ -38,4 +38,11 @@ it("keeps historical unconfigured tasks sparse and preserves their legacy displa
   const body = taskBody({ ...legacy, title: "Updated title" }, legacy);
   for (const key of ["launcher", "model", "effort", "execution_machine_id", "cwd", "model_revision"]) expect(body).not.toHaveProperty(key);
   expect(runsWith({ ...legacy, execution: { machine_id: "box", launcher: "claude" } })?.text).not.toMatch(/undefined|null/);
+});
+
+it("names the engine once when the launcher's title already does", () => {
+  const names = [{ name: "relaygate", display_name: "Claude Code · RelayGate", agent: "claude" }, { name: "relaygate-codex", display_name: "RelayGate", agent: "codex" }];
+  expect(taskExecutionSummary({ launcher: "relaygate", agent: "claude", model: "claude-opus-5-5", effort: "high" }, names, "默认")).toBe("Claude Code · RelayGate · claude-opus-5-5 · high");
+  // a title that doesn't name it keeps the engine
+  expect(taskExecutionSummary({ launcher: "relaygate-codex", agent: "codex", model: "gpt-5.5", effort: "" }, names, "默认")).toBe("RelayGate · codex · gpt-5.5 · 默认");
 });

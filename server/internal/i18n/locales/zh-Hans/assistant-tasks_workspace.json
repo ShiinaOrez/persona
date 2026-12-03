@@ -1,4 +1,6 @@
 {
+  "operation_id_required": "取消或清理时请提供 operation_id。当前没有可供参考的工作区操作。",
+  "operation_id_head": "取消或清理时请提供 operation_id。当前工作区操作为 {operation}。",
   "launch_owner": "Agent {owner} 仍占用工作区。确认已停止后重试；状态不明时先检查（操作 {operation}，路径 {path}）。",
   "leader_placement_pending": "尚未确认负责人在这台电脑上的工作区。请等负责人就绪后再重试启动成员。",
   "infer": "无法推断 {machine} 上的任务工作区；请显式选择工作区",

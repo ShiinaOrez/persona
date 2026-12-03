@@ -99,6 +99,10 @@ var (
 
 const defaultHealthInterval = 30 * time.Minute
 
+// Other subscription failures recover while general scans and repair are off.
+// AGY uses independent per-model cooldowns (15 minutes through two hours), not this interval.
+const healthQuotaRecheck = 5 * time.Minute
+
 // defaultRepairPermission: the repair agent runs ssh and edits CLI settings; under the default mode it would stop on
 // an approval card for each step (2026-11-05 user decision).
 const defaultRepairPermission = "bypassPermissions"
@@ -131,9 +135,12 @@ type LauncherHealth struct {
 	// time zone, or an agent's own record of the limit): the launcher counts as unusable until then, and no longer after.
 	// With LimitModels it is the latest of their resets, unknown while any of theirs is.
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
-	// LimitModels: Kind is errKindUsageLimit and these model families' own limits are used up (opus, sonnet, haiku);
+	// LimitModels: Kind is errKindUsageLimit and these model families' own limits are used up (opus, sonnet, haiku),
+	// or exact Antigravity model IDs prefixed with "model:";
 	// none: the limit names no family, and any model's answer shows it is over (recordHealth's merge rules).
 	LimitModels []string `json:"limit_models,omitempty"`
+	// ModelCooldowns keeps each AGY model's retry independent of other models and estimated resets.
+	ModelCooldowns map[string]modelQuotaCooldown `json:"model_cooldowns,omitempty"`
 	// LimitResets: when each of LimitModels resets, for those whose reset is known. Without it a known ResetsAt is every
 	// family's reset (limitResets: records from before it).
 	LimitResets map[string]time.Time `json:"limit_resets,omitempty"`
@@ -177,6 +184,7 @@ type healthBook struct {
 	mu          sync.Mutex
 	loaded      bool
 	quotaLimits map[accountQuotaKey]accountQuotaLimit
+	manualQuota map[string]*manualQuotaRead
 	recs        map[string]*LauncherHealth // by healthKey
 	rev         uint64                     // the latest LauncherHealth.rev given
 	repairs     map[string]*machineRepair  // by broken machine
@@ -633,6 +641,9 @@ func (r LauncherHealth) failing() bool {
 	if r.State == "" || r.State == healthOK || r.State == healthNotLoggedIn {
 		return false
 	}
+	if r.agyQuota() {
+		return true
+	} // estimated reset times never prove recovery
 	if reset, ok := r.limitReset(); ok {
 		return time.Now().Before(reset)
 	}
@@ -737,7 +748,7 @@ func (s *Service) launcherUnusable(ctx context.Context, machine, launcher string
 	// matching sessions; a newer successful check must not be undone by an old stopped turn.
 	limited, _ := s.nodeSessionsWhere(machine, func(sess *proto.Session) bool {
 		return sess.QuotaScope() == "" && sess.Launcher == launcher && sess.TurnErrorKind == proto.TurnErrorUsageLimit &&
-			sess.TurnError != "" && sess.TurnErrorResetsAt != nil && sess.TurnErrorResetsAt.After(time.Now()) &&
+			sess.TurnError != "" && (sess.Agent == "agy" || launcher == "agy" || sess.TurnErrorResetsAt != nil && sess.TurnErrorResetsAt.After(time.Now())) &&
 			(!ok || r.State != healthOK || sess.UpdatedAt.After(r.CheckedAt))
 	})
 	for _, sess := range limited {
@@ -746,7 +757,7 @@ func (s *Service) launcherUnusable(ctx context.Context, machine, launcher string
 	if len(limited) > 0 {
 		r, ok = s.launcherHealth(ctx, machine, launcher)
 	}
-	return r, ok && r.unusable()
+	return r, ok && r.unusable() && !r.agyQuota()
 }
 
 // ---- classifying ----
@@ -850,21 +861,22 @@ type executionHealthResponse struct {
 
 // healthLoop checks the launchers every healthTick until ctx ends (Run).
 func (s *Service) healthLoop(ctx context.Context) {
-	t := time.NewTicker(healthTick)
-	defer t.Stop()
 	for {
 		if !s.hello(ctx).Assistant.Standby { // a member hub's machines are its center's to check
 			s.healthRound(ctx, false)
 		}
+		timer := time.NewTimer(s.healthRoundDelay(time.Now()))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-t.C:
+		case <-timer.C:
 		}
 	}
 }
 
 func (s *Service) launcherHealthRoutes() {
+	s.manualQuotaRoutes()
 	s.handle("GET /api/v1/launchers/health", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		apierr.WriteJSON(w, executionHealthResponse{Records: s.healthRecordsFor(r.Context(), q.Get("state"), q.Get("machine"), q.Get("channel"))})
@@ -875,6 +887,7 @@ func (s *Service) launcherHealthRoutes() {
 		defer cancel()
 		q := r.URL.Query()
 		machine, launcher := q.Get("machine"), q.Get("launcher")
+
 		cfg := s.healthConfig(ctx)
 		cfg.interval = 0 // everything is due
 		var out []LauncherHealth

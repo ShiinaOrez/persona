@@ -343,7 +343,7 @@ func (s *Service) directionSpecialSessions(ctx context.Context, cfg Settings) (m
 	}
 	for _, id := range cfg.Leaders {
 		if id != "" && id != cfg.Main {
-			keys = append(keys, [2]string{cfg.MachineID, id})
+			keys = append(keys, [2]string{s.directionMachine(ctx, cfg, id), id})
 			knownDirections[id] = true
 		}
 	}

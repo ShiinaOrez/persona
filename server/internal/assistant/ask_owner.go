@@ -64,6 +64,23 @@ func (s *Service) ownerKeepsAgentCard(ctx context.Context, ix proto.Interaction)
 	return !res.Session.Assistant
 }
 
+// isNonOwnerAgentCardSource reports whether src is an ordinary Agent card source that would otherwise
+// route to a supervisor and count as category 0 if pushed to the owner.
+func isNonOwnerAgentCardSource(src string) bool {
+	return src == cardAgentPermission || src == cardAgentQuestion || src == cardAgentPlan
+}
+
+// stampOwnerAgentCard records the producer-side cardAgentCardsToOwner source for a non-six-class card
+// kept for the owner by Settings.AgentCardsToOwner, leaving genuine six-class and owner-turn sources intact.
+func (s *Service) stampOwnerAgentCard(ix proto.Interaction) {
+	if ix.ID == "" || ix.Private {
+		return
+	}
+	if isNonOwnerAgentCardSource(s.inputCardSource(ix, false)) {
+		s.cardAsks.Store(ix.ID, cardAgentCardsToOwner)
+	}
+}
+
 // releaseOwnerAgentCards hands the owner the Agents' cards a supervisor still holds once the switch is on, as when
 // their hold runs out (ringAsks): turning the switch on must not leave a card waiting on a conversation for minutes.
 func (s *Service) releaseOwnerAgentCards(ctx context.Context) {
@@ -83,6 +100,7 @@ func (s *Service) releaseOwnerAgentCards(ctx context.Context) {
 	byTodo := map[string][]string{}
 	for _, ix := range held {
 		if s.ownerKeepsAgentCard(ctx, ix) {
+			s.stampOwnerAgentCard(ix)
 			byTodo[todos[ix.ID]] = append(byTodo[todos[ix.ID]], ix.ID)
 		}
 	}

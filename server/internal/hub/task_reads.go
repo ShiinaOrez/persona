@@ -23,21 +23,32 @@ type taskConnection struct {
 	bodyStream bool
 }
 
-// taskConnections checks the whole requested set before dispatching. The
-// relay stays on these connections so a replacement must advertise its own support.
+// taskConnections pins each eligible connection so a replacement must advertise its own support.
 func (h *Hub) taskConnections(ids []string, writes bool) ([]taskConnection, int) {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
+	strict := writes || len(ids) == 1
+	emptyStatus := http.StatusServiceUnavailable
 	targets := make([]taskConnection, 0, len(ids))
 	for _, id := range ids {
 		c := h.bus.current[id]
 		if c == nil || c.ident.Role != bus.RoleManager {
-			return nil, http.StatusServiceUnavailable
+			if strict {
+				return nil, http.StatusServiceUnavailable
+			}
+			continue
 		}
 		if !c.presence.offersTaskContracts() || writes && !c.presence.offersTaskWrites() {
-			return nil, http.StatusConflict
+			if strict {
+				return nil, http.StatusConflict
+			}
+			emptyStatus = http.StatusConflict
+			continue
 		}
 		targets = append(targets, taskConnection{conn: c, bodyStream: writes && slices.Contains(c.presence.Capabilities, assistantwire.CapabilityHTTPBodyStream)})
+	}
+	if len(targets) == 0 {
+		return nil, emptyStatus
 	}
 	return targets, http.StatusOK
 }
@@ -71,18 +82,18 @@ func (h *Hub) forwardTaskRead(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// taskReadAnswers forwards a single target directly, including its validators.
-// For an aggregate the Hub owns the validators and needs each manager's body.
+// taskReadAnswers forwards a single requested manager directly, including its validators.
+// The Hub owns the validators for an aggregate, even with just one eligible manager.
 func (h *Hub) taskReadAnswers(w http.ResponseWriter, r *http.Request) ([]listAnswer, bool) {
 	ids, body, ok := h.mergedAsk(w, r)
 	if !ok {
 		return nil, false
 	}
 	targets := h.taskTargets(w, ids, false)
-	switch len(targets) {
-	case 0:
+	if len(targets) == 0 {
 		return nil, false
-	case 1:
+	}
+	if len(ids) == 1 {
 		h.taskReadOn(w, withBody(r, body), targets[0])
 		return nil, false
 	}
@@ -107,6 +118,7 @@ func (h *Hub) mergeTaskList(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, assistantwire.TaskPageErrorCode(err), err)
 		return
 	}
+	// Forward the original query for Manager-side paging and full visible totals.
 	answers, merged := h.taskReadAnswers(w, r)
 	if !merged {
 		return
@@ -135,7 +147,7 @@ func (h *Hub) mergeTaskList(w http.ResponseWriter, r *http.Request) {
 		result.Counts.NeedsYou += list.Counts.NeedsYou
 		more = more || list.NextCursor != ""
 	}
-	result.Tasks, result.NextCursor = page.Slice(result.Tasks, more)
+	result.Tasks, result.NextCursor = page.SliceFiltered(result.Tasks, more)
 	raw, err := json.Marshal(result)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)

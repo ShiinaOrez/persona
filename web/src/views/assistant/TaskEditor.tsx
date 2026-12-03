@@ -51,6 +51,7 @@ export function TaskEditor({
   const creating = !task.id;
   const [draft, setDraft] = useState<Task>(task);
   const [saved, setSaved] = useState<Task | null>(creating ? null : task);
+  const [pushTouched, setPushTouched] = useState(false);
   const [busy, setBusy] = useState<"" | "save" | "run" | "delete" | "fresh">("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [askBypass, setAskBypass] = useState(false);
@@ -260,7 +261,10 @@ export function TaskEditor({
               <Segmented<Repeat>
                 label={t("assistant-taskeditor.repeat")}
                 value={draft.repeat}
-                onChange={(r) => edit((d) => withRepeat(d, r, new Date()))}
+                onChange={(r) => edit((d) => {
+                  const next = withRepeat(d, r, new Date());
+                  return creating && !pushTouched ? withPush(next, r === "once" ? "" : "asked") : next;
+                })}
                 options={[
                   { v: "once", label: t("assistant-taskeditor.repeat_once") },
                   { v: "daily", label: t("assistant-taskeditor.repeat_daily") },
@@ -403,7 +407,10 @@ export function TaskEditor({
                 label={t("assistant-taskeditor.section_push")}
                 wrap
                 value={draft.push ?? ""}
-                onChange={(p) => edit((d) => withPush(d, p))}
+                onChange={(p) => {
+                  setPushTouched(true);
+                  edit((d) => withPush(d, p));
+                }}
                 options={[
                   { v: "", label: t("assistant-taskeditor.push_every") },
                   { v: "asked", label: t("assistant-taskeditor.push_asked") },

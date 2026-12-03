@@ -204,27 +204,27 @@ describe("Sidebar unified active shell tabs", () => {
     expect(host.querySelector('a[data-shell-row="term:mac/pane:w2:p1"]')).toBeTruthy();
   });
 
-  it("shows plain shells in All and counts only Agents in the In a tab filter", async () => {
+  it("shows plain shells in All, and an In a tab filter chosen before counts only Agents", async () => {
+    // In a tab is no longer offered (2026-12-02); a browser that chose it before keeps it until it chooses another
+    localStorage.setItem("persona.agentFilter", "terminal");
     await mountSidebar();
 
     const shell = () => host.querySelector('a[data-shell-row="term:mac/pane:w1:p2"]');
     const otherShell = () => host.querySelector('a[data-shell-row="term:mac/pane:w2:p1"]');
     const filterButton = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')]
-      .find((button) => button.getAttribute("aria-label") === label)!;
-    expect(shell()).toBeTruthy();
-    expect(otherShell()).toBeTruthy();
-
-    await act(async () => filterButton(`${t("lib-agent-filter.terminal")} 1`).click());
-    await flush();
+      .find((button) => button.getAttribute("aria-label") === label);
+    expect(filterButton(`${t("lib-agent-filter.terminal")} 1`)!.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector('a[href*="/t/mac/w1/w1%3At1"]')).toBeTruthy();
     expect(shell()).toBeNull();
     expect(otherShell()).toBeNull();
 
-    await act(async () => filterButton(t("lib-agent-filter.all")).click());
+    await act(async () => filterButton(t("lib-agent-filter.all"))!.click());
     await flush();
     expect(shell()).toBeTruthy();
+    expect(otherShell()).toBeTruthy();
+    expect(filterButton(`${t("lib-agent-filter.terminal")} 1`)).toBeUndefined(); // gone once another is chosen
 
-    await act(async () => filterButton(`${stateName("working")} 1`).click());
+    await act(async () => filterButton(`${stateName("working")} 1`)!.click());
     await flush();
     expect(shell()).toBeNull();
     expect(otherShell()).toBeNull();

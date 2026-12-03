@@ -1,24 +1,29 @@
+import { TaskGoal, GoalReturn } from "./TaskGoal";
 // The `brief` item of a morning or evening routine's conversation: the fixed part of the run (what waits for the user,
 // what happened in the last hours, what is to be verified), as the hub worked it out when the run started; the same
 // rows as the Lark card, with an Accept button for each task to verify and a Handled button for each question that can wait
 // (docs/extensions/bots.md "Morning and evening briefings").
+import { CriterionReviewActions } from "./CriterionReviewActions";
 import { VerificationFollowUp } from "./VerificationFollowUp";
 import { EvidenceLink } from "./EvidenceLink";
 import { leaveChat, openAgent, openTask } from "../../lib/handoff";
 import { conversationRoute } from "../../lib/conversation-page";
-import { type ReactNode, Suspense, useRef, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import { errorText } from "../../lib/api";
-import { getState, putTodo, refreshTodos } from "../../lib/store";
+import { getState, putTodo, refreshTodos, useStore } from "../../lib/store";
 import { updateTodo, type Todo } from "../../lib/todos";
+import { sameManager } from "../../lib/manager-choice";
+import { timeNs } from "../../lib/times";
 import { briefBody } from "../../lib/brief-rows";
-import { acceptBrief, failedKey, handledLater, type BriefBody, type BriefRow, type FeedItem } from "../../lib/feed";
+import { acceptBrief, feedItemManager, failedKey, handledLater, type BriefBody, type BriefRow, type FeedItem } from "../../lib/feed";
 import { safeWebURL, shortDuration } from "../../lib/format";
 import { formatDate, t } from "../../i18n";
 import { Button, cx, toast } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { TodoStageBar } from "../TodoStageBar";
 
+const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) => m.default));
 const BriefSetupRows = lazyPage(() => import("./BriefSetup").then((m) => m.BriefSetupRows));
 
 /** A section's rows shown at once (the hub cuts the lists as its card does; the totals say how many there were). */
@@ -100,14 +105,37 @@ function acceptLabel(row: BriefRow): { label: string; title: string } {
   return { label: t("assistant-brief.accept"), title: t("assistant-brief.accept_row", { title: row.title }) };
 }
 
-export function AcceptRow({ row, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false }: { row: BriefRow; verification?: Todo; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean }) {
-  const [state, setState] = useState<Accepting>("idle");
+/** A brief can outlive the closed-history window. Only a known later round, a reopen,
+ * or the withdrawal of an ask we actually saw can settle it from the live list. */
+function BriefAcceptRow({ row, manager }: { row: BriefRow; manager?: string }) {
+  const todo = useStore((s) => s.todos.find((t) => t.id === row.id && sameManager(t.manager, manager)));
+  const round = timeNs(row.asked_at);
+  const liveRound = timeNs(todo?.ask?.asked_at);
+  const reopened = timeNs(todo?.reopened_at);
+  const matches = round !== null && liveRound === round;
+  const [sawAsk, setSawAsk] = useState(matches);
+  useEffect(() => { if (matches) setSawAsk(true); }, [matches]);
+  // A personal Pass can clear the list's ask before its final verification write succeeds.
+  const reviewState = todo?.supervision?.state;
+  const finishingPass = !row.outcome && (reviewState === "user_check" ||
+    (reviewState === "accepted" && todo?.done_at && todo.stage !== "verify"));
+  const withdrawn = !!todo && !todo.ask && sawAsk && !finishingPass;
+  const ended = round !== null && ((liveRound !== null && liveRound > round) ||
+    (reopened !== null && reopened > round) || withdrawn);
+  return <AcceptRow row={row} handled={row.handled || ended} manager={manager} verification={matches ? todo : undefined} />;
+}
+
+export function AcceptRow({ row, handled = false, manager, verification, stacked = false, admission, onBusyChange, blocked = false, secondary, hideTitle = false, hideDeliverables = false }: { row: BriefRow; handled?: boolean; manager?: string; verification?: Todo; hideDeliverables?: boolean; stacked?: boolean; admission?: { current: boolean }; onBusyChange?: (busy: boolean) => void; blocked?: boolean; secondary?: ReactNode; hideTitle?: boolean }) {
+  const [result, setState] = useState<Accepting>("idle");
+  const [returnBusy, setReturnBusy] = useState(false);
+  const state = handled && result === "idle" ? "handled" : result;
   // Admit either action synchronously, before React disables the other button.
   const ownAdmission = useRef(false);
   const admitted = admission ?? ownAdmission;
   const button = acceptLabel(row);
+  const acceptance = !row.outcome && !!verification;
   // the primary button (and the settled word) on its own full-width line while the row is narrow
-  const full = stacked ? "w-full" : "@max-md:w-full";
+  const full = acceptance ? "" : stacked ? "w-full" : "@max-md:w-full";
   const deciding = row.outcome === "decide";
   const settled = state === "accepted" || state === "recorded" || state === "handled" || state === "finished";
   // A decision with nothing recommended can still be finished, but has nothing to take.
@@ -117,7 +145,7 @@ export function AcceptRow({ row, verification, stacked = false, admission, onBus
     admitted.current = true;
     onBusyChange?.(true);
     setState("busy");
-    acceptBrief(row.id, row.asked_at).then(
+    acceptBrief(row.id, row.asked_at, undefined, manager).then(
       (res) => setState(res),
       (e) => {
         admitted.current = false;
@@ -164,30 +192,32 @@ export function AcceptRow({ row, verification, stacked = false, admission, onBus
           </div>
         )}
         {row.detail && <div className={cx("text-label text-ink-2 [overflow-wrap:anywhere]", !row.outcome && "line-clamp-4 leading-relaxed")} title={row.detail}>{row.detail}</div>}
+        {verification && !hideDeliverables && <><TaskGoal todo={verification} /><Suspense fallback={null}><TaskDeliverables todo={verification} /></Suspense></>}
         {!row.outcome && <EvidenceLink verification link={row.evidence_link} todoId={row.id} />}
         {row.recommend && <div className="text-label text-ink-2 [overflow-wrap:anywhere]" data-brief-recommend>{t("assistant-brief.recommend", { option: row.recommend })}</div>}
         <div className={cx("text-label", stacked ? "text-ink-3" : "text-ink-2")} data-brief-meta>{meta(row)}</div>
       </div>
-      <Button title={t("assistant-brief.open_row", { title: row.title })} onClick={() => openTask(row.id)}>
-        {t("assistant-brief.open")}
-      </Button>
+      {acceptance ? <button type="button" className="touch-hit text-meta text-accent" title={t("assistant-brief.open_row", { title: row.title })} onClick={() => openTask(row.id)}>{t("assistant-brief.open")}</button> : <Button title={t("assistant-brief.open_row", { title: row.title })} onClick={() => openTask(row.id)}>{t("assistant-brief.open")}</Button>}
+      {acceptance && !settled && <VerificationFollowUp todo={verification} disabled={blocked || state !== "idle"} textLink /> }
       {/* Only the live Pending row can finish a task; historical brief snapshots must not end a newer run. */}
       {stacked && deciding && !settled && (
         <Button busy={state === "finishing"} disabled={blocked || !row.asked_at || state === "busy"} title={t("assistant-brief.finish_row", { title: row.title })} onClick={finish}>
           {t("assistant-brief.finish")}
         </Button>
       )}
-      {!settled && verification && <VerificationFollowUp todo={verification} disabled={blocked || state !== "idle"} />}
+      <div data-acceptance-footer={acceptance || undefined} className={acceptance ? "mt-2 flex w-full justify-end gap-2 border-t border-line pt-3" : "contents"}>
       {!settled && secondary}
       {settled ? (
         <span className={cx("shrink-0 text-[12.5px] text-ink-2", full)} data-brief-accepted={state}>
           {t(state === "finished" ? "assistant-brief.finished" : state === "handled" ? "assistant-brief.handled" : state === "recorded" ? "assistant-brief.recorded_not_delivered" : deciding ? "assistant-brief.taken" : row.outcome ? "assistant-brief.noted" : "assistant-brief.accepted")}
         </span>
       ) : takes ? (
-        <Button tone="primary" className={full} busy={state === "busy"} disabled={blocked || !row.asked_at || state === "finishing"} title={button.title} onClick={accept}>
+        <Button tone="primary" size={acceptance ? "sm" : undefined} className={cx(full, acceptance && "font-normal!")} busy={state === "busy"} disabled={blocked || !row.asked_at || state === "finishing" || returnBusy} title={button.title} onClick={accept}>
           {button.label}
         </Button>
       ) : null}
+      {!settled && acceptance && (verification.goal_review ? <GoalReturn todo={verification} disabled={blocked || state !== "idle"} /> : <CriterionReviewActions todo={verification} disabled={blocked || state !== "idle"} admission={admitted} onBusyChange={(busy) => { setReturnBusy(busy); onBusyChange?.(busy); }} />)}
+      </div>
     </div>
     </div>
   );
@@ -236,6 +266,7 @@ function clock(iso: string): string {
 export function BriefCard({ item }: { item: FeedItem }) {
   const body: BriefBody | undefined = briefBody(item);
   if (!body) return null;
+  const manager = body.accept.length ? feedItemManager(item) : undefined;
   const past = body.failed.length + body.done.length;
   return (
     <div className="flex flex-col rounded-card bg-surface p-4 shadow-card" data-testid="brief-card">
@@ -282,7 +313,7 @@ export function BriefCard({ item }: { item: FeedItem }) {
       <Section icon="check" tint="bg-green-tint text-green" title={t("assistant-brief.accept_head", { n: body.accept.length })}>
         {body.accept.length === 0 && <div className="py-1 text-meta text-ink-2">{t("assistant-brief.none")}</div>}
         {body.accept.map((r) => (
-          <AcceptRow key={r.id + (r.asked_at ?? "")} row={r} />
+          <BriefAcceptRow key={r.id + (r.asked_at ?? "")} row={r} manager={manager} />
         ))}
       </Section>
       {body.later.length > 0 && (

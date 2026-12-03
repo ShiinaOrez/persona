@@ -576,14 +576,19 @@ describe("Assistant Needs you / In progress trays", () => {
     }
   });
 
-  it("says Not started on the owner's own to-do in the main conversation's In progress (#7552)", async () => {
+  it("keeps an untouched personal to-do out of the In progress count and under Not started", async () => {
     mainChat = conversation;
     moreTodos = [{ id: "owner-todo", title: "Book the dentist", created_at: at, updated_at: at, agents: [] }];
     await act(async () => {
       await refresh();
       await refreshTodos();
     });
+    expect(entry("running").textContent).toBe(`${label.running}1`);
     act(() => entry("running").click());
+    expect(trayRow("Book the dentist")).toBeUndefined();
+    const disclosure = host.querySelector<HTMLButtonElement>("[data-running-not-started] button")!;
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    act(() => disclosure.click());
     const row = trayRow("Book the dentist")!;
     expect(row.querySelector("[data-task-status]")!.textContent).toBe(stateName("not_started"));
     expect(row.querySelector(".status-mark")!.getAttribute("data-state")).not.toBe("working");

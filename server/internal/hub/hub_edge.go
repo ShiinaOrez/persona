@@ -103,7 +103,7 @@ func Serve(ctx context.Context, b update.Build) error {
 		Listeners: lns, Binary: binary, Args: []string{"hub", "slot"},
 		RunDir: edgeRunDir(), Control: ControlPath(), Version: b.Version, Logf: logger.Printf,
 		RestoreUpdate: restoreUpdate,
-		AdmitStart:    func(binary string) error { return admitEdgeStart(update.Dir(), binary, 0) },
+		AdmitStart:    func(binary string) (bool, error) { return admitEdgeStart(update.Dir(), binary, 0) },
 		AdmitSwitch:   func(m hubedge.Msg) error { return admitEdgeSwitch(update.Dir(), m) },
 	})
 }
@@ -122,6 +122,11 @@ func restoreUpdateIn(dir string, build int64, cause error) (string, bool, error)
 	store := installState(dir)
 	if err != nil || !ok || (build != 0 && p.ToBuild != build) {
 		status, inspectErr := store.Inspect()
+		// Confirmation retires pending before resolving the attempt. The serving build still owns the commit.
+		if err == nil && !ok && inspectErr == nil && build != 0 && status.Phase() == installupgrade.Committed() &&
+			status.Intent().IsCutoverBuild(build) {
+			return "", false, fmt.Errorf("%w: %w", hubedge.ErrUpdateCommitted, installupgrade.ErrInstallState)
+		}
 		if inspectErr != nil || status.Phase() != installupgrade.NoAttempt() {
 			return "", false, errors.Join(installupgrade.ErrInstallState, inspectErr)
 		}
@@ -131,6 +136,17 @@ func restoreUpdateIn(dir string, build int64, cause error) (string, bool, error)
 		return "", false, nil
 	}
 	if err := store.RollbackPrograms(p.ControlledAttempt, func() error { return update.RestoreAll(p) }); err != nil {
+		if p.ControlledAttempt != "" && errors.Is(err, installupgrade.ErrInstallState) {
+			if status, inspectErr := store.Inspect(); inspectErr == nil {
+				id, _ := installupgrade.ParseAttemptID(p.ControlledAttempt)
+				if status.Resolved(id) {
+					return "", false, nil
+				}
+				if matchesAttempt(status, p) && status.Phase() == installupgrade.Committed() {
+					return "", false, fmt.Errorf("%w: %w", hubedge.ErrUpdateCommitted, err)
+				}
+			}
+		}
 		log.Printf("hub edge: restore %s: %v", p.Prev, err)
 		return "", false, err
 	}

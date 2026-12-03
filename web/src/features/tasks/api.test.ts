@@ -16,7 +16,11 @@ import {
   doneCheckTask,
   editTask,
   filterTaskSummaries,
+  getCachedTaskCounts,
   getCachedTaskDetail,
+  getCachedTaskList,
+  invalidateCachedTaskLists,
+  isNeedsYouTaskPhase,
   isTaskManagerOfflineError,
   isTaskNotFoundError,
   isTasksContractsUnavailableError,
@@ -32,13 +36,16 @@ import {
   retryTaskStart,
   satisfyTaskGate,
   setCachedTaskDetail,
+  setCachedTaskList,
   setTaskQuiet,
+  shouldContinueTaskPaging,
   TASK_REVISION_HEADER,
   taskCompositeKey,
   taskExternalRunID,
   taskExternalRunSource,
   taskID,
   taskImagePath,
+  taskListApiFilter,
   taskManagerID,
   unbindTaskAgent,
   undoDismissTaskDecision,
@@ -287,13 +294,204 @@ describe("Core Task Kernel API client & capability negotiation", () => {
       { id: taskID("1"), manager: taskManagerID("m1"), title: "Alpha active", phase: "working", updated_at: "2026-12-01T00:00:00Z" },
       { id: taskID("2"), manager: taskManagerID("m1"), title: "Beta decision", phase: "needs_you", updated_at: "2026-12-01T00:00:00Z" },
       { id: taskID("3"), manager: taskManagerID("m1"), title: "Gamma finished", phase: "done", updated_at: "2026-12-01T00:00:00Z" },
+      { id: taskID("4"), manager: taskManagerID("m1"), title: "Delta supervisor review", phase: "pending_review", updated_at: "2026-12-01T00:00:00Z" },
     ];
-    expect(filterTaskSummaries(rows, "active", "").map((r) => r.id)).toEqual(["1", "2"]);
+    expect(isNeedsYouTaskPhase("needs_you")).toBe(true);
+    expect(isNeedsYouTaskPhase("pending_review")).toBe(false);
+    expect(filterTaskSummaries(rows, "active", "").map((r) => r.id)).toEqual(["1", "2", "4"]);
     expect(filterTaskSummaries(rows, "needs_you", "").map((r) => r.id)).toEqual(["2"]);
     expect(filterTaskSummaries(rows, "done", "").map((r) => r.id)).toEqual(["3"]);
     expect(filterTaskSummaries(rows, "active", "beta").map((r) => r.id)).toEqual(["2"]);
 
     expect(taskImagePath("t1", "img1", "/api/v1/tasks/t1/images/img1?manager=m1")).toBe("/tasks/t1/images/img1");
     expect(taskImagePath("t1", "img1", "https://evil.example/img1")).toBeNull();
+  });
+
+  it("passes optional filter query param, isolates cache by (manager, filter), and guards legacy pagination", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        urls.push(String(input));
+        return Promise.resolve(jsonRes({ tasks: [], counts: { open: 1, closed: 2, needs_you: 0 } }));
+      }),
+    );
+
+    expect(taskListApiFilter("active")).toBe("active");
+    expect(taskListApiFilter("needs_you")).toBe("needs_you");
+    expect(taskListApiFilter("done")).toBe("closed");
+
+    await listTasks({ manager: "m1", filter: "active", limit: 50 });
+    await listTasks({ manager: "m1", filter: "needs_you", limit: 50 });
+    await listTasks({ manager: "m1", filter: "closed", limit: 50 });
+    await listTasks({ manager: "m1", limit: 50 });
+
+    expect(urls[0]).toContain("filter=active");
+    expect(urls[1]).toContain("filter=needs_you");
+    expect(urls[2]).toContain("filter=closed");
+    expect(urls[3]).not.toContain("filter=");
+
+    const openRow: TaskSummary = {
+      id: taskID("t_open"),
+      manager: taskManagerID("m1"),
+      title: "Open work",
+      phase: "working",
+      updated_at: "2026-12-01T10:00:00Z",
+    };
+    const doneRow: TaskSummary = {
+      id: taskID("t_done"),
+      manager: taskManagerID("m1"),
+      title: "Done work",
+      phase: "done",
+      updated_at: "2026-12-01T09:00:00Z",
+    };
+
+    setCachedTaskList(
+      "m1",
+      { tasks: [openRow], counts: { open: 1, closed: 2, needs_you: 0 }, etag: '"e-active"', fetchedAt: 100 },
+      "replace",
+      "active",
+    );
+    setCachedTaskList(
+      "m1",
+      { tasks: [doneRow], counts: { open: 1, closed: 2, needs_you: 0 }, etag: '"e-done"', fetchedAt: 200 },
+      "replace",
+      "done",
+    );
+    setCachedTaskList(
+      "m2",
+      { tasks: [], counts: { open: 0, closed: 0, needs_you: 0 }, etag: '"e-m2"', fetchedAt: 150 },
+      "replace",
+      "active",
+    );
+
+    expect(getCachedTaskList("m1", "active")?.tasks.map((r) => r.id)).toEqual(["t_open"]);
+    expect(getCachedTaskList("m1", "done")?.tasks.map((r) => r.id)).toEqual(["t_done"]);
+    expect(getCachedTaskList("m1", "needs_you")).toBeUndefined();
+    expect(getCachedTaskCounts("m1")).toEqual({ open: 1, closed: 2, needs_you: 0 });
+
+    // Invalidating m1 while keeping active clears active's etag, evicts sibling done cache, and leaves m2 intact.
+    invalidateCachedTaskLists("m1", "active");
+    expect(getCachedTaskList("m1", "active")?.tasks.map((r) => r.id)).toEqual(["t_open"]);
+    expect(getCachedTaskList("m1", "active")?.etag).toBeUndefined();
+    expect(getCachedTaskList("m1", "done")).toBeUndefined();
+    expect(getCachedTaskList("m2", "active")?.etag).toBe('"e-m2"');
+
+    // Upgraded server (homogeneous filter results) trusts nextCursor.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "active",
+        tasks: [openRow],
+        counts: { open: 1, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+
+    // Legacy server (mixed phases) stops active once counts.open items are collected.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "active",
+        tasks: [openRow, doneRow],
+        counts: { open: 1, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(false);
+
+    // Legacy server continues active when fewer than counts.open items have been found so far.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "active",
+        tasks: [openRow, doneRow],
+        counts: { open: 3, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+
+    // Rolling-upgrade Hub filtering an older Manager may return an empty page with a non-empty nextCursor;
+    // mixedResponse is false (0 < 0), so paging must continue.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "needs_you",
+        tasks: [],
+        counts: { open: 5, closed: 500, needs_you: 2 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+    expect(
+      shouldContinueTaskPaging({
+        filter: "active",
+        tasks: [],
+        counts: { open: 5, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+
+    // Legacy server (mixed phases) MUST NOT stop needs_you early when matchedCount >= counts.needs_you
+    // (older counts.needs_you omits deferred/can_wait items), as long as unscanned open tasks remain.
+    const needsRow: TaskSummary = {
+      id: taskID("t_needs"),
+      manager: taskManagerID("m1"),
+      title: "Need decision",
+      phase: "needs_you",
+      updated_at: "2026-12-01T11:00:00Z",
+    };
+    expect(
+      shouldContinueTaskPaging({
+        filter: "needs_you",
+        tasks: [needsRow, doneRow],
+        counts: { open: 3, closed: 500, needs_you: 1 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+
+    // Legacy server stops needs_you once all counts.open open tasks have been scanned (avoiding closed history).
+    expect(
+      shouldContinueTaskPaging({
+        filter: "needs_you",
+        tasks: [needsRow, openRow, doneRow],
+        counts: { open: 2, closed: 500, needs_you: 1 },
+        nextCursor: "c2",
+      }),
+    ).toBe(false);
+
+    // Legacy server stops needs_you when counts.needs_you=0 and all open tasks have already been scanned.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "needs_you",
+        tasks: [openRow, doneRow],
+        counts: { open: 1, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(false);
+
+    // Legacy server stops needs_you immediately when counts.open=0.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "needs_you",
+        tasks: [doneRow],
+        counts: { open: 0, closed: 500, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(false);
+
+    // Legacy server continues done when page 1 had only open tasks and counts.closed > 0.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "done",
+        tasks: [openRow],
+        counts: { open: 1, closed: 5, needs_you: 0 },
+        nextCursor: "c2",
+      }),
+    ).toBe(true);
+
+    // Missing cursor always stops.
+    expect(
+      shouldContinueTaskPaging({
+        filter: "active",
+        tasks: [openRow],
+        counts: { open: 5, closed: 0, needs_you: 0 },
+        nextCursor: undefined,
+      }),
+    ).toBe(false);
   });
 });

@@ -97,3 +97,14 @@ Keep valid default-role delivery bindings and unrelated legacy stage PRs untouch
 A satisfied dependency is another delivery projection, not an immutable fact. If removing the merged-delivery evidence
 leaves the prerequisite open, revalidate it at the readiness boundary and reopen only eligible unfinished, unstarted
 dependents into a new epoch. Completed prerequisites and started or completed dependents keep their old round.
+
+## Owner approval failure diagnostics
+
+Owner approval persists its ask before committing the reviewed task. The closure can refuse a changed delivery or
+verification round as well as fail on storage. Log the original closure error before restoring the ask; classify known
+guard failures before the storage wrapper at the HTTP boundary. Keep a failed approval retryable (422 for a guard,
+503 for unavailable storage), and test the database-backed route and restored ask rather than only a fake Agent reply.
+
+A deferred owner Pass may outlive the supervisor's delivery snapshot. Keep the delivery guard: a changed link set
+requires a fresh supervisor review, even if all new PRs are merged. Compare saved round times as instants with
+nanosecond precision; UTC string equality rejects equivalent offsets and fractional representations.

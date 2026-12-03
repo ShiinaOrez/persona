@@ -77,6 +77,21 @@ On a Mac the desktop app can show the Agents' state at the notch (#7669), as the
   last first, by `state_since`, so a working agent's updates do not move its row), each with its title, state and the
   line its Agents-list row shows. A click shows the desktop window at that session through the notification-click
   path. With nothing to count, it is hidden.
+- **Calls and meetings** (#21418, `island-model.ts` `islandLiveRows`, from what the app already knows: the page's live
+  call and recording, `live.ts`, and the latest call ringing, `ring.ts`): while one is live it takes the pill's left
+  side, the Agents' most urgent count moving to the right. A call (green) shows a phone and its clock, which the page
+  ticks from when the call started (the bridge's `call.since`). A ringing call (green, its phone beating) and a
+  recording (a red dot) show their mark. The list's first rows are the live ones, a ringing call first, then the call,
+  then the recording, each with its buttons:
+  - a ringing call: its title, what it is about, **Decline** (red) and **Answer** (green), the notification's words
+    and the same actions (the ringer's `act`). While a call rings the island opens by itself, and it closes when the
+    ring stops;
+  - the call: its name and clock, **Mute** or **Unmute**, **Hang Up** (red);
+  - the recording: the meeting's name, Recording or Paused, **Pause** or **Resume**, **Stop** (red).
+  The Agents' rows follow. A click on a live row's words brings the desktop window forward; its buttons act as the
+  tray's (the bridge's `onLiveAction`, which gains `pause-recording` and `resume-recording`) and the notification's.
+  The buttons' words are the app's, in the system's language, as the tray's; a ringing call's come with it, in the
+  page's.
 - **Data**: the web works it out from the Agents list (`web/src/lib/desktop-island.ts`, a leaf beside
   `AttentionSignals`) and sends it with `setIslandState` when it changes, words already in the user's language. The
   counts and the rows come from the same list, so the pill counts no agent its list cannot show: not the Persona
@@ -127,6 +142,63 @@ island at its place over a notched display, before and after its open width and 
   "Plan awaiting approval", its latest activity).
 
 The check by a person on a real Mac is section 9 of [mac-acceptance.md](mac-acceptance.md).
+
+## Calls and meetings
+
+The page tells the app what it keeps live, a voice call and a meeting being recorded, and what it can start (#21379).
+The app acts on it while its window is closed to the tray.
+
+- **Bridge** (`spec/desktop-bridge.d.ts`, additive): `setLive({call?: {name, muted}, recording?: {name, paused}, offers: {call,
+  meeting}})` and `onLiveAction(callback)`. The page side is `web/src/lib/desktop-live.ts`: the voice module sets the call as
+  the tab title and media controls follow it (`modules/voice/outside.ts`), the recorder sets the recording once it records
+  (`modules/recording/meetings/recorder.ts`: not while it starts, when its Stop does nothing yet), and the shell's `DesktopLiveOffers` sets the offers from the modules that are
+  on (`lib/desktop-live-offers.ts`). Each is sent only on a change; a browser, and an app from before, get nothing. The app
+  keeps it to the bridge's shape (`desktop/src/live.ts`: names on one line, at most 80 characters) and forgets it when the
+  page's document goes (navigated, crashed, closed).
+- **Tray** (`liveMenu`, between Open and the update section): during a call, "On a call with Persona" (a status line),
+  Mute or Unmute, and Hang Up; during a recording, "Recording “Weekly sync”" and Stop Recording; then Call Persona while no call
+  is live and the voice module is on, and Start Meeting while nothing records and the recording module is on. Call Persona
+  and Start Meeting bring the window forward. Call Persona opens the main conversation, whose page starts the call
+  (`lib/voice-request.ts`, as an answered urgent call does); Start Meeting opens `/meetings`. Mute, Unmute, Hang Up and
+  Stop Recording act on the call or the recording in place.
+- **Awake**: while a call or a recording is live, `powerSaveBlocker.start("prevent-app-suspension")` keeps the computer from
+  sleeping while idle and the app from being suspended (the screen may still turn off); it stops as soon as neither is.
+  Closing a MacBook's lid still puts it to sleep: nothing keeps a call or a recording going then.
+- **Quit**: while one is live, every quit (Cmd+Q, the tray, the Dock) asks first: "A call is on. Quit Persona anyway?" (or
+  "A meeting is being recorded…"), Quit or Cancel. Cancel keeps everything as it was: the question (`mayQuit`) is the first
+  `before-quit` listener and prevents it, and the others (`quitting`, the dictation's cleanup, the Windows and Linux
+  installer of a downloaded update) see `defaultPrevented` and do nothing; the update installs at the quit that goes.
+  Restart to update asks the same question before it closes any window (`updater.ts`), so Cancel there keeps the call
+  and restarts nothing.
+- **Incoming calls** (#21403, `desktop/src/ring.ts`; bridge `ring`, `stopRing`, `onRingAction`): a call that rings while
+  the page is not in front (the window closed to the tray, hidden, or another app in front) rings the app instead of
+  posting the page's notification (`web/src/views/assistant/IncomingCall.tsx`). The app shows a notification with Answer
+  and Decline, makes the Dock bounce (`critical`, until the ring stops; the taskbar flashes on Windows), and shows the
+  window in front with `showInactive`: it does not take the keyboard, so a person typing in another app keeps typing
+  there (the approved design's "window to the front", the main session's choice B, 2026-12-03). Answer or a click on the
+  notification gives the window the keyboard; Answer and Decline then do what the card's own buttons do (report it,
+  open the conversation and start the voice call, or decline). Every way the ring ends (answered here or on another
+  device, declined, missed, the page gone) takes the notification and the bounce away. An app from before posts the
+  page's notification as it always did. macOS shows an app's notifications as banners unless the person chooses Alerts
+  for Persona in System Settings › Notifications: a banner shows Answer and Decline under Options when the pointer is
+  over it, an alert keeps them as buttons. The app does not change that setting.
+- **Sharing the screen** (#21411, `desktop/src/display-capture.ts`, the hub session's `setDisplayMediaRequestHandler`):
+  the page's `getDisplayMedia` is granted only to the hub's own top document, inside a click (the `display-capture`
+  permission is its alone too). macOS 15+ asks with the system's own picker (`useSystemPicker`); elsewhere the primary
+  screen is shared. The system's sound comes with it on Windows only (Electron's `loopback`); on macOS the page gets the
+  picture, and the meetings page says so (bridge `displayCapture()`: `{sound}`), offering "The screen's picture + my
+  microphone" and pointing a web meeting's sound to Chrome or Edge. The screen gives the meeting its Screenshot button.
+  Whether macOS 15's picker brings sound is to be tried on a real Mac; recording macOS's own sound needs a native helper
+  (phase 2).
+- **Microphone prompt**: macOS asks with "Persona uses the microphone for dictation, calls and recording meetings."
+  (`electron-builder.yml`); the dictation helper keeps its own.
+- **Not yet**: macOS's own sound for meetings (a native helper). The island's calls and meetings are in "Island at the
+  MacBook notch".
+- **Tests**: `desktop/test/live.test.ts` (the shape kept, the tray's section in three languages, the menu, the power
+  blocker), `desktop/test/ipc-lifecycle.test.ts` (the page's state reaches the app, a quit kept on ends nothing, a
+  navigation clears it), `web/src/lib/desktop-live.test.ts`; for incoming calls `desktop/test/ring.test.ts` and
+  `web/src/views/assistant/IncomingCall.test.tsx`; for the screen `desktop/test/display-capture.test.ts` and
+  `web/src/modules/recording/meetings/meeting-parts.test.ts`.
 
 ## Packaging and verification
 

@@ -17,6 +17,10 @@
   "answer_not_now": "Not now",
   "answer_ok": "OK, go ahead",
   "transient_retrying": "Model service hiccup, retrying automatically",
+  "rate_limit_retrying": "Too many requests. Retrying automatically.",
+  "rate_limit_stopped": "Too many requests. Automatic retries stopped.",
+  "rate_limit_switch_launcher": "Stopped by rate limits. Switch launchers to resume.",
+  "rate_limit_recovery": "Choose a healthy alternative, such as the current Coding default if it is different and available.",
   "upstream_unavailable_retrying": "Model service unavailable, retrying: {error}",
   "upstream_unavailable_stopped": "Model service unavailable, stopped: {error}",
   "runtime_step_desync_retrying": "The agent runtime cancelled its own tool steps, continuing once",
@@ -59,5 +63,7 @@
   "relay_why_not_in_session": "\n(None of its own commands printed this link: Persona doesn't authorize it for you)",
   "relay_why_failed": "\n(Persona tried to authorize it for you and couldn't)",
   "relay_why_done": "\n(Persona authorized it but couldn't tell the agent: tap “Authorized, go on”)",
-  "conversation_invalid": "Conversation invalid: its compacted context belongs to another account. Start a new conversation to continue."
+  "conversation_invalid": "Conversation invalid: its compacted context belongs to another account. Start a new conversation to continue.",
+  "conversation_reply": "Waiting for your reply in the conversation",
+  "conversation_reply_question": "Waiting for your reply in the conversation:\n{question}"
 }

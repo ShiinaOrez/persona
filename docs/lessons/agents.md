@@ -1,5 +1,16 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Delivery receipts do not prove every client showed a question (#21083)
+
+A task-review receipt naming a delivery channel reports that channel's send, not the App's synchronization or the
+entry where the owner answered. Follow the persisted ask through the shared task projection and inspect the
+answer's recorded provenance before attributing an incident. A later decision proves that an answer was recorded;
+it does not identify the entry point without that provenance.
+
+When inferring a missing question from prose, a tool call alone is not successful card delivery. Test rejected
+calls, quotes, code and rhetorical questions. Treat background input separately from an owner reply, and never
+turn inferred wording into generated choices, a default decision or authority delegated to another agent.
+
 ## A socket blip must not drop a Claude pane the process still names (#20471)
 
 Orca's control socket can vanish while the claude process and its terminal keep running. A tolerant refresh that
@@ -251,6 +262,11 @@ can select the older checkout path. An uncertain prepare or start must retain th
 Use the same path check at preview and prepare so existing symlinks cannot pass one check
 and fail the other.
 
+An Orca task terminal can use another worktree as its tab container while its Agent runs
+in the prepared checkout (#20991). Verify the process directory before handing the task
+to the Agent, while keeping the container for placement. A mismatch before the first
+message can release the launch receipt only once the terminal's close is confirmed.
+
 On hosts with a symlinked home, Git records physical worktree paths (#16305).
 Resolve the configured home prefix before deriving the task and repository paths, and
 resolve the configured state prefix before appending control directories. Checking the
@@ -438,6 +454,8 @@ may legitimately repeat an earlier answer, so retirement follows the landed stre
 - When a screen card is withdrawn because the Agent is no longer blocked, also mark it ended (cancelled) in the database, or history stays pending until hub restarts.
 - Screen dialog recognition must first anchor the dialog's starting row (`screen.dialogTop`: the final separator below the conversation, or the row after a selection panel's `▔` edge), then find numbers below it. Searching the whole screen mistakes the Agent's "1. … 2. …" answer for options—
   a notice dismissible with Enter becomes a question, `dismiss_notice` refuses to dismiss it, and the phone's screen card lists answer text as buttons (#2872). This anchor, `DialogHead`, was already used; both readers now share it.
+  On a TRAE CLI pane, stop at the idle `❯` prompt, even when it is empty. A Markdown `> 1.` is not a cursor without independent dialog evidence.
+  Share the screen reader between the node's status fallback and its send guard so they do not disagree about whether a dialog is open.
 - AskUserQuestion: a PermissionRequest hook returning `decision.behavior: allow` + `updatedInput.answers` answers on the user's behalf (real pty on 2.1.319). Persona's PreToolUse lets the terminal dialog open and PermissionRequest waits for the phone; AskUserQuestion keys use only `questions` because an answered input can also carry `annotations` or other extra fields (#19630). PostToolUse completes every waiter of its exact `tool_use_id` in the same session, subagent and tool, even when the event omits the questions. Don't complete by question text or an empty-id wildcard: a late receipt would cancel the next identical question. Keep the PreToolUse pairing by hook attempt: a resume must reuse its assignment, not consume a newer pending id, and overlapping first / resumed requests need the same binding. After a Node replacement, recover only an unambiguous recent transcript tool_use / tool_result; several possible calls hand that ambiguous generation to the terminal and withdraw its restored cards until each PostToolUse arrives, rather than guess or wait for an unmatchable Post. Standby replay must restore Pre / Permission / Post even when stale event reports are filtered, retained for the hook + reconnect lifetime, not the two-minute `hook.decided` dedup window. Don't route receipts through `decisions.decide`: after a phone answer they would be saved for and wrongly suppress that next question (#2382).
 - ExitPlanMode: uses PermissionRequest, not PreToolUse. `allow` must carry `updatedInput` + `updatedPermissions:[{type:setMode,...}]`
   to work; plain `{behavior:allow}` still shows the TUI dialog. `deny` + `message` delivers feedback to the model as tool_result.
@@ -977,7 +995,7 @@ passed in the login shell and reset the launcher to `ok`, so the assistant kept 
 
 ## A subscription reset time is not proof that quota is still exhausted (#9386)
 
-Quota can recover before the reported reset. Skipping every on-demand probe until `resets_at` made a stale usage-limit record refuse starts even while the launcher worked. Reuse the machine × launcher single-flight probe and throttle; only a passing model request clears the record. A successful terminal start alone does not prove quota recovered. A default Sonnet probe cannot clear an Opus limit: request and verify the limited family. Capture the health record before sending the probe and compare it atomically when recording the answer; newer exhaustion must survive an older success. Save a failed probe's new reset evidence instead of releasing a weekly limit at an older short-window reset. Merge, never overwrite: a later failure with fewer details ("usage limit reached") must not erase the known family or reset, an unrelated failure (a timeout) says nothing of the quota, and a pass clears only its own family; patching each overwrite one at a time kept reopening the same hole. Keep each family's own reset: one shared reset let a known Opus reset release a Sonnet limit whose reset was unknown. Any change to the evidence, merging an older failure included, is a new version of the record that an in-flight pass cannot clear; comparing only the check time missed merges that keep it. An unknown reset is rechecked on the same throttle, not left to the periodic round. Keep periodic probes waiting for the reset so an idle, genuinely exhausted subscription spends no extra requests. Evidence that is never recorded is a hole too: an Agent's turn whose reset was unknown was skipped, so another family's pass admitted the family it named (#9646). Record it with an unknown reset, dated by the turn's own time so a transcript the hub reads late goes stale sooner. The record has one evidence time for all its families, so when that goes stale, a sibling family's known reset must still hold.
+Quota can recover before the reported reset. Skipping every on-demand probe until `resets_at` made a stale usage-limit record refuse starts even while the launcher worked. Reuse the machine × launcher single-flight probe and throttle; only a passing model request clears the record. A successful terminal start alone does not prove quota recovered. A default Sonnet probe cannot clear an Opus limit: request and verify the limited family. Capture the health record before sending the probe and compare it atomically when recording the answer; newer exhaustion must survive an older success. Save a failed probe's new reset evidence instead of releasing a weekly limit at an older short-window reset. Merge, never overwrite: a later failure with fewer details ("usage limit reached") must not erase the known family or reset, an unrelated failure (a timeout) says nothing of the quota, and a pass clears only its own family; patching each overwrite one at a time kept reopening the same hole. Keep each family's own reset: one shared reset let a known Opus reset release a Sonnet limit whose reset was unknown. Any change to the evidence, merging an older failure included, is a new version of the record that an in-flight pass cannot clear; comparing only the check time missed merges that keep it. An unknown reset is rechecked on the same throttle, not left to the periodic round. Recheck already-known quota failures on a bounded cadence before the reset, including idle nondefault runtimes, while keeping general scans and repairs opt-in. Evidence that is never recorded is a hole too: an Agent's turn whose reset was unknown was skipped, so another family's pass admitted the family it named (#9646). Record it with an unknown reset, dated by the turn's own time so a transcript the hub reads late goes stale sooner. The record has one evidence time for all its families, so when that goes stale, a sibling family's known reset must still hold.
 
 ## Don't default to bare claude when resuming externally created sessions (2026-11-05, #411)
 
@@ -1559,6 +1577,20 @@ replaying a checkpoint cannot arm recovery again. An accepted `/compact` already
 reach the export after a later input uses that recovery. Match it to the explicit command. Check the transcript under
 the typing lock before rendering input so delayed row updates cannot leave the next message on the old snapshot baseline.
 
+## Antigravity foreground completion and ACP worker recovery have different lifetimes (#21208)
+
+The foreground reply can finish while agy still owns a pending prompt and children in the same ACP process. A report
+can appear in the transcript before ACP streams more output. Keep checking background liveness after foreground
+settlement, and count each exported report once. A worker replacement stops every conversation on that process,
+so both the immediate recovery and the next request must check all loaded sessions before replacing it.
+
+## Active Antigravity turns can exhaust the transcript cache (#21350)
+
+Measure transcript bytes read as well as disk I/O. Repeated reads from the page cache still spend CPU on parsing and
+hashing. Share one export snapshot within a poll, and reuse wake detection while its steps are unchanged. Give active
+exports priority within the parsed-history weight limit so the session inventory cannot evict them on each refresh.
+Keep the periodic prefix verification and recheck the export when the watchdog expires.
+
 ## Antigravity model directories and ACP acknowledgements (#3716)
 
 Native model availability changes independently of Persona releases. Discover the authenticated CLI catalog and use its
@@ -1949,6 +1981,13 @@ A gateway can report `rate_limit` without Claude Code's subscription `quotaLimit
 
 - A gateway error alone cannot prove why a terminal Agent later disappeared (#12095). Require a live observation after the failed turn and the retained original Persona pane, and recheck the pane before supervised resume. Keep cold history and externally closed terminals owner-only; a transcript error must not turn an unknown user closure into recovery permission.
 
+## Repeated rate limits need a launcher recovery path (#20987)
+
+A longer backoff still spends the generic retry budget on the same throttled launcher. Track consecutive rate-limit
+continuations separately and check the tighter budget both when scheduling and just before a due send. Keep known
+reset times and explicit account-pool exhaustion in their own recovery policies. When a coding Agent reaches the cap,
+give its supervisor or owner a launcher choice through the existing recovery flow.
+
 ## Auxiliary Assistant context must not become native commands (#12427)
 
 Antigravity ACP expands slash commands in every plain text prompt block. A task title in the Assistant snapshot can
@@ -2049,11 +2088,19 @@ session would multiply resident memory without improving directory isolation. No
 as the cwd in the key so `..` aliases cannot create two logical workspaces.
 
 `PERSONA_AGY_SHARED_IDLE_MS` defaults to five minutes (zero disables idle expiry), and `PERSONA_AGY_SHARED_MAX`
-defaults to four resident non-Assistant workers (clamped to 1–64). At capacity, retire the least recently used idle
-worker; active turns, permissions, exports and native background work pin their worker, so a new start waits instead
-of interrupting work or exceeding the cap. Count pre-spawn reservations and processes still exiting as resident, and
-abort queued starts on runtime shutdown. A failed start must release its reservation. Assistant workers retain their
-separate per-conversation lifecycle and limits.
+defaults to an estimate from available system memory (1 resident worker per 2 GiB available memory, using
+`/proc/meminfo` `MemAvailable` capped by cgroup limits on Linux, free memory on Windows, and total memory on macOS,
+falling back to 4 when unreadable), always clamped to 1–64 with `PERSONA_AGY_SHARED_MAX` taking precedence (#21106).
+At capacity, retire the least recently used idle worker; active turns, permissions, exports and native background work
+pin only their own worker (never the default shared worker from unrelated directories). If every slot stays busy past
+`PERSONA_AGY_SHARED_ADMISSION_WAIT_MS` (default five seconds), `session.start` fails promptly with `agy_pool_full`
+instead of hanging until the 30-second node RPC timeout, and `rpc.cancel` aborts any queued start waiter when the node
+cancels or times out so late starts cannot pile up after capacity returns. Post-upgrade binary cutover switches new
+sessions to the updated `agy` binary live (`runtime.binary_update`) while active turns finish on their existing workers,
+and legacy draining has a bounded deadline. The cold-start courtesy window defaults to three seconds and skips repeated
+waits while sustained long-running turns remain active. Count pre-spawn reservations and processes still exiting as
+resident, and abort queued starts on runtime shutdown. A failed start must release its reservation. Assistant workers
+retain their separate per-conversation lifecycle and limits.
 
 ## Availability checks include ACP startup admission in their timeout (#19291)
 
@@ -2066,6 +2113,41 @@ worker. Its check budget must cover the pre-spawn shared-capacity admission wait
 timing out must remove that queued admission so it cannot start late. A caller joining someone else's startup bounds
 only its own wait and must not cancel the owner. Test both no late start after capacity is released and a later check
 passing once capacity is available.
+
+
+## A history scan gap is not a live turn transition (#19589)
+
+When the bounded Codex home scan cannot finish, keep known display metadata (including context and revision), but
+rebuild turn status and operations from the unique ready app-server owner using its current parent/join/turn policy.
+Replacing that owner with an unknown row made both the work indicator and composer controls oscillate. Never copy
+cached permissions: a disconnected, provisional or ambiguous owner still yields unknown with no controls, even when
+the cached row could send or open a terminal. Cover working, blocked, done, idle, ownership refusal, child/unjoined
+restrictions and the single-row invariant in the blocked-index regression.
+
+## Keep unavailable launchers visible without making them startable
+
+Assistant model selection distinguishes an installed launcher that is temporarily unavailable from one that is missing. Reuse the unavailable catalog and carry the known subscription reset as data; do not restore it to the pickable list or clear health to make it visible.
+
+## Quota reset estimates must not prevent recovery checks
+
+A usage-limit reset is an upper bound from an earlier refusal, not proof that an account remains exhausted. Keeping it in a durable health record while general scans are opt-in can otherwise leave a recovered launcher unavailable indefinitely. Recheck known quota failures on a bounded cadence, including nondefault runtime launchers, without enabling general scans or repair. Only a real successful model check clears health; a process start or an unrelated account reading is insufficient.
+
+
+## Do not promote model quota evidence to a launcher outage
+
+A runtime may expose several models with independent subscription limits. Keep the failed model identity with the reset, project only that model as unavailable, and probe that exact model for recovery. A different model answering proves the launcher still works, not that every tier has recovered. Never use a previous successful model as the identity of a later unlabelled quota failure.
+
+
+## Estimated quota resets are not recovery evidence
+
+A user can manually restore a model's quota before the advertised reset. Retry after a bounded, per-model exponential cooldown and clear the failure on an actual success. Treat the estimate as explanatory UI metadata only, in both directions: neither a future estimate nor a passed estimate proves availability. Keep the failed model's cooldown independent from successful traffic on other models.
+
+When one of several quota-limited models recovers, publish the availability change even if the aggregate launcher state is still failing. Refresh cached model metadata, including an older GET that overlaps the event, so successful recovery does not leave the picker stale.
+
+
+## A health response is not a native quota read
+
+An ordinary collector refresh may only return a runtime's cached sample. Keep explicit native quota queries separate from automatic health checks, require an acknowledgement, and do not claim an older health-only runtime refreshed quota. A new manual action needs its own route so an old server cannot interpret an unknown flag as a broad legacy health sweep. Share debounce on the server across UI surfaces; do not duplicate the readings refresh after one successful action. Since reset dates are estimates, a newer actual check may replace them with an earlier time.
 
 ## Fork delivery association (#19603)
 
@@ -2091,3 +2173,15 @@ computer lists it: use the directory its node attests with the call (`callerCwd`
 A caller's own `model` is only spelled-checked, so a family name (`gemini`) used to reach the launcher as a model ID
 and fail there with `Unknown model ID`. Hold it to the launcher's list before starting (`fitStartModel`), and after a
 model failure suggest the same launcher with its default model, not only the others.
+
+## Relay recovery must recheck live hold timers (#21081)
+
+A hold timer can retain an owner turn's safety deadline after a missed completion event. Periodic recovery must
+refresh the session list even with that timer present; the actual drain still enforces owner and retry guards.
+A missed-turn-end regression that first removes the timer cannot catch this failure. Strict message ranks also
+need bounded aging, or repeated automatic messages can consume every idle boundary ahead of older input.
+
+A digest that restores a revalidation-only signal because its recipient has queued input must advance that input
+at an observed idle boundary before returning. Replacing a queued digest needs the same progress path. Waiting
+only for a later sweep can leave repeated signal checks making no progress; an idle recheck must also refresh the
+owner-turn gate. Test real digest attempts across busy/idle transitions, not only queue selection or a manual sweep.

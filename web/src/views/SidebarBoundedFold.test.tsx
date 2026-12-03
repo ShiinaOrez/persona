@@ -87,7 +87,12 @@ const connectPagedHub = async () => {
 const agentsBlock = () => host.querySelector<HTMLElement>("[data-sidebar-agents]")!;
 const agentsFoldButton = () => [...agentsBlock().querySelectorAll<HTMLButtonElement>(":scope > div > button[aria-expanded]")].find((b) => b.textContent?.trim() === "Agents") ?? null;
 const pagedList = () => agentsBlock().querySelector("[data-paged-sessions]");
-const foldAllButton = () => agentsBlock().querySelector<HTMLButtonElement>("[data-testid=agents-fold-all]");
+/** The ⋯'s Collapse all / Expand all row (moved into the ⋯, 2026-12-02): opens the ⋯ and returns the row. */
+const foldAllRow = async () => {
+  act(() => agentsBlock().querySelector<HTMLButtonElement>("[data-testid=agents-list-menu]")!.click());
+  await flush();
+  return [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')].find((r) => r.textContent === "全部折叠" || r.textContent === "全部展开") ?? null;
+};
 
 beforeEach(() => {
   localStorage.clear();
@@ -161,9 +166,9 @@ describe("BoundedAgentsBlock folding", () => {
     const sessionCallsWhileFolded = fetchMock.mock.calls.filter(([u]) => new URL(u as string, "http://hub.example.com").pathname.endsWith("/sessions"));
     expect(sessionCallsWhileFolded).toHaveLength(0);
 
-    // Clicking the fold-all button while folded opens the block and loads sessions
-    const expandAll = foldAllButton()!;
-    expect(expandAll.getAttribute("aria-label")).toBe("全部展开");
+    // Choosing the ⋯'s Expand all while folded opens the block and loads sessions
+    const expandAll = (await foldAllRow())!;
+    expect(expandAll.textContent).toBe("全部展开");
     act(() => expandAll.click());
     await flush();
 

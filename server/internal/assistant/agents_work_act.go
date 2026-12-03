@@ -31,7 +31,15 @@ func accountExhaustionRetryAllowed(c proto.Session, retries, limit int) bool {
 	return !modelretry.AccountExhausted(c.TurnError) || retries < max(limit, 0)
 }
 
+const maxRateLimitRetries = 2
+
 func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string) string {
+	if transientRateLimited(c) {
+		if !c.Assistant {
+			return workT(l, "rate_limit_switch_launcher")
+		}
+		return workT(l, "rate_limit_stopped")
+	}
 	if sessionTurnErrorCode(c) == proto.TurnErrorUpstreamUnavailable || c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable ||
 		modelretry.GatewayOrUpstreamFailure(c.TurnError) {
 		return clip(oneLine(workT(l, "upstream_unavailable_stopped", i18n.Args{"error": errText})), 120)
@@ -42,7 +50,15 @@ func stoppedTransientLine(l i18n.Lang, c proto.Session, errText string) string {
 // stopTransientRetry applies the same policy when scheduling and before sending a continuation.
 func (s *Service) stopTransientRetry(ctx context.Context, machine string, c proto.Session, e *db.SessionWork, cfg assistantwire.TriageConfig) (stopped, tryBackup bool) {
 	w := &e.Work
-	w.Attempts, w.Max = e.Retries, transientMaxRetries(cfg)
+	maxRetries := transientMaxRetries(cfg)
+	w.Attempts, w.Max = e.Retries, maxRetries
+	limited := transientRateLimited(c)
+	if !limited || e.RateLimitLauncher != c.Launcher {
+		e.RateLimitRetries, e.RateLimitLauncher = 0, ""
+	}
+	if limited {
+		w.Attempts, w.Max = e.RateLimitRetries, min(maxRateLimitRetries, maxRetries)
+	}
 	errText := cmp.Or(w.Wait, c.TurnError)
 	var reason string
 	switch {
@@ -53,8 +69,10 @@ func (s *Service) stopTransientRetry(ctx context.Context, machine string, c prot
 		w.Line = desyncStoppedLine(s.lang(ctx), errText)
 		s.logf("work %s/%s: not continued: the runtime cancelled its own tool steps again", machine, short(c.SessionID))
 		return true, false
-	case e.Retries >= w.Max:
-		reason = fmt.Sprintf("transient retry budget exhausted (sent %d, budget %d)", e.Retries, w.Max)
+	case limited && e.RateLimitRetries >= w.Max:
+		reason = fmt.Sprintf("rate-limit retry budget exhausted (sent %d, budget %d)", e.RateLimitRetries, w.Max)
+	case e.Retries >= maxRetries:
+		reason = fmt.Sprintf("transient retry budget exhausted (sent %d, budget %d)", e.Retries, maxRetries)
 	case c.Launcher != "":
 		if h, unusable := s.launcherUnusable(ctx, machine, c.Launcher); unusable {
 			reason = fmt.Sprintf("launcher %s unusable (%s)", c.Launcher, cmp.Or(h.Kind, h.State))
@@ -67,6 +85,46 @@ func (s *Service) stopTransientRetry(ctx context.Context, machine string, c prot
 	w.Line = stoppedTransientLine(s.lang(ctx), c, errText)
 	s.logf("work %s/%s: not continued: %s", machine, short(c.SessionID), reason)
 	return true, c.Assistant && !modelretry.AccountExhausted(c.TurnError) && modelretry.GatewayOrUpstreamFailure(c.TurnError)
+}
+
+// A policy stop keeps its retry budget in the work state. A sent or cancelled
+// continuation clears it, so neither is mistaken for a stop that needs recovery.
+func stoppedOnTransientRateLimit(c proto.Session, w proto.WorkState) bool {
+	return !c.Assistant && w.Phase == proto.WorkBlocked && w.On == proto.WaitTransient && w.ResetsAt == nil &&
+		w.WakeAt == nil && w.Max > 0 && w.RetiredAt == nil && !w.Deferred && transientRateLimited(c)
+}
+
+// Revisit task settlement after committing the stop. The original turn-end
+// timer may already have seen a pending retry or not yet have seen triage.
+func (s *Service) settleRateLimitStop(ctx context.Context, c proto.Session, e db.SessionWork) {
+	if !stoppedOnTransientRateLimit(c, e.Work) {
+		return
+	}
+	t, linked := s.taskOf(ctx, e.MachineID, e.SessionID)
+	if !linked {
+		return
+	}
+	if t.Supervision != nil && hasOtherTaskAgent(t, e.MachineID, e.SessionID) {
+		// The task receipt waits for all its Agents. Tell the supervisor about
+		// this one through the existing stopped-worker handoff in the meantime.
+		key := fmt.Sprintf("rate-limit:%s:%s:%d", e.MachineID, e.SessionID, e.TurnAt.UnixMicro())
+		s.signal(superviseSignal{Todo: t.ID, Kind: sigIdle, Handoff: true, Key: key, Machine: e.MachineID, Session: e.SessionID,
+			Detail: rateLimitRecoveryText(s.lang(ctx))})
+	}
+	s.afterSettle(context.WithoutCancel(ctx), s.taskTurnSettled, e.MachineID, e.SessionID)
+}
+
+func hasOtherTaskAgent(t Todo, machine, sid string) bool {
+	for _, a := range t.Agents {
+		if a.ReleasedAt == nil && a.DismissedAt == nil && (a.MachineID != machine || a.SessionID != sid) {
+			return true
+		}
+	}
+	return false
+}
+
+func rateLimitRecoveryText(l i18n.Lang) string {
+	return workT(l, "rate_limit_switch_launcher") + " " + workT(l, "rate_limit_recovery")
 }
 
 // actOn decides what the manager does about e's work state and records it on e (wake_at, a card). It sends nothing:
@@ -95,7 +153,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		if stopped, backup := s.stopTransientRetry(ctx, machine, c, e, cfg); stopped {
 			return backup
 		}
-		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, 15), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError))
+		after := modelretry.Delay(time.Duration(min(cmp0(cfg.RetryBaseSeconds, 15), 1800))*time.Second, e.Retries, rateLimitError(c.TurnError) || transientRateLimited(c))
 		at := now.Add(after).UTC()
 		e.WakeAt, w.WakeAt = &at, &at
 		s.logf("work %s/%s: auto-continue: transient model error, attempt %d in %s: %s", e.MachineID, short(e.SessionID),
@@ -146,6 +204,11 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 	}
 	// Missing evidence is not a user decision. Authorization links have their own relay and manual card path.
 	if unsupportedUserWait(w) {
+		return
+	}
+	// An unlinked orphan session inside a Persona-allocated dedicated task workspace whose
+	// to-do is already closed or has another active linked agent must not open Needs-You cards.
+	if s.isSupersededWorkspaceOrphan(ctx, machine, c) {
 		return
 	}
 	// On the user: a card. Without the triage none: the session shows its error and the apps' Retry as before.
@@ -230,6 +293,9 @@ func workCard(machine string, c proto.Session, w proto.WorkState, id string) pro
 	}
 	if c.Agent != "" && c.Agent != "claude" {
 		ix.Agent, ix.AgentLabel = c.Agent, c.AgentLabel
+	}
+	if w.By == conversationReplyBy {
+		ix.Private = true // Inferred prose must never grant a supervisor decision rights.
 	}
 	return markWorkCardDefers(ix)
 }

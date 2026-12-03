@@ -164,7 +164,7 @@ func (s *Service) pickTierCandidateKeeping(ctx context.Context, p *ModelProfile,
 	}
 	if facts.taskDispatch && facts.Machine != "" && len(list) == 1 {
 		candidate := list[0]
-		status := s.availabilityOn(facts.Machine).checkQuota(ctx, candidate.Launcher)
+		status := s.availabilityOn(facts.Machine).checkQuota(ctx, candidate.Launcher, candidate.Model)
 		if !status.reset.IsZero() {
 			pick.Checks = []tierCandidateCheck{{Launcher: candidate.Launcher, Available: status.available, Reason: status.reason,
 				label: status.label, quotaScope: status.scope, quotaReset: status.reset}}
@@ -197,11 +197,11 @@ func (s *Service) chooseTierCandidate(ctx context.Context, machine string, pick 
 		} else if i == exclude {
 			check.Reason = "the previous Agent's candidate, switched away from"
 		} else {
-			status := avail.checkQuota(ctx, c.Launcher)
+			status := avail.checkQuota(ctx, c.Launcher, c.Model)
 			check.Available, check.Reason = status.available, status.reason
 			check.agent, check.label, check.quotaScope, check.quotaReset = status.agent, status.label, status.scope, status.reset
 			if check.Available && strings.TrimSpace(c.Model) != "" {
-				resolved, offered := s.resolveLauncherModel(ctx, machine, c.Launcher, c.Model)
+				resolved, offered := s.resolveCandidateModel(ctx, machine, c.Launcher, c.Model)
 				if offered {
 					list[i].Model, check.Model = resolved, resolved
 				} else {

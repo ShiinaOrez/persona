@@ -14,6 +14,7 @@ import {
   TODOS_V2_CAN_WAIT_SLA_OPTIONS,
   TODOS_V2_DIGEST_WINDOW_OPTIONS,
   TODOS_V2_PENDING_REVIEW_SLA_OPTIONS,
+  type ResolvedTodosV2AttentionPrefs,
 } from "../../lib/labs-todos-v2";
 import { sameManager, shownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
@@ -57,7 +58,28 @@ function digestWindowLabel(m: TodosV2DigestWindowMinutes): string {
     : t("settings-labs.todos_v2_minutes", { minutes: m });
 }
 
-export function TodosV2AttentionPrefs({ manager }: { manager: string }) {
+export interface TodosV2AttentionPrefsProps {
+  manager: string;
+  /** Render even when the `todos_v2` Labs snapshot is not cached locally (used inside Task Workspace settings). */
+  alwaysShow?: boolean;
+  /** Authoritative resolved preferences loaded by the host (e.g. merged with `/attention-prefs`). */
+  prefsOverride?: ResolvedTodosV2AttentionPrefs;
+  /** Optional custom saver for `todos_v2_digest_window_minutes` (routes to `/api/v1/modules/task-workspace/attention-prefs`). */
+  onSaveDigestWindow?: (minutes: TodosV2DigestWindowMinutes) => Promise<void>;
+  /** Notifies the host when any preference saves so it can keep its snapshot in sync. */
+  onPrefsSaved?: (patch: TodosV2AttentionPrefsPatch) => void;
+  /** Render without the nested Labs inset box/heading when hosted inside a Settings Group. */
+  standalone?: boolean;
+}
+
+export function TodosV2AttentionPrefs({
+  manager,
+  alwaysShow = false,
+  prefsOverride,
+  onSaveDigestWindow,
+  onPrefsSaved,
+  standalone = false,
+}: TodosV2AttentionPrefsProps) {
   const snapshot = useSyncExternalStore(
     subscribeTodosV2State,
     () => getTodosV2State(manager),
@@ -65,8 +87,11 @@ export function TodosV2AttentionPrefs({ manager }: { manager: string }) {
   );
   const storeAssistant = useStore((s) => s.assistant);
   const fallbackMatches = storeAssistant !== null && sameManager(storeAssistant.manager ?? shownManager(), manager);
-  const enabled = snapshot ? snapshot.enabled : fallbackMatches && storeAssistant.todos_v2 === true;
-  const prefs = snapshot ? snapshot.prefs : resolveTodosV2AttentionPrefs(fallbackMatches ? storeAssistant : null);
+  const enabled = alwaysShow || (snapshot ? snapshot.enabled : fallbackMatches && storeAssistant.todos_v2 === true);
+  const [localPatch, setLocalPatch] = useState<TodosV2AttentionPrefsPatch>({});
+  const basePrefs = prefsOverride
+    ?? (snapshot ? snapshot.prefs : resolveTodosV2AttentionPrefs(fallbackMatches ? storeAssistant : null));
+  const prefs: ResolvedTodosV2AttentionPrefs = { ...basePrefs, ...localPatch };
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -87,11 +112,16 @@ export function TodosV2AttentionPrefs({ manager }: { manager: string }) {
 
   useEffect(() => {
     activeManager.current = manager;
+    setLocalPatch({});
     setSaving(false);
     setSaved(false);
     setError(null);
     setQuietValidationError(null);
   }, [manager]);
+
+  useEffect(() => {
+    setLocalPatch({});
+  }, [prefsOverride]);
 
   useEffect(() => {
     const parsed = parseTodosV2QuietHours(prefs.todos_v2_quiet_hours);
@@ -116,8 +146,14 @@ export function TodosV2AttentionPrefs({ manager }: { manager: string }) {
     setSaved(false);
     setError(null);
     try {
-      await saveTodosV2AttentionPrefs(target, patch);
+      if (onSaveDigestWindow && patch.todos_v2_digest_window_minutes !== undefined) {
+        await onSaveDigestWindow(patch.todos_v2_digest_window_minutes);
+      } else {
+        await saveTodosV2AttentionPrefs(target, patch);
+      }
       if (!mounted.current || activeManager.current !== target) return;
+      setLocalPatch((prev) => ({ ...prev, ...patch }));
+      onPrefsSaved?.(patch);
       setSaved(true);
     } catch (e) {
       if (!mounted.current || activeManager.current !== target) return;
@@ -130,23 +166,29 @@ export function TodosV2AttentionPrefs({ manager }: { manager: string }) {
   };
 
   return (
-    <div data-todos-v2-attention-prefs="" className="bg-inset px-4 py-3">
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <h3 className="text-label font-medium text-ink-2">
-          {t("settings-labs.todos_v2_prefs_title")}
-        </h3>
-        <span aria-live="polite" className={saving || saved ? "flex items-center gap-1.5 text-submeta leading-snug" : "sr-only"}>
-          {saving && (
-            <>
-              <Spinner />
-              <span className="text-ink-3">{t("settings-configuration.saving")}</span>
-            </>
+    <div data-todos-v2-attention-prefs="" className={standalone ? "px-4 py-3" : "bg-inset px-4 py-3"}>
+      {(!standalone || saving || saved) && (
+        <div className="mb-1 flex items-center justify-between gap-2">
+          {!standalone ? (
+            <h3 className="text-label font-medium text-ink-2">
+              {t("settings-labs.todos_v2_prefs_title")}
+            </h3>
+          ) : (
+            <span />
           )}
-          {saved && !saving && (
-            <span className="text-green">{t("settings-configuration.saved")}</span>
-          )}
-        </span>
-      </div>
+          <span aria-live="polite" className={saving || saved ? "flex items-center gap-1.5 text-submeta leading-snug" : "sr-only"}>
+            {saving && (
+              <>
+                <Spinner />
+                <span className="text-ink-3">{t("settings-configuration.saving")}</span>
+              </>
+            )}
+            {saved && !saving && (
+              <span className="text-green">{t("settings-configuration.saved")}</span>
+            )}
+          </span>
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="mb-2 text-submeta leading-snug text-red">

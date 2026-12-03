@@ -290,6 +290,9 @@ func mergeRounds(old, n assistantwire.InboxRound) assistantwire.InboxRound {
 	switch {
 	case n.Mail == nil:
 		out.Mail = old.Mail
+		if _, registered := n.Names["mail"]; n.Round != assistantwire.RoundFull && (n.Names == nil || registered) {
+			out.MailReadError = old.MailReadError
+		}
 	case old.Mail != nil:
 		m := &assistantwire.InboxMailRead{Accounts: slices.Clone(n.Mail.Accounts), Failed: n.Mail.Failed}
 		got := map[string]int{}

@@ -1,11 +1,14 @@
 package upgrade_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +22,7 @@ import (
 )
 
 func TestCutoverAllowsOnlyOneCandidateToCommit(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("controlled backup space checks require Linux or macOS")
 	}
@@ -29,7 +33,7 @@ func TestCutoverAllowsOnlyOneCandidateToCommit(t *testing.T) {
 	if err := backup.CheckControlledClients(); err != nil {
 		t.Skip(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	url, drop, err := dbtest.Own(ctx, base)
 	if err != nil {
@@ -105,5 +109,229 @@ func TestCutoverAllowsOnlyOneCandidateToCommit(t *testing.T) {
 	}
 	if state.DrainBuiltin() || state.AdmitBuiltin(1) == nil || state.AdmitBuiltin(2) != nil {
 		t.Fatal("only the committed built-in Manager build should be admitted during confirmation")
+	}
+}
+
+func TestTwoDatabaseCutoverFailures(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("controlled backup space checks require Linux or macOS")
+	}
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip(dbtest.Env + " is required")
+	}
+	if err := backup.CheckControlledClients(); err != nil {
+		t.Skip(err)
+	}
+	managerFailed := errors.New("manager assertion failed")
+	for _, tc := range []struct {
+		name        string
+		dumpFail    bool
+		shortBudget bool
+	}{
+		{name: "manager assertion after hub commit"},
+		{name: "second dump before commit permission", dumpFail: true},
+		{name: "completed backup with insufficient commit time", shortBudget: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.dumpFail {
+				t.Parallel()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			hub, manager := db.HubMigrationTrack(), db.ManagerMigrationTrack()
+			var plan upgrade.CutoverPlan
+			var registry upgrade.Registry
+			targets := map[string]backup.Target{}
+			const unitID = "two-database-cutover"
+			for _, spec := range []struct {
+				track db.MigrationTrack
+				sets  db.Sets
+			}{
+				{hub, db.HubSet},
+				{manager, db.ManagerSet},
+			} {
+				dsn, dropped, err := dbtest.Own(ctx, base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(dropped)
+				if dsn == base {
+					t.Skip("controlled migration requires isolated databases")
+				}
+				d, err := db.Open(ctx, dsn, spec.sets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = plan.Select(ctx, d, spec.track, db.BaselineGeneration)
+				d.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				target, err := backup.ControlledTarget(spec.track.String(), dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				targets[spec.track.String()] = target
+				if err := registry.RegisterMigration(upgrade.NewMigrationUnit(db.ControlledMigration{
+					Track: spec.track, ID: unitID, FromGeneration: db.BaselineGeneration,
+					Transform: func(ctx context.Context, sql db.MigrationSQL) error {
+						_, err := sql.Exec(ctx, "CREATE TABLE upgrade_cutover_result (id int PRIMARY KEY)")
+						return err
+					},
+					Assert: func(context.Context, db.MigrationSQL) error {
+						if spec.track == manager {
+							return managerFailed
+						}
+						return nil
+					},
+				}, true)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			home := t.TempDir()
+			state := upgrade.InstallStateAt(home)
+			candidate := upgrade.NewCandidateID()
+			destination := state.BackupPath(candidate, time.Now())
+			intent, err := upgrade.NewSwitchIntent(candidate, destination, plan.Parts(), []string{filepath.Join(home, "previous")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := state.Begin(intent.WithCutover(plan, 2))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := state.MarkQuiesced(id); err != nil {
+				t.Fatal(err)
+			}
+
+			const dumpFailure = "fixture: second database dump failed"
+			if tc.dumpFail {
+				realDump, err := exec.LookPath("pg_dump")
+				if err != nil {
+					t.Fatal(err)
+				}
+				bin := t.TempDir()
+				script := "#!/bin/sh\n" +
+					"if [ \"$PGDATABASE\" = \"$PERSONA_TEST_FAILED_DUMP_DATABASE\" ]; then\n" +
+					"  echo '" + dumpFailure + "' >&2\n  exit 17\nfi\n" +
+					"exec \"$PERSONA_TEST_REAL_PG_DUMP\" \"$@\"\n"
+				if err := os.WriteFile(filepath.Join(bin, "pg_dump"), []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PERSONA_TEST_REAL_PG_DUMP", realDump)
+				t.Setenv("PERSONA_TEST_FAILED_DUMP_DATABASE", targets[manager.String()].Database)
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+
+			var completedDumps []int
+			var backupBeforeCommit map[string][]byte
+			target := func(part string) (backup.Target, error) { return targets[part], nil }
+			archive := backup.NewControlledBackup(home, "v1", "v2", nil, i18n.En)
+			cutoverCtx := ctx
+			if tc.shortBudget {
+				var cancelCutover context.CancelFunc
+				cutoverCtx, cancelCutover = context.WithTimeout(ctx, 25*time.Second)
+				defer cancelCutover()
+			}
+			executeErr := state.ExecuteCutover(cutoverCtx, id, registry, target, archive, func(percent int) {
+				completedDumps = append(completedDumps, percent)
+			}, func() { backupBeforeCommit = readCutoverBackup(t, destination) }, t.Logf)
+
+			status, err := state.Inspect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			hubGeneration := int64(db.BaselineGeneration)
+			switch {
+			case tc.shortBudget:
+				if !errors.Is(executeErr, context.DeadlineExceeded) || cutoverCtx.Err() != nil || status.Phase() != upgrade.Quiesced() {
+					t.Fatalf("short budget returned %v at phase %s, want pre-commit failure with time remaining", executeErr, status.Phase())
+				}
+				if backupBeforeCommit != nil || !slices.Contains(completedDumps, 100) {
+					t.Fatalf("short budget must stop between a completed backup and commit, progress %v", completedDumps)
+				}
+				restored := false
+				err := state.RollbackPrograms(id.String(), func() error { restored = true; return nil })
+				if err != nil || !restored {
+					t.Fatalf("pre-commit failure prevented rollback: restored=%t err=%v", restored, err)
+				}
+			case tc.dumpFail:
+				if executeErr == nil || !strings.Contains(executeErr.Error(), dumpFailure) || len(completedDumps) != 1 {
+					t.Fatalf("did not fail on the second dump: %v, backup progress %v", executeErr, completedDumps)
+				}
+				if backupBeforeCommit != nil || status.Phase() != upgrade.Quiesced() {
+					t.Fatalf("failed backup granted commit permission: phase %s", status.Phase())
+				}
+				if _, err := os.Stat(filepath.Join(destination, "manifest.json")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("failed backup published its manifest: %v", err)
+				}
+			default:
+				if !errors.Is(executeErr, managerFailed) || status.Phase() != upgrade.CommitUnknown() {
+					t.Fatalf("manager failure returned %v at phase %s, want commit_unknown", executeErr, status.Phase())
+				}
+				hubGeneration++
+				if backupBeforeCommit == nil {
+					t.Fatal("no recovery backup before commit")
+				}
+				for name, data := range readCutoverBackup(t, destination) {
+					if !bytes.Equal(data, backupBeforeCommit[name]) {
+						t.Errorf("manager failure changed %s", name)
+					}
+				}
+				restored := false
+				err := state.RollbackPrograms(id.String(), func() error { restored = true; return nil })
+				if !errors.Is(err, upgrade.ErrInstallState) || restored {
+					t.Fatalf("partial commit allowed program rollback: restored=%t err=%v", restored, err)
+				}
+				if err := state.AdmitBuiltin(1); !errors.Is(err, upgrade.ErrInstallState) {
+					t.Fatalf("old built-in Manager was not fenced: %v", err)
+				}
+				d, err := db.Open(ctx, targets[hub.String()].URL, db.HubSet, db.WithMigrationCompatibility(db.CurrentCompatibility(hub)))
+				if err == nil {
+					d.Close()
+				}
+				if !errors.Is(err, db.ErrUnsupportedGeneration) {
+					t.Fatalf("the previous Hub can open the committed database: %v", err)
+				}
+			}
+			assertCutoverGeneration(t, ctx, targets[hub.String()], hub, db.HubSet, hubGeneration)
+			assertCutoverGeneration(t, ctx, targets[manager.String()], manager, db.ManagerSet, db.BaselineGeneration)
+		})
+	}
+}
+
+func readCutoverBackup(t *testing.T, directory string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	for _, name := range []string{"manifest.json", "db-1.dump", "db-2.dump", "db-1-restore.env", "db-2-restore.env"} {
+		data, err := os.ReadFile(filepath.Join(directory, name))
+		if err != nil || len(data) == 0 {
+			t.Fatalf("recovery file %s is missing or empty: %v", name, err)
+		}
+		files[name] = data
+	}
+	return files
+}
+
+func assertCutoverGeneration(t *testing.T, ctx context.Context, target backup.Target, track db.MigrationTrack, sets db.Sets, want int64) {
+	t.Helper()
+	d, err := db.Attach(ctx, target.URL, sets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ledger, err := db.ReadMigrationLedger(ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ledger.Generation(track); got != want {
+		t.Errorf("%s generation = %d, want %d", track, got, want)
+	}
+	wantTable := want > db.BaselineGeneration
+	var hasTable bool
+	if err := d.QueryRow(ctx, "SELECT to_regclass('upgrade_cutover_result') IS NOT NULL").Scan(&hasTable); err != nil || hasTable != wantTable {
+		t.Errorf("%s transformed table exists = %t, want %t (%v)", track, hasTable, wantTable, err)
 	}
 }

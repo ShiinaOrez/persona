@@ -231,7 +231,7 @@ type Item struct {
 	Stored    *StoredItem     `json:"stored,omitempty"`
 	ID        string          `json:"id"`
 	Seq       int             `json:"seq"`
-	TS        time.Time       `json:"ts"`
+	TS        time.Time       `json:"ts,omitzero"`
 	Role      string          `json:"role"`
 	Kind      string          `json:"kind"`
 	Text      string          `json:"text,omitempty"`

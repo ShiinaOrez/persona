@@ -108,5 +108,14 @@
   "end_machine_offline": "This computer is offline",
   "end_failed": "Something went wrong with voice",
   "speaker_interrupt_hint": "In speaker mode, use the button to interrupt.",
-  "text_not_sent": "The voice connection dropped. Your message wasn't sent."
+  "text_not_sent": "The voice connection dropped. Your message wasn't sent.",
+  "elsewhere_on_call": "On a call on {device} · {time}",
+  "elsewhere_ending": "Ending the call on {device}…",
+  "elsewhere_open": "Open the call’s chat",
+  "elsewhere_question": "End the call on {device} and call here?",
+  "end_elsewhere": "This call was ended from another of your devices.",
+  "device_phone": "your phone",
+  "device_web": "another browser",
+  "device_watch": "your watch",
+  "device_other": "another device"
 }

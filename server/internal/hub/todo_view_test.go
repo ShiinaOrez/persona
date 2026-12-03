@@ -598,15 +598,15 @@ func TestTodoItemRelayedToItsManager(t *testing.T) {
 	if resp, body := todoViewGet(t, h, srv, "/api/v1/todos", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("list: %d %s", resp.StatusCode, body)
 	}
-	for _, path := range []string{"/api/v1/todos/todo_b1", "/api/v1/todos/todo_b1/timeline?before=r%3Afeed%3Af1&limit=5"} {
+	for _, path := range []string{"/api/v1/todos/todo_b1", "/api/v1/todos/todo_b1/timeline?before=r%3Afeed%3Af1&limit=5", "/api/v1/todos/todo_b1/deliverables"} {
 		resp, body := todoViewGet(t, h, srv, path, nil)
 		calls := archiveHTTPCalls(t, b)
 		last := calls[len(calls)-1]
 		if want, query, _ := strings.Cut(path, "?"); last.Method != http.MethodGet || last.Path != want || last.Query != query {
 			t.Fatalf("m-0c0c0c got %+v for %s", last, path) // the page asked for (before, limit) reaches the manager
 		}
-		if strings.Contains(path, "/timeline") && (resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "Not Found")) {
-			t.Fatalf("an older manager's timeline: %d %s", resp.StatusCode, body)
+		if (strings.Contains(path, "/timeline") || strings.Contains(path, "/deliverables")) && (resp.StatusCode != http.StatusNotFound || !strings.Contains(string(body), "Not Found")) {
+			t.Fatalf("an older manager's optional task read: %d %s", resp.StatusCode, body)
 		}
 	}
 	for path, want := range map[string]string{"/api/v1/todos/todo_b1": older, "/api/v1/todos/todo_b2": newer} {

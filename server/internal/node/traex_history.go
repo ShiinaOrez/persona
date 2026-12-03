@@ -104,7 +104,7 @@ func (n *Node) traexSessions(seen map[string]bool) []proto.Session {
 		if seen[id] || !traexConversation(t) {
 			continue
 		}
-		s := proto.Session{SessionID: id, Agent: traexAgent, Title: t.Title, Cwd: t.Cwd, Model: t.Model,
+		s := proto.Session{SessionID: id, Agent: traexAgent, Title: t.Title, Cwd: t.Cwd, Model: t.Model, Effort: t.Effort,
 			Status: proto.StatusOffline, UpdatedAt: t.updated(), CodexRoute: codexRouteTerminal}
 		if p := n.traexPath(id); p != "" {
 			if st, err := os.Stat(p); err == nil {

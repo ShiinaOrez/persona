@@ -48,7 +48,7 @@ Both lanes run `scripts/ci/apple.sh vision` on a fresh Vision Pro simulator.
 | Lane | Toolchain and runtime | Run and find evidence |
 | --- | --- | --- |
 | Local smoke | Selected Xcode and an installed visionOS runtime; defaults to 26.0.x. | Run `scripts/ci/apple.sh vision`. For another installed version, use `PERSONA_VISION_RUNTIME_VERSION=27.2 scripts/ci/apple.sh vision`, replacing 27.2 with that version. The script prints the evidence directory. |
-| Hosted compatibility | Pinned Xcode 26.0.1 and visionOS 26.0.x. | Dispatch the `vision` lane in [Apple CI](../../.github/workflows/apple-test.yml) separately from iOS. The workflow uploads `vision-demo.png` on success. |
+| Hosted compatibility | Pinned Xcode 26.0.1 and visionOS 26.0.x. | Dispatch the `vision` lane in [Apple CI](../../.github/workflows/apple-test.yml). It runs the demo smoke, then the pairing and reconnection UI tests. The run publishes the demo screenshot and a separate pairing artifact containing four screenshots per appearance. |
 
 Put the rustup-managed `cargo` on `PATH` for local runs (with Homebrew rustup, prepend `$(brew --prefix rustup)/bin`).
 A local pass does not replace the pinned hosted check.
@@ -57,6 +57,22 @@ Both lanes build `PersonaVision` and its embedded extensions, install and launch
 nonempty `vision-demo.png`, and check that the app is still running after capture. Inspect the screenshot for the demo
 window; the script does not compare it to a reference. The lane removes only its own simulator. It uses ad hoc simulator
 signing and does not verify a real Hub connection, developer or distribution signing, or physical Vision Pro behavior.
+
+### Pairing and reconnection
+
+On Vision Pro, choose **Paste Pairing Link** on the welcome screen, paste the link from your Hub,
+then select **Continue** and confirm the Hub address. **Other ways** accepts the address and code separately.
+
+Run `PERSONA_TEST_VISION_PAIRING=1 scripts/ci/apple.sh vision` to reproduce both the hosted smoke and pairing UI tests. For a locally
+installed 27.2 runtime, add `PERSONA_VISION_RUNTIME_VERSION=27.2`. Each appearance gets its own simulator
+and loopback test Hub. The test accepts the link, waits for a new authenticated connection after a Hub
+restart, and cold-launches the app to verify it reuses its saved pairing. The output directory holds
+the light and dark result bundles and exported screenshots in `pairing-Light/` and `pairing-Dark/`.
+On a failed pairing case, look under `pairing-failure/Light/` or `pairing-failure/Dark/` in the
+Vision Pro diagnostics artifact. It retains the available test result bundle, fixture and capture logs,
+and completed framebuffers. Before deleting the simulator the lane also collects matching Persona
+crash reports and the last five minutes of its Persona unified log. `collection.json` records the
+test exit code and any missing or partial evidence.
 
 ```bash
 eval "$(python3 scripts/persona_config.py env)"

@@ -89,7 +89,11 @@ func (h *Hub) addMachineMoving(mc *MachineConfig, by string) error {
 		mc.Icon = "laptop"
 	}
 	exists := h.knownEntry(mc.ID) != nil
-	if !h.machineIDTaken(mc.ID) {
+	taken := h.machineIDTaken(mc.ID)
+	if mc.Kind == kindSSH && taken {
+		return refuseAdd(http.StatusConflict, "exists", i18n.Err("hub-admin_machines.exists"))
+	}
+	if !taken {
 		// A credential of a computer this id named before would connect as this one. Bounded: d.moving is held.
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_, err := h.revokeComputer(ctx, mc.ID)

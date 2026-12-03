@@ -5,7 +5,9 @@
 
 import { addDays, startOfDay, startOfWeek, weekStartDay } from "./todo-calendar";
 import { hasActiveAgentWork, lastActivity, triage, type TriageGroup, type TriageSection } from "./todo-triage";
-import { isCancelled, isOverdue, todoDueBy, todoDueDay, type SessionLookup, type Todo } from "./todos";
+import { isAgentTask, isCancelled, isOverdue, todoDueBy, todoDueDay, type SessionLookup, type Todo } from "./todos";
+
+export { explicitTodoItemType, isAgentTask } from "./todos";
 
 export type TodoListFilter = "all" | "no_due" | "today" | "week" | "month" | "stale";
 export type TodoListSort = "recent" | "due" | "priority";
@@ -125,37 +127,6 @@ export function isTodoStale(todo: Todo, now: number, context?: StaleContext): bo
   }
 
   return latest > 0 && now - latest > thresholdMs;
-}
-
-/** The Web's two item types, including explicit aliases accepted on reads. */
-export function explicitTodoItemType(itemType: Todo["item_type"]): "personal" | "task" | undefined {
-  switch (itemType) {
-    case "personal":
-    case "quick":
-    case "concern":
-      return "personal";
-    case "task":
-    case "goal":
-      return "task";
-  }
-}
-
-/** Whether a to-do is an Agent / supervised task rather than a personal to-do (#14642, #15758).
- *  Server-derived `item_type` wins when set, then explicit `audience` (#14619); otherwise falls back
- *  to legacy task signals (linked agents, supervision, assistant conversation origin, plan/brief, or failed agent start). */
-export function isAgentTask(todo: Pick<Todo, "item_type" | "audience" | "agents" | "supervision" | "origin" | "plan_id" | "brief" | "start_error">): boolean {
-  const explicit = explicitTodoItemType(todo.item_type);
-  if (explicit) return explicit === "task";
-  if (todo.audience === "autonomous") return true;
-  if (todo.audience === "human") return false;
-  return Boolean(
-    (todo.agents && todo.agents.length > 0) ||
-    todo.supervision ||
-    todo.origin ||
-    todo.plan_id ||
-    todo.brief ||
-    todo.start_error,
-  );
 }
 
 /** Whether `todo` matches the lightweight All / To-dos / Tasks filter (#14642). */

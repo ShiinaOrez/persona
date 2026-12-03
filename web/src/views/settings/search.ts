@@ -53,6 +53,7 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "general", group: t("ui-look.sidebar_usage_alert"), anchor: "sidebar-usage-alert" },
   { tab: "general", group: t("usage.title"), hint: t("usage.settings_hint"), anchor: "usage" },
   { tab: "general", group: t("settings.needs_you_auto_open"), anchor: "needs-you-auto-open" },
+  { tab: "general", group: t("settings.main_chat_return_position"), hint: words(t("settings.main_chat_return_latest"), t("settings.main_chat_return_restore")), anchor: "main-chat-return-position" },
   { tab: "general", group: t("settings.start_page"), anchor: "start-page" },
   { tab: "general", group: t("settings.start_page_open_on"), hint: t("settings.start_page_main"), anchor: "open-on" },
   { tab: "general", group: t("settings.sidebar_pages"), anchor: "sidebar-pages" },

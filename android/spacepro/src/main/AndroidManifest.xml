@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Optional PICO OS 6 perception permissions when opting into Full Stage spatial sensors: -->
+    <!-- <uses-permission android:name="com.picovr.permission.SPATIAL_DATA" /> -->
+    <!-- <uses-permission android:name="com.picovr.permission.HAND_TRACKING" /> -->
+    <!-- <uses-permission android:name="com.picovr.permission.EYE_TRACKING" /> -->
+
+    <uses-feature
+        android:name="android.hardware.vr.headtracking"
+        android:required="false"
+        android:version="1" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+
+    <application
+        android:name=".platform.PersonaSpatialApplication"
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:icon="@mipmap/ic_spatial_launcher"
+        android:label="${spaceproAppLabel}"
+        android:networkSecurityConfig="@xml/network_security"
+        android:roundIcon="@mipmap/ic_spatial_launcher"
+        android:supportsRtl="true">
+
+        <!-- Required since PICO Spatial SDK 6.3.4 when opting into experimental spatial APIs. -->
+        <meta-data
+            android:name="pico.spatial.use_experimental_api"
+            android:value="1" />
+
+        <!-- PXRC-Package-R1001 layered spatial launcher icon and generated SDF distance fields. -->
+        <meta-data
+            android:name="icon.3d.list"
+            android:resource="@array/icon_3d_list" />
+        <meta-data
+            android:name="icon.sdf.list"
+            android:resource="@array/icon_sdf_list" />
+
+        <activity
+            android:name=".platform.LaunchActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|locale|layoutDirection"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Deep links for pairing (persona://pair?url=...&token=...) and PICO OS 6 / pico-cli handoff. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="persona" />
+            </intent-filter>
+
+            <!-- Safe PICO OS 6 App Function / pico-cli entry actions. -->
+            <intent-filter>
+                <action android:name="persona.spacepro.ACTION_OPEN_ASSISTANT" />
+                <action android:name="persona.spacepro.ACTION_OPEN_AGENTS" />
+                <action android:name="persona.spacepro.ACTION_REVIEW_NEEDS_YOU" />
+                <action android:name="persona.spacepro.ACTION_OPEN_AGENT_WINDOW" />
+                <action android:name="persona.spacepro.ACTION_OPEN_REMOTE_SCREEN" />
+                <action android:name="persona.spacepro.ACTION_START_QR_PAIRING" />
+                <action android:name="persona.spacepro.ACTION_ENTER_DEMO" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
+            <meta-data
+                android:name="pico.spatial.windowcontainer.id"
+                android:value="persona_main_window" />
+            <!-- 1 = Form.Planar, 2 = Form.Volumetric, 3 = Full Stage -->
+            <meta-data
+                android:name="pico.spatial.windowcontainer.style"
+                android:value="1" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize"
+                android:value="1280x780" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.defaultsize.unit"
+                android:value="dp" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.resizetype"
+                android:value="2" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.worldscaletype"
+                android:value="1" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.materialbackground"
+                android:value="1" />
+        </activity>
+
+        <!-- Headset camera QR scanner with macro focus (surpasses Vision Pro's restricted camera access). -->
+        <activity
+            android:name=".pairing.QrPairingScanActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|locale|layoutDirection"
+            android:exported="false"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
+    </application>
+</manifest>

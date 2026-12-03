@@ -801,6 +801,40 @@ DOCKER=<docker client> python3 scripts/ci/module-e2e.py --core-only [--no-build-
   module's entry, address or chunk is there, and stored recordings stay readable. `--modules` is optional (every module
   by default). It has no `on`/`off`/`back-on` and no mock phases; the full gate above covers those.
 
+## Controlled upgrade cutover drill
+
+Run this drill when a pull request introduces a controlled breaking migration unit. Run it by hand from the
+checkout as a non-root Linux user with Python 3.11+, the repository's Go toolchain, Bubblewrap with user namespaces,
+and PostgreSQL server and client tools under `/usr` (`pg_config --bindir`, `initdb`, `postgres`, `psql`,
+`pg_dump` and `pg_restore`).
+
+```sh
+python3 scripts/test/upgrade_cutover_drill.py
+python3 -m unittest discover -s scripts/test -p test_upgrade_cutover_drill.py
+```
+
+The driver builds release-stamped `personad` binaries from the checkout and uses a temporary Go build overlay for
+the controlled candidate's split-table fixture. Each run starts fresh PostgreSQL databases, a loopback release feed,
+a Hub with its built-in Manager, an independent Manager and a resident Node. Bubblewrap gives runtime processes a
+private filesystem, network and process tree. The checkout's Go caches are reused during compilation.
+
+The four scenarios verify ordinary upgrade and rollback without controlled backups, controlled cutover and redacted
+`hub_update` events, automatic rollback on a snapshot failure, and recovery after a failed migration assertion beyond
+`may_commit`. The last scenario exercises the Hub and standalone Manager fences and executes the parked-database and
+`pg_restore` commands from their manifests. The drill requires exact seeded rows, expected migration receipts and
+healthy handshakes after each applicable switch or recovery. A migration PR should adapt the fixture's seed,
+declaration, transform and assertions to cover its own data transition.
+
+Use `--scenario` to run `normal`, `controlled`, `pre-commit-rollback` or `post-commit-restore` on its own.
+`--from-bin` and `--to-bin` take trusted local full-edition release builds with an embedded commit, from outside any
+live Persona home. A supplied controlled candidate must include the drill fixture and declaration. With `--scenario all`,
+the supplied candidate is used for the controlled scenarios and the normal candidate is built from the checkout.
+
+Record the JSON phase timings, assertions and final `PASS` in the PR's Verification section. `FAIL` exits with a
+nonzero status. Files and processes are cleaned up at exit, including on interruption and timeout. With
+`--keep-on-fail`, a failed run retains its private temporary files for diagnosis. Run the full drill explicitly
+when required. The regular Go suite, fast checks and default CI do not start it.
+
 ## Tunnels between computers e2e check
 
 `scripts/ci/net-e2e.py` exercises phase 1 of tunnels between computers (`docs/operations/net.md`, #18406) end to end on
@@ -988,7 +1022,7 @@ xcrun simctl launch --terminate-running-process $SIM <bundle id> \
 - Full access by a restart (#6476, #6513): `MOCK_BYPASS_PENDING=1` gives the widget agent (`macbook/a1f3c2d4-0000-4000-8000-000000000001`, working in Auto-Edit) `bypass_pending`, a restart into Full access that waits for its turn to end, so the clients' pending state can be screenshotted without picking it. Any other mock agent in a pane takes a Full access pick by a restart (`MOCK_BYPASS_RESTART_SECONDS`).
 - Permission mode change lines (#10297, `docs/protocol/protocol.md` "Session mode changes"): `GET …/mode-changes` returns what the mock's `/modes` took (from, to, applied `now` or `restart`, by "Phone") and what became of a restart into Full access. `MOCK_MODE_CHANGES=1` starts the widget agent (`macbook/a1f3c2d4-0000-4000-8000-000000000001`) with three: iPhone's pick of Auto-Edit before its exchange, MacBook's pick of Full access by a restart after it, and that restart called off because the session runs in another process now.
 - A file tool's change on its permission card (#4621, `PermissionDiff` in `apple/Persona/Views/Interactions/PermissionDiff.swift`): `MOCK_PERMISSION_DIFF=1` adds two MacBook chats that wait on a Claude Code permission card, as a hub sends it: "Keep the last export batch" (`macbook/a1f3c2d4-0000-4000-8000-0000000c4621`), an Edit whose diff is longer than the card shows (Show All 15 Lines), and "Test the last export batch" (`…c4622`), a Write of a short test file. `-openSession macbook/<id>` shows the card under the chat.
-- A run with nothing to report (#20495, `docs/assistant/assistant.md` "Nothing to report (#20495)"): `MOCK_QUIET_RUN=1` marks the second-latest 项目巡检 run quiet with a summary; the task's run history shows "Nothing to report · <summary>".
+- A run with nothing to report (#20495, `docs/assistant/assistant.md` "Nothing to report (#20495)"): `MOCK_QUIET_RUN=1` (`scripts/mock/quiet_run_mock.py`) marks the second-latest 项目巡检 run quiet with a summary; the task's run history shows "Nothing to report · <summary>".
 - Cron scheduled tasks (#4399, `docs/assistant/assistant.md` "Scheduled tasks"): `MOCK_CRON=1` adds the `task_cron` feature and a cron task (every 30 minutes in work hours on weekdays, `rt_cron`), and answers `GET /api/v1/assistant/tasks/cron` for the web editor's examples (anything else gets the hub's kind of refusal). iOS: `-tab assistant -openAssistantPage routines` shows it in the list, `-openAssistantPage cronTask` opens it. Web: `node web/e2e/task-cron.mjs` (`docs/web/web.md`).
 - Notification settings that can't load (#1860): `MOCK_PREFS_FAIL=1` makes `GET /api/v1/devices/<id>/prefs` answer 503; `-openNotificationSettings YES` shows "Couldn't load: …" with Retry while the system-settings buttons stay enabled. `GET /mock/prefs_fail?on=0` lets the next read through (Retry, or switching back to the app).
 - herdr stopped (#1916): `MOCK_HERDR_STOPPED=macbook` stops classic herdr for mock MacBook; Agents shows "MacBook's herdr isn't running" and "Start" at the top.

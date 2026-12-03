@@ -557,6 +557,8 @@ describe("a refused send's card", () => {
     reply = () => json({ error: "模型没接好", code: "model_missing", action: "connect_model" }, 409);
     await act(async () => void (await captured.onSend!({ text: "你好", images: [] })));
     await flush();
+    // the card comes with its own chunk (ReadinessCards.tsx): under load it is drawn a moment after the send
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="readiness-failure"]')).not.toBeNull(), { timeout: 5000 });
     const card = host.querySelector('[data-testid="readiness-failure"]');
     expect(card?.textContent).toContain("模型没接好");
     // its button is the setup step; its old "重新发送" went: the bubble's 重试 is the one way to send again
@@ -571,7 +573,7 @@ describe("a refused send's card", () => {
     reply = () => json({ error: "模型没接好", code: "model_missing", action: "connect_model" }, 409);
     await act(async () => void (await captured.onSend!({ text: "你好", images: [] })));
     await flush();
-    expect(host.querySelector('[data-testid="readiness-failure"]')).not.toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="readiness-failure"]')).not.toBeNull(), { timeout: 5000 });
     reply = () => json({});
     await act(async () => void (await captured.onSend!({ text: "再来", images: [] })));
     await flush();

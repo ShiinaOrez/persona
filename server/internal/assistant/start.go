@@ -306,18 +306,24 @@ type preparedState struct {
 }
 
 // skillDigests are the plugin skills of a plugins.assistant answer as prepareSpaceIf compares them, each one's plugin,
-// name and digest; files says whether any comes with its files.
+// name and digest, and whether it is granted a built-in's place (a grant taken or withdrawn goes to the node even
+// though the skill did not change); files says whether any comes with its files.
 func skillDigests(raw json.RawMessage) (digests string, files bool) {
 	var skills []struct {
-		Name   string                     `json:"name"`
-		Plugin string                     `json:"plugin"`
-		Digest string                     `json:"digest"`
-		Files  map[string]json.RawMessage `json:"files"`
+		Name    string                     `json:"name"`
+		Plugin  string                     `json:"plugin"`
+		Digest  string                     `json:"digest"`
+		Files   map[string]json.RawMessage `json:"files"`
+		Granted bool                       `json:"granted"`
 	}
 	_ = json.Unmarshal(raw, &skills) // null from a manager without plugins: none
 	var b strings.Builder
 	for _, sk := range skills {
-		fmt.Fprintf(&b, "%s/%s %s\n", sk.Plugin, sk.Name, sk.Digest)
+		fmt.Fprintf(&b, "%s/%s %s", sk.Plugin, sk.Name, sk.Digest)
+		if sk.Granted {
+			b.WriteString(" granted")
+		}
+		b.WriteString("\n")
 		files = files || len(sk.Files) > 0
 	}
 	return b.String(), files
@@ -1404,7 +1410,7 @@ func (s *Service) startRoutes() {
 			return
 		}
 		if in.MachineID == "" {
-			in.MachineID = s.settings(r.Context()).MachineID
+			in.MachineID = s.directionMachine(r.Context(), s.settings(r.Context()), r.PathValue("id"))
 		}
 		if _, ok := s.device(r.Context(), in.MachineID); !ok {
 			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("no machine %q", in.MachineID))

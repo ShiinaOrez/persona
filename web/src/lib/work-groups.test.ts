@@ -1,7 +1,7 @@
 // Ported from cindy's workGroupDeliveryProse / workGroupDurationAnchor / workGroupRunningSubagent / workGroupHistoryGap
 // tests (apps/desktop/src/renderer/__tests__), on transcript items instead of cindy's chat messages.
 import { describe, expect, it } from "vitest";
-import { exchangeSteps, segments } from "./turns";
+import { chatLines, exchangeSteps, segments } from "./turns";
 import type { Item } from "./types";
 import {
   nestedLineDefault,
@@ -311,6 +311,36 @@ describe("the timeline inside a summary", () => {
     expect(topSteps(b)).toEqual([]);
     expect(groups(b)[0].children.map(shape)).toEqual([["th1", "t1"], "n1", ["t2", "th2", "t3"], "n2", ["t4"]]);
     expect(inner(b).map((g) => g.live)).toEqual([false, false, true]);
+  });
+
+  it.each([true, false])("places interleaved narration once inside open work (live: %s)", (live) => {
+    const s = segments(turn())[0];
+    const draw = (open: boolean, streaming = false) =>
+      workBlocks(exchangeSteps(s), { live, interrupted: !live, streaming, turnStart: s.user?.ts, isOpen: () => open });
+    const collapsed = draw(false);
+    expect(topSteps(collapsed)).toEqual(["n1"]);
+    expect(folded(collapsed, "n1")).toBe(false);
+    const expanded = draw(true);
+    expect(topSteps(expanded)).toEqual([]);
+    expect(groups(expanded)[0].children.map(shape)).toEqual([["th1", "t1"], "n1", ["t2", "th2", "t3"]]);
+    expect(draw(true, true)).toEqual(expanded);
+    expect(workBlocks(exchangeSteps(s), { live: false, isOpen: () => true })).toEqual(
+      workBlocks(exchangeSteps(s), { live: false }),
+    );
+  });
+
+  it.each([true, false])("uses the interrupted turn's own boundary when a result arrives late (next turn: %s)", (nextTurn) => {
+    const items = [
+      user("u1", 0), ...tool("t1", "Read", 1000), say("n1", "Found it.", 2000),
+      mk("assistant", "tool_use", 3000, { id: "check", tool_name: "Bash", tool_use_id: "check" }),
+      mk("assistant", "notice", 4000, { text: "Interrupted" }),
+      ...(nextTurn ? [user("u2", 5000, "Next question.")] : []),
+      mk("user", "tool_result", 6000, { tool_use_id: "check", text: "Stopped." }),
+    ];
+    const s = chatLines(items).find((line) => line.kind === "segment")!.seg;
+    const nodes = workBlocks(exchangeSteps(s), { live: false, interrupted: s.cut, isOpen: () => true });
+    expect(topSteps(nodes)).toEqual(nextTurn ? [] : ["n1"]);
+    expect(folded(nodes, "n1")).toBe(nextTurn);
   });
 
   it("without intermediate narration the summary keeps its steps directly (cindy's single level)", () => {

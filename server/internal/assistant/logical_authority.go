@@ -112,7 +112,13 @@ func (s *Service) logicalNodeRequest(ctx context.Context, machine, method string
 		var projected json.RawMessage
 		projected, err = json.Marshal(envelope)
 		if err == nil {
-			out, handled, err = next(context.WithValue(ctx, logicalAuthenticatedKey{}, verified), rootMachine, method, projected)
+			authorized := context.WithValue(ctx, logicalAuthenticatedKey{}, verified)
+			if method == "assistant.context" && current.ClearFloorSeq != nil {
+				authorized, err = directionClearContext(authorized, st, current)
+			}
+			if err == nil {
+				out, handled, err = next(authorized, rootMachine, method, projected)
+			}
 		}
 		close(live)
 		if err == nil && method == "interaction.create" {

@@ -98,3 +98,50 @@ func (n *Node) gitPROwnership(ctx context.Context, cwd string, requested string)
 		"pr": map[string]string{"url": pr.URL, "author": pr.Author.Login, "head": pr.Head, "head_oid": pr.OID},
 	}, nil
 }
+
+// Explicit delivery names a review, not the Agent's current checkout. Only the
+// authenticated author's review is proven here; automatic discovery still uses
+// gitPROwnership and its checkout/push guards.
+func (n *Node) gitPRURLIdentity(ctx context.Context, requested string) (map[string]any, error) {
+	id, link, err := repositorywire.ParseTaskLink(requested)
+	if err != nil || id.Provider != "github" || link.Kind != "pull_request" {
+		return nil, fmt.Errorf("invalid GitHub pull request URL")
+	}
+	instance, err := url.Parse(id.InstanceURL)
+	if err != nil || instance.Hostname() == "" {
+		return nil, fmt.Errorf("invalid GitHub instance URL")
+	}
+	raw, err := ghRun(ctx, n.home, 15*time.Second, "pr", "view", link.CanonicalURL, "--json", "url,author,headRefName,headRefOid,headRepository,headRepositoryOwner")
+	if err != nil {
+		return nil, err
+	}
+	var pr struct {
+		URL    string `json:"url"`
+		Author struct {
+			Login string `json:"login"`
+		} `json:"author"`
+		Head       string `json:"headRefName"`
+		OID        string `json:"headRefOid"`
+		Repository struct {
+			Name string `json:"name"`
+		} `json:"headRepository"`
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
+	}
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		return nil, err
+	}
+	if pr.URL != link.CanonicalURL || pr.Head == "" || pr.OID == "" || pr.Repository.Name == "" || pr.Owner.Login == "" {
+		return nil, fmt.Errorf("GitHub did not return the requested pull request's complete identity")
+	}
+	viewer, err := ghRun(ctx, n.home, 15*time.Second, "api", "user", "--hostname", instance.Hostname(), "--jq", ".login")
+	if err != nil {
+		return nil, err
+	}
+	login := strings.TrimSpace(string(viewer))
+	if login == "" || !strings.EqualFold(pr.Author.Login, login) {
+		return nil, fmt.Errorf("pull request was not authored by the signed-in user")
+	}
+	return map[string]any{"url_verified": true, "viewer": login, "pr": map[string]string{"url": pr.URL, "author": pr.Author.Login, "head": pr.Head, "head_oid": pr.OID}}, nil
+}

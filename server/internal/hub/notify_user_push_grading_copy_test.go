@@ -38,13 +38,7 @@ func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 	}
 	resetGrading()
 	t.Cleanup(resetGrading)
-	keys := []string{"assistant", "assistant.tasks", "assistant.routines", "assistant.followups", "assistant.runs",
-		"assistant.titles", "assistant.archived", "assistant.relay"}
-	clear := func() {
-		for _, k := range keys {
-			_ = store.PutSetting(context.Background(), k, nil)
-		}
-	}
+	clear := func() { clearAssistantSettings(store) }
 	clear()
 	t.Cleanup(clear)
 	n := newAssistantNode(t, h)

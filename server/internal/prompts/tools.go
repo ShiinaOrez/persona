@@ -45,7 +45,7 @@ func RenderLauncherRunInput(turns []LauncherRunTurn) string {
 // RenderLauncherCheck is the one-word prompt Settings › Models' "Test" runs a launcher with (tools/launcher_check).
 func RenderLauncherCheck() string { return render("tools/launcher_check", nil) }
 
-// SessionTitle is the system prompt naming an assistant conversation after its first turn (tools/session_title):
+// SessionTitle is the system prompt naming an assistant conversation from its early turns (tools/session_title):
 // "kind | topic" (in Chinese). The kind words stay Chinese whatever the language (the assistant parses them, titleKinds).
 type SessionTitle struct {
 	// Language is the topic's language by its own name ("English", "Japanese" written in Japanese); "" is Chinese, as before i18n.
@@ -55,11 +55,23 @@ type SessionTitle struct {
 
 func RenderSessionTitle(t SessionTitle) string { return render("tools/session_title", t) }
 
-// SessionTitleInput is what the title model reads: the first exchange, and its last answer when that broke the format.
+// SessionTitleContext is a compact excerpt of context that a user handed into the conversation.
+type SessionTitleContext struct {
+	Title, Source, Excerpt string
+}
+
+// SessionTitleExchange is the title model's excerpt of one early turn.
+type SessionTitleExchange struct {
+	User, Reply string
+	Contexts    []SessionTitleContext
+}
+
+// SessionTitleInput is what the title model reads. It includes follow-up exchanges only during refinement.
 // Source is the title the extension that opened the conversation gave it ("" for none, #3758): a hint, not the title.
 type SessionTitleInput struct {
 	SessionTitle
-	First, Reply, Retry, Source string
+	Exchanges     []SessionTitleExchange
+	Retry, Source string
 }
 
 func RenderSessionTitleInput(in SessionTitleInput) string {

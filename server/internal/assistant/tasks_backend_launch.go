@@ -492,7 +492,23 @@ func (s *Service) startBackendTask(ctx context.Context, t *PlanTask, params map[
 					return json.Unmarshal(result, out)
 				}
 			}
-			return taskworkspace.Failure("operation_unknown", "start", req.OperationID, "", t.Cwd)
+			// Fallback when the engine assigns its own session ID (for example, Antigravity ACP):
+			// reconcile via start.status(op_id) or a newly-appeared unlinked session in this workspace (#21106).
+			if rm, rsid, found, _, _ := s.startedMeanwhile(recoverCtx, *t); found && rm == t.Machine && rsid != "" {
+				session, ok := s.adoptStartedSession(recoverCtx, Device{ID: t.Machine}, "", t.Cwd, rsid, nil)
+				if !ok {
+					session = proto.Session{SessionID: rsid, MachineID: t.Machine, Cwd: t.Cwd, Status: proto.StatusWorking}
+				}
+				if session.Cwd == t.Cwd && !session.Archived && !session.Starting && session.StartError == "" && session.Status != proto.StatusOffline && session.Status != proto.StatusInterrupted {
+					result, _ = json.Marshal(map[string]any{"session": session})
+					return json.Unmarshal(result, out)
+				}
+			}
+			unknown := taskworkspace.FailureReason("operation_unknown", "start", req.OperationID, "", t.Cwd, err)
+			if inspectErr != nil {
+				unknown.Reason = err.Error() + "; reconcile inspect failed: " + inspectErr.Error()
+			}
+			return unknown
 		}
 		return err
 	}

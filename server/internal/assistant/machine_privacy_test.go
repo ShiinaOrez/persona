@@ -67,7 +67,7 @@ func privacyService(t *testing.T) (*Service, *fleetDevs, *privacyHub, *privacyEx
 		d.add(id, id)
 	}
 	d.machines["work"].trust = "work"
-	s := New(Options{Hub: f, Devices: d, Logf: t.Logf})
+	s := New(Options{Hub: f, Devices: d, Logf: testLogf(t)})
 	e := &privacyExt{}
 	s.SetExtensions(e)
 	return s, d, f, e

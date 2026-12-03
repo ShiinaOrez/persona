@@ -113,7 +113,9 @@ model, else nothing, and Claude Code uses its own ID (#10365). A `--model <alias
 environment gives that tier (`opusplan` the Opus tier's), or is left out so the provider's default runs (a typed
 `/model` then types `/model default`, which puts the session back on it); `personad launch` maps or drops one that
 reaches it anyway, with a line on stderr. An alias asked for with `[1m]` keeps it on the model it maps to, as Claude
-Code's own resolution does (`opus[1m]` runs the Opus tier's model with the 1M window, declared or not). Plain `claude`,
+Code's own resolution does (`opus[1m]` runs the Opus tier's model with the 1M window, declared or not), except on a
+provider with `disable_one_million_suffix: true`, where tier-alias resolution, per-start gateway settings and
+`personad launch` keep the bare gateway IDs too (`withMarkerFor`, `resolveTierFor`). Plain `claude`,
 shell launchers and providers on Anthropic's own API keep the alias (`TestProviderEnvNeverWritesTierAlias`,
 `TestProviderModelArg`, `TestManagedAliasModelArg`, `TestHerdrSetModelMapsATierAliasOnAGatewayProvider`).
 

@@ -44,11 +44,34 @@ export struct SessionSpaceTabs {
   private scroller:Scroller = new Scroller();
   private centered:string = '';
   private active:boolean = false;
+  @Local private tabsViewportWidth: number = 0;
+  @Local private canFadeTrailing: boolean = false;
   aboutToAppear():void { this.active = true; }
-  aboutToDisappear():void { this.active = false; this.centered = ''; this.pickerShown=false; }
+  aboutToDisappear():void { this.active = false; this.centered = ''; this.pickerShown=false; this.canFadeTrailing = false; }
   @Monitor('space','model.profile','model.connected') dataChanged():void {
     if (this.pickerShown && this.stamp()!==this.pickerOwner) this.pickerShown=false;
     this.centerCurrent();
+    this.updateTabFade();
+  }
+  private updateTabFade(): void {
+    if (!this.active || this.space.tabs.length === 0) {
+      this.canFadeTrailing = false;
+      return;
+    }
+    try {
+      if (!this.scroller.isAtEnd()) {
+        this.canFadeTrailing = true;
+        return;
+      }
+      if (this.tabsViewportWidth > 0) {
+        const last = this.scroller.getItemRect(this.space.tabs.length - 1);
+        this.canFadeTrailing = last.width > 0 && last.x + last.width > this.tabsViewportWidth + 1;
+        return;
+      }
+      this.canFadeTrailing = false;
+    } catch (_) {
+      this.canFadeTrailing = false;
+    }
   }
   private centerCurrent():void {
     if (!this.active) return;
@@ -153,12 +176,33 @@ export struct SessionSpaceTabs {
   build() {
     if (this.space.tabs.length > 0) Row({space:12}) {
       if (this.space.tabs.length) {
-        List({space:6,scroller:this.scroller}) {
-          ForEach(this.space.tabs,(tab:SessionSpaceTab) => {
-            ListItem() { this.chip(tab,this.space.key,this.space.current) }
-          },(tab:SessionSpaceTab) => this.space.key + ':' + this.space.current + ':' + tab.id + ':' + tab.label + ':' + tab.row.title + ':' + tab.state + ':' + tab.starter)
-        }.listDirection(Axis.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None).layoutWeight(1)
-          .height(44).onAreaChange(() => this.centerCurrent()).id('session.siblings')
+        Stack({ alignContent: Alignment.End }) {
+          List({space:6,scroller:this.scroller}) {
+            ForEach(this.space.tabs,(tab:SessionSpaceTab) => {
+              ListItem() { this.chip(tab,this.space.key,this.space.current) }
+            },(tab:SessionSpaceTab) => this.space.key + ':' + this.space.current + ':' + tab.id + ':' + tab.label + ':' + tab.row.title + ':' + tab.state + ':' + tab.starter)
+          }.listDirection(Axis.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None).width('100%')
+            .height(44)
+            .onDidScroll(() => this.updateTabFade())
+            .onScrollIndex(() => this.updateTabFade())
+            .onAreaChange((_old: Area, area: Area) => {
+              const w = Number(area.width);
+              if (Number.isFinite(w) && w > 0) this.tabsViewportWidth = w;
+              this.centerCurrent();
+              this.updateTabFade();
+            }).id('session.siblings')
+          if (this.canFadeTrailing) {
+            Row()
+              .width(14)
+              .height(44)
+              .linearGradient({
+                direction: GradientDirection.Right,
+                colors: [[Colors.canvasFogStart, 0], [Colors.canvas, 1]]
+              })
+              .hitTestBehavior(HitTestMode.None)
+              .accessibilityLevel('no')
+          }
+        }.layoutWeight(1).height(44)
         Button({type:ButtonType.Capsule}) {
           Stack({alignContent:Alignment.TopEnd}) {
             Row({space:4}) {
@@ -172,6 +216,7 @@ export struct SessionSpaceTabs {
             }.padding({left:8*Math.min(this.env.fontScale,1.16),right:8*Math.min(this.env.fontScale,1.16),top:4,bottom:4}).constraintSize({minHeight:30}).backgroundColor(Colors.control).borderRadius(22)
             if (this.waiting) {
               Circle().width(6).height(6).fill(Colors.needs)
+                .stroke(Colors.canvas).strokeWidth(1.5).accessibilityLevel('no')
             }
           }
         }.constraintSize({minWidth:44,minHeight:44}).padding(0).backgroundColor(Color.Transparent).flexShrink(0)

@@ -5,6 +5,8 @@
   "dismiss": "Dismiss context notice",
   "starting": "Starting new chat…",
   "started": "The new chat is ready. You can archive the previous one.",
+  "ready": "The new chat is ready.",
+  "open": "Open new chat",
   "archive": "Archive previous chat",
   "archived": "Previous chat archived.",
   "unknown": "We couldn’t confirm that the new chat opened. Check your recent chats before trying again."

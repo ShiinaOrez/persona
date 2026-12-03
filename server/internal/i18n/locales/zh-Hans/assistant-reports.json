@@ -206,5 +206,8 @@
   "batch_item_redacted_title": "私密任务",
   "batch_reload_failed_note": "暂时无法刷新剩余待拍板列表，请稍后发 /decisions 查看是否还有未处理项。",
   "batch_remaining_heading": "**剩余待拍板**（{count} 项）",
-  "batch_all_clear": "当前没有更多待拍板事项。"
+  "batch_all_clear": "当前没有更多待拍板事项。",
+  "accept_delivery_changed": "交付记录在评审后发生了变化，请让主管复核最新交付后再通过。",
+  "accept_round_changed": "验收轮次已变化，请刷新待办后使用最新的通过按钮。",
+  "accept_store_unavailable": "暂时无法保存验收结果，请稍后重试；若持续失败，请将此待办提供给服务管理员排查。"
 }

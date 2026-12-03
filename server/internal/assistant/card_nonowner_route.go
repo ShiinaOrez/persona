@@ -19,13 +19,23 @@ import (
 func (s *Service) nonOwnerCardTarget(ctx context.Context, machine, sessionID string) (target string, standalone bool) {
 	cfg := s.settings(ctx)
 	if machine != "" && sessionID != "" && s.ensureTodosLoaded(ctx) == nil {
-		t, found := s.todoOfSession(ctx, s.canonical(machine), sessionID)
+		canon := s.canonical(machine)
+		t, found := s.todoOfSession(ctx, canon, sessionID)
+		if !found {
+			if c, ok := s.session(ctx, canon, sessionID); ok {
+				t, found = s.dedicatedTaskWorkspaceTodo(ctx, machine, c.Cwd)
+			}
+		}
 		standalone = !found
 		if found && t.Supervision != nil {
 			switch t.Supervision.state(t) {
 			case reviewAccepted, reviewCancelled:
 			default:
-				if sup := s.effectiveSupervisor(ctx, cfg, t); sup != "" && sup != sessionID {
+				if s.agentSupervised(t) {
+					if above, _ := s.supervisorAboveTask(ctx, t); above != "" && above != sessionID {
+						return above, false
+					}
+				} else if sup := s.effectiveSupervisor(ctx, cfg, t); sup != "" && sup != sessionID {
 					return sup, false
 				}
 			}
@@ -73,24 +83,20 @@ func (s *Service) scheduleFailureTarget(ctx context.Context, t Task) (string, bo
 // durable delivery. The pending interaction owns its answer and expiry; stale
 // relays cannot authorize another occurrence. Owner-only cards stay out of it.
 func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
-	// Preserve the existing private standalone permission's App-only boundary:
+	// Preserve the private ("Just me") permission's App-only boundary across every session:
 	// it is neither supervisor-readable nor an alert on another surface.
 	if ix.Private && !secretOrForm(ix) && ix.Kind == proto.IxPermission && s.inputCardSource(ix, false) == cardAgentPermission {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if _, standalone := s.nonOwnerCardTarget(ctx, ix.MachineID, ix.SessionID); standalone && !s.settings(ctx).supervisorConversation(ix.SessionID) {
-			s.fleet.mu.Lock()
-			p := s.fleet.interactions[ix.ID]
-			if p == nil || p.claimed || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
-				s.fleet.mu.Unlock()
-				return true
-			}
-			p.route, p.ix.Delegating = nil, false
-			shown := p.ix
+		s.fleet.mu.Lock()
+		p := s.fleet.interactions[ix.ID]
+		if p == nil || p.claimed || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
 			s.fleet.mu.Unlock()
-			s.show(shown)
 			return true
 		}
+		p.route, p.ix.Delegating = nil, false
+		shown := p.ix
+		s.fleet.mu.Unlock()
+		s.show(shown)
+		return true
 	}
 	// A private ("Just me") internal ask_user cannot be sent to a supervisor and must never fall through
 	// to an owner push as an untagged category-0 ask_user.
@@ -118,30 +124,32 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	// Keep the explicit bot write-approval route; supervising read-only approvals
 	// use the same accountable internal route as every other internal source.
 	if src == cardAgentPermission && !cfg.supervisorConversation(ix.SessionID) && !unattended && ix.Kind == proto.IxPermission && s.nonMainAssistantPermission(ctx, ix) && s.larkModule().AskWanted(ctx, ix) {
-		return false
+		s.showInteractiveOwnerPermission(ix)
+		return true
 	}
-	// Keep interactive side-chat approvals immediately answerable by the owner (#17771).
+	// Keep interactive side-chat approvals immediately answerable by the owner (#17771),
+	// without delegating to a reviewer and without pushing the owner's phone as category 0 (#20947).
 	// Unattended Assistant runs instead use the same reviewer authority as activeInternalCard.
 	if src == cardAgentPermission && ix.Kind == proto.IxPermission && !cfg.supervisorConversation(ix.SessionID) && !unattended {
 		if c, err := s.assistantConversation(ctx, ix.SessionID); err == nil && c.Assistant {
-			return false
+			s.showInteractiveOwnerPermission(ix)
+			return true
 		}
 	}
-	// The owner started the supervising conversation's turn: its approval is theirs at once (#18719).
+	// The owner started the supervising conversation's turn: its ordinary approval is theirs at once
+	// in the app without a phone push (#18719, #20947).
 	if cfg.supervisorConversation(ix.SessionID) && s.ownerStartedSupervisorPermission(ctx, ix) {
-		return false
+		s.showInteractiveOwnerPermission(ix)
+		return true
 	}
 	if s.wasEscalated(ctx, ix) {
 		return false
 	}
 	to, home := s.internalReviewer(ctx, ix)
-	if to != "" && to == ix.SessionID {
-		return false // never a reviewer of its own card: the owner's (#18719)
-	}
-	if to == "" || home == "" {
+	if to == "" || home == "" || to == ix.SessionID {
 		// Legacy node questions outside the five manager-owned sources keep
 		// their manual-session fallback when Assistant has not been configured.
-		if src == cardAgentQuestion && ix.ToolName != "ask_user" {
+		if src == cardAgentQuestion && ix.ToolName != "ask_user" && (to == "" || to != ix.SessionID) {
 			return false
 		}
 		s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_unavailable", map[string]any{"id": ix.ID, "source": src})
@@ -151,7 +159,11 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	_, standalone := s.nonOwnerCardTarget(ctx, ix.MachineID, ix.SessionID)
 	todo := ""
 	if !cfg.supervisorConversation(ix.SessionID) {
-		if t, found := s.taskOf(ctx, s.canonical(ix.MachineID), ix.SessionID); found && t.Supervision != nil {
+		t, found := s.taskOf(ctx, s.canonical(ix.MachineID), ix.SessionID)
+		if !found {
+			t, found = s.dedicatedTaskWorkspaceCard(ctx, ix)
+		}
+		if found && t.Supervision != nil {
 			if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
 				todo = t.ID
 			}
@@ -218,6 +230,31 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 		"id":     ix.ID,
 	})
 	return true
+}
+
+// showInteractiveOwnerPermission puts an owner-present interactive Assistant conversation's ordinary
+// tool permission on the apps with Allow/Deny immediately (and announces it to channels such as direct
+// bot chat), without delegating it to a reviewer and without pushing the owner's phone as category 0
+// (#20947). Genuine six-class permissions never enter handNonOwnerCard and keep their classified push.
+func (s *Service) showInteractiveOwnerPermission(ix proto.Interaction) {
+	s.fleet.mu.Lock()
+	p := s.fleet.interactions[ix.ID]
+	if p == nil || p.claimed || p.told || !p.ix.CreatedAt.Equal(ix.CreatedAt) {
+		s.fleet.mu.Unlock()
+		return
+	}
+	p.route, p.ix.Delegating = nil, false
+	shown := p.ix
+	s.fleet.mu.Unlock()
+	shown = s.tellApps(shown)
+	if s.directoryHiddenSession(shown.MachineID, shown.SessionID) {
+		return
+	}
+	if s.quietSession(shown.MachineID, shown.SessionID) {
+		go s.InteractionRaised(context.Background(), InteractionRaised{Interaction: shown})
+		return
+	}
+	s.tellUser(shown, false)
 }
 
 // outboundCardTarget reads the bound address and open to-do metadata for an internal review.

@@ -450,6 +450,7 @@ var prStatusPassMost = time.Minute
 func (s *Service) sweepPRStatusesBounded(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), prStatusPassMost)
 	defer cancel()
+	s.refreshServingCriterionBuilds(ctx)
 	s.sweepPRStatuses(ctx, now)
 	s.sweepParkIssues(ctx, now) // parks waiting on a GitHub issue (#14050)
 }

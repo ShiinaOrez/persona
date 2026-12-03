@@ -496,8 +496,16 @@ func (s *Service) hasExplicitRecommendMinMemory(ctx context.Context, machineID s
 // ((working_agents + claims) / (available_memory / 2.5 GiB)), breaking ties toward more available memory and then
 // lower load1-per-core. except and the optional suitable filter narrow the field.
 func (s *Service) recommendMachine(ctx context.Context, except string, suitable func(Device) bool) (Device, bool) {
-	if s.devs == nil {
+	candidates := s.rankedAdmissionMachines(ctx, except, suitable)
+	if len(candidates) == 0 {
 		return Device{}, false
+	}
+	return candidates[0], true
+}
+
+func (s *Service) rankedAdmissionMachines(ctx context.Context, except string, suitable func(Device) bool) []Device {
+	if s.devs == nil {
+		return nil
 	}
 	cfg := s.admissionSettings(ctx)
 	type candidate struct {
@@ -577,10 +585,11 @@ func (s *Service) recommendMachine(ctx context.Context, except string, suitable 
 		}
 		return candidates[i].d.ID < candidates[j].d.ID
 	})
-	if len(candidates) == 0 {
-		return Device{}, false
+	var ranked []Device
+	for _, c := range candidates {
+		ranked = append(ranked, c.d)
 	}
-	return candidates[0].d, true
+	return ranked
 }
 
 // admitTaskStart is the gate for startTaskAgent. A fixed task that fails is refused. A flexible task is moved to the
@@ -590,31 +599,6 @@ func (s *Service) recommendMachine(ctx context.Context, except string, suitable 
 // session.start RPC returns — so the slot stays counted through the metrics/ledger gap.
 func (s *Service) admitTaskStart(ctx context.Context, t *PlanTask) (func(), error) {
 	return s.placeStart(ctx, t, placementPlan)
-}
-
-// rerouteTarget finds a reachable machine that passes the gate and actually has the task's directory (a leader never
-// lands on a work-trust computer), mirroring healthyPlace's constraints.
-func (s *Service) rerouteTarget(ctx context.Context, t *PlanTask) (Device, bool) {
-	from, ok := s.machineByName(ctx, t.Machine)
-	if !ok {
-		return Device{}, false
-	}
-	return s.recommendMachine(ctx, t.Machine, func(alt Device) bool {
-		// A reroute must land where the task's launcher can actually run, or fitTaskLauncher later turns a detour into a
-		// hard failure on a machine the plan never named.
-		if !s.launcherOn(ctx, alt.ID, s.startLauncher(ctx, t.Launcher)) {
-			placementOf(ctx).hit(alt.ID, "launcher_missing", nil)
-			return false
-		}
-		if t.scratchWorkspace() {
-			if !alt.ScratchWorkspace {
-				placementOf(ctx).hit(alt.ID, "scratch_unsupported", nil)
-				return false
-			}
-			return true
-		}
-		return s.taskDirectoryExists(ctx, alt.ID, rehome(t.Cwd, from, alt))
-	})
 }
 
 // reroutePlanTask moves t to alt and records the trail, the same fields healthyPlace writes.
@@ -647,6 +631,8 @@ type admissionDeniedError struct {
 	msg *i18n.Message
 	// reason is the specific gate line (load, memory, process or direction cap) the task is waiting on.
 	reason *i18n.Message
+	// recommended is the ID of the healthy computer named in msg, if one was found.
+	recommended string
 }
 
 func (e *admissionDeniedError) Error() string { return e.msg.Error() }
@@ -678,10 +664,11 @@ func (s *Service) admissionRefused(ctx context.Context, machineID, direction str
 	if d, ok := s.device(ctx, machineID); ok {
 		machine = firstNonEmpty(d.Name, machineID)
 	}
-	recommend := ""
+	recommend, recommended := "", ""
 	// Another computer frees no slot in a launcher group, so a group refusal names none.
 	if reason == nil || reason.Key != admissionGroupFullKey {
 		if alt, ok := s.recommendMachine(ctx, machineID, nil); ok {
+			recommended = alt.ID
 			if p := placementOf(ctx); p != nil {
 				p.Recommendation = alt.ID
 			}
@@ -692,7 +679,7 @@ func (s *Service) admissionRefused(ctx context.Context, machineID, direction str
 	return &admissionDeniedError{
 		msg: admissionMessage("assistant-tasks.admission_refused", i18n.Args{
 			"machine": machine, "reason": reason.Text(s.lang(ctx)), "recommend": recommend}),
-		reason: reason,
+		reason: reason, recommended: recommended,
 	}
 }
 
@@ -766,6 +753,12 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 			s.admission.groupClaims[group]--
 		}
 	}, nil
+}
+
+func (s *Service) placementViolation(ctx context.Context, machine, direction string, lim admissionLimits) *i18n.Message {
+	s.admission.mu.Lock()
+	defer s.admission.mu.Unlock()
+	return s.placementViolationLocked(placementOf(ctx), machine, direction, lim)
 }
 
 // placementViolationLocked runs the same lines for a reservation and a report. The

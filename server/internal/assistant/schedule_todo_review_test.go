@@ -215,7 +215,7 @@ func TestScheduledTodoDelayedHistoryReplayPreservesNewerAssessment(t *testing.T)
 			}
 			if strings.HasSuffix(mode, "evicted") {
 				for i := 0; i <= maxRuns; i++ {
-					s.recordRun(ScheduleRun{RefID: "unrelated", Status: runOK})
+					s.recordRun(ScheduleRun{RefID: task.ID, Status: runOK})
 				}
 			}
 			if strings.HasSuffix(mode, "restart") {
@@ -310,7 +310,7 @@ func TestScheduledTodoEvictedPendingRunStillAssessed(t *testing.T) {
 	for count := 1; count <= 2; count++ {
 		dispatched, run := pendingTodoRun(t, s, task.ID, time.Now().UTC())
 		for i := 0; i <= maxRuns; i++ {
-			s.recordRun(ScheduleRun{RefID: "unrelated", Status: runOK})
+			s.recordRun(ScheduleRun{RefID: task.ID, Status: runOK})
 		}
 		s.finishScheduledTodo(t.Context(), dispatched, run)
 		current, _ := taskByID(s, task.ID)

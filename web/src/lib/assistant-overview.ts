@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { isInternalPrerequisiteHandoff, unmetPrerequisiteIds, type RunningItem } from "./assistant-entries";
+import { isInternalPrerequisiteHandoff, isNotStartedPersonalTask, unmetPrerequisiteIds, type RunningItem, type RunningTask } from "./assistant-entries";
 import { backgroundWorkLine, type BackgroundWork } from "./background-work";
 import { startInFlight, type TaskPlan } from "./feed";
 import { activityOf } from "./format";
@@ -99,6 +99,7 @@ export interface RunningOverview {
   queued: OverviewGroup[];
   external: OverviewGroup[];
   standaloneAgents: OverviewStandaloneAgent[];
+  notStarted: RunningTask[];
 }
 
 export interface BuildRunningOverviewInput {
@@ -119,6 +120,7 @@ export interface QueuedRunningTask {
 export interface RunningDetailsPartition {
   working: RunningItem[];
   queued: QueuedRunningTask[];
+  notStarted: RunningTask[];
 }
 
 /** Reads the persisted running-tray view mode from localStorage, defaulting to "details" for backward compatibility. */
@@ -493,7 +495,7 @@ function stepOrder(state: OverviewStep["state"]): number {
 }
 
 /**
- * Partitions In progress Details items into active/working items and natively Queued tasks,
+ * Partitions In progress Details items into working items, Queued tasks and untouched personal to-dos,
  * preserving order within each group and attaching concise unmet `after` prerequisite hints.
  */
 export function partitionRunningDetails({ running, shelved, todos, sessions, plans, now }: BuildRunningOverviewInput): RunningDetailsPartition {
@@ -509,6 +511,7 @@ export function partitionRunningDetails({ running, shelved, todos, sessions, pla
   const lookup = makeSessionLookup([...sessions]);
   const working: RunningItem[] = [];
   const queued: QueuedRunningTask[] = [];
+  const notStarted: RunningTask[] = [];
 
   for (const item of running) {
     if (item.kind === "agent") {
@@ -523,12 +526,14 @@ export function partitionRunningDetails({ running, shelved, todos, sessions, pla
         waitingOnTitles,
         waitingAfter: formatWaitingAfter(waitingOnTitles),
       });
+    } else if (isNotStartedPersonalTask(item, byId, plans)) {
+      notStarted.push(item);
     } else {
       working.push(item);
     }
   }
 
-  return { working, queued };
+  return { working, queued, notStarted };
 }
 
 /**
@@ -560,6 +565,9 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
   }
   const lookup = makeSessionLookup([...sessions]);
 
+  const notStarted = taskItems.filter((item) => isNotStartedPersonalTask(item, byId, plans));
+  const notStartedIds = new Set(notStarted.map((item) => item.todo.id));
+
   // Index all non-cancelled descendant todos under their top-level open goal,
   // excluding inactive/shelved children so Overview and Details share the same entry boundary.
   const descendantsByRoot = new Map<string, Todo[]>();
@@ -576,6 +584,7 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
   // Group running task items by their top-level open goal ID, preserving first-seen order.
   const groupBuckets = new Map<string, Extract<RunningItem, { kind: "task" }>[]>();
   for (const item of taskItems) {
+    if (notStartedIds.has(item.todo.id)) continue;
     const rootId = resolveTopLevelOpenTodoId(item.todo.id, byId) ?? item.todo.id;
     const bucket = groupBuckets.get(rootId);
     if (bucket) bucket.push(item);
@@ -692,7 +701,8 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
     }
 
     // Quiet / externally waiting routing: no active agent AND every open unit is externally waiting/parked.
-    const openUnits = openChildren.length > 0 ? openChildren : [rootTodo];
+    const trackedChildren = openChildren.filter((child) => !notStartedIds.has(child.id));
+    const openUnits = trackedChildren.length > 0 ? trackedChildren : [rootTodo];
     const externalWaiting = !hasActiveAgent && openUnits.every((td) => isExternallyWaitingTodo(td, byId, lookup, now));
     const queued =
       !hasActiveAgent &&
@@ -725,5 +735,7 @@ export function buildRunningOverview({ running, shelved, todos, sessions, plans,
     else active.push(group);
   }
 
-  return { active, queued: queuedGroups, external, standaloneAgents };
+  // A personal to-do already accessible inside a visible group has one home in Overview.
+  const folded = notStarted.filter((item) => !groupBuckets.has(resolveTopLevelOpenTodoId(item.todo.id, byId) ?? item.todo.id));
+  return { active, queued: queuedGroups, external, standaloneAgents, notStarted: folded };
 }

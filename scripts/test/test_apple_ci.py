@@ -224,6 +224,42 @@ ci_run() {
         self.assertIn("'Launch PersonaVision in demo mode' 300 xcrun simctl launch", script)
         self.assertIn("'Capture Vision Pro framebuffer' 120 xcrun simctl io", script)
 
+    def test_hosted_vision_requires_smoke_then_pairing_and_both_artifacts(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/apple-test.yml').read_text())
+        steps = workflow['jobs']['vision']['steps']
+        run = next(step for step in steps if step.get('run') == 'scripts/ci/apple.sh vision')
+        self.assertEqual(run['env']['PERSONA_TEST_VISION_PAIRING'], '1')
+        script = SCRIPT.read_text()
+        smoke = script.index("ci_run 'Capture Vision Pro framebuffer'")
+        pairing_flag = script.index('if [ "${PERSONA_TEST_VISION_PAIRING:-0}" = 1 ]')
+        pairing_call = script.index('\n    vision_pairing\n')
+        self.assertLess(smoke, pairing_flag)
+        self.assertLess(pairing_flag, pairing_call)
+        uploads = [step['with'] for step in steps if step.get('uses') == 'actions/upload-artifact@v4']
+        for suffix in ('/vision-demo.png', '/pairing/'):
+            self.assertTrue(any(upload['path'].endswith(suffix) and upload['if-no-files-found'] == 'error'
+                                for upload in uploads))
+
+    def test_pairing_artifact_requires_four_frames_and_excludes_fixture_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source'
+            source.mkdir()
+            phases = ['pairing', 'paired', 'restart-reconnected', 'cold-reconnected']
+            for phase in phases:
+                (source / (phase + '.png')).write_bytes(b'fixture frame')
+            (source / 'hub.log').write_text('fixture log')
+            dest = root / 'artifact'
+            command = ['bash', '-c', 'source "$1"; publish_pairing_frames "$2" "$3"', '--',
+                       str(ROOT / 'scripts/ci/vision_pairing.sh'), str(source), str(dest)]
+            subprocess.run(command, check=True)
+            self.assertEqual(sorted(path.stem for path in dest.iterdir()), sorted(phases))
+            for phase in phases:
+                frame = source / (phase + '.png')
+                frame.write_bytes(b'')
+                self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0, phase)
+                frame.write_bytes(b'fixture frame')
+
     def test_explicit_unsigned_build_lane_preserves_the_real_build_and_skips_devices(self):
         script = SCRIPT.read_text()
         workflow = (ROOT / '.github/workflows/apple-test.yml').read_text()

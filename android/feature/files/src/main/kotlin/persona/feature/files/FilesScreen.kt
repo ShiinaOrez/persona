@@ -67,6 +67,7 @@ fun SessionFilesScreen(
             val controller = remember { FilesController(api, session.machineId, base, scope, { filesLoadError(resources, it) },
                 { resources.getString(if (it) R.string.files_git_pulled else R.string.files_git_pull_current) }, connection) }
             val images = remember { MarkdownImages(api, session.machineId, base) }
+            val downloads = rememberFileDownloadHandle(controller)
             val state by controller.state.collectAsStateWithLifecycle()
             var pane by rememberSaveable { mutableStateOf(if (asked != null) FilesPane.Files else initialPane) }
             LaunchedEffect(controller) { controller.start(asked, initialLine) }
@@ -74,11 +75,11 @@ fun SessionFilesScreen(
             BackHandler(onBack = back)
             Box(modifier.fillMaxSize()) {
                 when (val top = state.selection) {
-                    null -> FilesBrowser(state, controller, pane, { pane = it }, onBackToChat, onInsertPath)
+                    null -> FilesBrowser(state, controller, downloads, pane, { pane = it }, onBackToChat, onInsertPath)
                     is FileSelection.Commit -> CommitPage(top.hash, state, controller, back)
                     is FileSelection.CommitFile -> CommitFilePage(top, state, controller, back)
                     is FileSelection.Compare -> ComparePage(top, state, controller, back)
-                    else -> FilePreview(state, controller, images, onInsertPath, back)
+                    else -> FilePreview(state, controller, images, onInsertPath, back, downloads)
                 }
             }
         }
@@ -89,6 +90,7 @@ fun SessionFilesScreen(
 private fun FilesBrowser(
     state: FilesState,
     controller: FilesController,
+    downloads: FileDownloadHandle,
     pane: FilesPane,
     onPane: (FilesPane) -> Unit,
     onBackToChat: () -> Unit,
@@ -102,6 +104,8 @@ private fun FilesBrowser(
     var trashing by rememberSaveable { mutableStateOf<String?>(null) }
     var moving by remember { mutableStateOf<MoveSource?>(null) }
     val moveStatus by controller.moveStatus.collectAsStateWithLifecycle()
+    val downloadProgress by downloads.coordinator.progress.collectAsStateWithLifecycle()
+    val activeDownload = downloadProgress
     val report = rememberFileEditReport(controller)
     val edits = controller.editsFiles
     val here = state.here
@@ -109,9 +113,13 @@ private fun FilesBrowser(
         title = FilesPaths.name(here), subtitle = here, onBack = onBackToChat, largeTitle = true,
         actions = { JIconButton(PhIcons.ArrowClockwise, stringResource(R.string.files_refresh), { controller.directory(); controller.refreshGit() },
             enabled = !state.directoryLoading && !state.gitLoading) },
-        bottomBar = if (moveStatus == FileMove.Pending) ({
-            Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_moving)) }
-        }) else null,
+        bottomBar = when {
+            activeDownload != null -> ({ FileDownloadBar(activeDownload, downloads.coordinator::cancel) })
+            moveStatus == FileMove.Pending -> ({
+                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_moving)) }
+            })
+            else -> null
+        },
     ) {
         item("panes") {
             val changes = state.git?.files?.size?.takeIf { it > 0 }
@@ -133,7 +141,8 @@ private fun FilesBrowser(
                 }
             }
             val canEdit = edits && moveStatus == null
-            filesBrowser(state, controller, hidden, onInsertPath, rename = if (canEdit) ({ renaming = it }) else null,
+            filesBrowser(state, controller, hidden, onInsertPath, downloads = downloads, downloadBusy = activeDownload != null,
+                rename = if (canEdit) ({ renaming = it }) else null,
                 move = if (canEdit) ({ moving = it }) else null,
                 trash = if (canEdit) ({ trashing = it }) else null)
         } else gitBrowser(state, controller)
@@ -173,8 +182,9 @@ private fun Crumbs(levels: List<Pair<String, String>>, onPick: (String) -> Unit,
     }
 }
 
-/** File changes are offered through each row's menu when the hub supports `file_edit`. */
+/** File changes and single-file downloads are offered through each row's menu. */
 private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesController, hidden: Boolean, insert: (String) -> Unit,
+    downloads: FileDownloadHandle? = null, downloadBusy: Boolean = false,
     rename: ((String) -> Unit)? = null, move: ((MoveSource) -> Unit)? = null, trash: ((String) -> Unit)? = null) {
     val listing = state.directory
     when {
@@ -196,9 +206,16 @@ private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesContr
                 JGroupItem(GroupPosition.of(index, entries.size)) {
                     // Pictures, documents and videos show the machine's thumbnail in place of the icon (iOS FilesPane, #1370).
                     val thumbnail = if (!entry.dir && FileThumbnails.wanted(entry.name, entry.size)) controller.thumbnail(path, entry.size, entry.mtime) else null
+                    val target: (() -> FileDownloadTarget)? = if (!entry.dir && downloads != null) ({
+                        FileDownloadTarget.from(path, entry, controller.cachedContent(path))
+                    }) else null
                     FileRow(entry, gitChange(state.git, path, entry.dir), now, thumbnail = thumbnail,
                         open = { if (entry.dir) controller.directory(path) else controller.push(FileSelection.File(path)) },
                         copy = { copyText(path, pathCopied) }, insert = { insert(path) },
+                        download = target?.let { t -> { downloads!!.saveDefault(t()) } },
+                        saveAs = target?.let { t -> { downloads!!.saveAs(t()) } },
+                        share = target?.let { t -> { downloads!!.share(t()) } },
+                        downloadBusy = downloadBusy,
                         rename = rename?.let { { it(path) } }, move = move?.let { { it(MoveSource(path, entry.dir)) } },
                         trash = trash?.let { { it(path) } })
                 }
@@ -210,11 +227,13 @@ private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesContr
 
 /**
  * One entry: its kind, the name (a hidden one quieter), size and when it changed, the Git change, ⋯. Its menu (⋯ or a long
- * press) inserts or copies the path and offers the available file changes (iOS `FilesPane.entryRow`).
+ * press) inserts or copies the path, downloads or shares a file, and offers the available file changes (iOS `FilesPane.entryRow`).
  */
 @Composable
 private fun FileRow(entry: SessionFileEntry, change: SessionGitFile?, now: Instant, open: () -> Unit, copy: () -> Unit, insert: () -> Unit,
-    thumbnail: Pair<String, suspend (Int) -> ByteArray?>? = null, rename: (() -> Unit)? = null, move: (() -> Unit)? = null,
+    thumbnail: Pair<String, suspend (Int) -> ByteArray?>? = null,
+    download: (() -> Unit)? = null, saveAs: (() -> Unit)? = null, share: (() -> Unit)? = null, downloadBusy: Boolean = false,
+    rename: (() -> Unit)? = null, move: (() -> Unit)? = null,
     trash: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     val palette = PersonaTheme.palette
@@ -242,6 +261,9 @@ private fun FileRow(entry: SessionFileEntry, change: SessionGitFile?, now: Insta
     if (menu) JActionSheet(buildList {
         add(JAction(stringResource(R.string.files_insert_path), PhIcons.CursorText, onClick = insert))
         add(JAction(stringResource(R.string.files_copy_path), PhIcons.Copy, onClick = copy))
+        download?.let { add(JAction(stringResource(R.string.files_download), PersonaIcons.down, enabled = !downloadBusy, separatorBefore = true, onClick = it)) }
+        saveAs?.let { add(JAction(stringResource(R.string.files_save_as), PersonaIcons.folder, enabled = !downloadBusy, separatorBefore = download == null, onClick = it)) }
+        share?.let { add(JAction(stringResource(R.string.files_share), PersonaIcons.share, enabled = !downloadBusy, separatorBefore = download == null && saveAs == null, onClick = it)) }
         rename?.let { add(JAction(stringResource(R.string.files_rename), PersonaIcons.edit, separatorBefore = true, onClick = it)) }
         move?.let { add(JAction(stringResource(R.string.files_move), PersonaIcons.folder, separatorBefore = rename == null, onClick = it)) }
         trash?.let { add(JAction(stringResource(R.string.files_trash), PersonaIcons.delete, destructive = true, separatorBefore = rename == null && move == null, onClick = it)) }

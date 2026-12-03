@@ -239,8 +239,13 @@ func TestUnroutedAssistantConversationAnswerStillRefused(t *testing.T) {
 	ix.MachineID = "server"
 	ix.ToolInput = json.RawMessage(`{"command":"mkdir -p notes"}`)
 	done := e.raise(ix)
-	if n := e.pushesOf(ix.ID); n != 1 {
-		t.Fatalf("interactive side card owner pushes = %d, want 1", n)
+	waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
+	e.settle()
+	if e.lastShown(ix.ID).Delegating {
+		t.Fatal("interactive side card was delegated to a reviewer")
+	}
+	if n := e.pushesOf(ix.ID); n != 0 {
+		t.Fatalf("interactive side card owner pushes = %d, want 0", n)
 	}
 
 	_, err := runJSON(t, e.s, "conv1", "interaction_answer", map[string]any{

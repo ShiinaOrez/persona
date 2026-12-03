@@ -1485,6 +1485,19 @@ describe("manager-owned integration links", () => {
     expect(onSettings).toHaveBeenCalledWith(destination, "work");
     expect(chosenManager()).toBeNull();
   });
+
+  it("keeps /assistant/repositories count accurate regardless of whether task-workspace is active", async () => {
+    currentRepositories = [
+      { id: "repo_1", provider: "github" },
+      { id: "repo_2", provider: "gitlab" },
+    ];
+    await act(async () => root.render(<IntegrationDetail integrationsV2 target={{ kind: "builtin", id: "github", manager: "assistant" }} />));
+    await flush();
+    const row = host.querySelector<HTMLElement>('[data-settings-row="saved-repositories-shortcut"]')!;
+    expect(row).not.toBeNull();
+    expect(requests).toContainEqual(expect.objectContaining({ url: "/api/v1/assistant/repositories", manager: "assistant" }));
+    expect(row.textContent).toContain(t("settings-integrations.saved_repositories_count", { count: 2 }));
+  });
 });
 
 describe("integration detail parity", () => {

@@ -20,6 +20,7 @@
   "not_back": "Installed, but this computer did not reconnect to the hub within {wait}.",
   "not_back_why": "Installed, but this computer did not reconnect to the hub within {wait}: {why}",
   "still_old": "Installed, but this computer still runs {version}. Restart personad on that computer.",
+  "not_restarted": "Installed, but the running node process on this computer was not replaced (still {version}). Restart personad on that computer.",
   "save_progress_failed": "Could not save update progress: {err}",
   "save_task_failed": "Could not save the update task: {err}",
   "save_result_failed": "Update confirmed, but its result could not be saved: {err}",

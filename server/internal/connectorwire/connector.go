@@ -40,6 +40,9 @@ const (
 // Status is how a connector is doing, for Settings › Connectors and the assistant: only an ok connector offers tools.
 type Status struct {
 	State string `json:"state"`
+	// LoginRefused is an in-process observation of explicit credential rejection.
+	// A signed-out display state may also mean the host computer is offline.
+	LoginRefused bool `json:"-"`
 	// Account is the account it reads as, for display (a GitHub login, "Messages on this Mac").
 	Account string `json:"account,omitempty"`
 	// Via says where the sign-in comes from ("gh login from <machine>").
@@ -53,9 +56,10 @@ type Status struct {
 	// Open Platform permission page). Guide remains the localized explanation.
 	GuideURL string `json:"guide_url,omitempty"`
 	// MissingScopes names permissions the connector can identify as absent.
-	MissingScopes []string  `json:"missing_scopes,omitempty"`
-	LastSync      time.Time `json:"last_sync,omitempty"`
-	LastEvent     time.Time `json:"last_event,omitempty"`
+	MissingScopes []string     `json:"missing_scopes,omitempty"`
+	LastSync      time.Time    `json:"last_sync,omitempty"`
+	LastEvent     time.Time    `json:"last_event,omitempty"`
+	SyncHealth    []SyncHealth `json:"sync_health,omitempty"`
 }
 
 // Accounts is a connector that knows how it is doing. Status answers from memory (it is called on every tool list

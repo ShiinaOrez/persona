@@ -17,6 +17,10 @@
   "answer_not_now": "今はしない",
   "answer_ok": "OK、そのとおりに",
   "transient_retrying": "モデルサービスの一時的なエラー。自動で再試行します",
+  "rate_limit_retrying": "リクエストが多すぎます。自動で再試行します。",
+  "rate_limit_stopped": "リクエストが多すぎるため、自動再試行を停止しました。",
+  "rate_limit_switch_launcher": "レート制限で停止しました。ランチャーを切り替えると再開できます。",
+  "rate_limit_recovery": "正常に動作するランチャーを選んでください。現在のコーディング用のデフォルトが別の正常なランチャーなら、それも選べます。",
   "upstream_unavailable_retrying": "モデルサービスが利用できません（再試行中）：{error}",
   "upstream_unavailable_stopped": "モデルサービスが利用できません（停止中）：{error}",
   "runtime_step_desync_retrying": "エージェントのランタイムが自身のツール手順を取り消しました。1 回だけ自動で続行します",
@@ -59,5 +63,7 @@
   "relay_why_not_in_session": "\n（このリンクはエージェント自身のコマンドが表示したものではないため、Persona は代わりに認可しません）",
   "relay_why_failed": "\n（Persona が代わりに認可しようとしましたが、できませんでした）",
   "relay_why_done": "\n（Persona は認可しましたが、エージェントに伝えられませんでした：「認可済み、続行」を押してください）",
-  "conversation_invalid": "この会話は無効です。圧縮されたコンテキストは別のアカウントに紐付いています。新しい会話で続けてください。"
+  "conversation_invalid": "この会話は無効です。圧縮されたコンテキストは別のアカウントに紐付いています。新しい会話で続けてください。",
+  "conversation_reply": "会話で返信をお待ちしています",
+  "conversation_reply_question": "会話で返信をお待ちしています：\n{question}"
 }

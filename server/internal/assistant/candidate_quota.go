@@ -20,10 +20,13 @@ func (s *Service) candidateLauncherHealth(ctx context.Context, machine, launcher
 		health, bad = s.launcherUnusable(ctx, machine, launcher)
 	} else {
 		health, _ = s.launcherHealth(ctx, machine, launcher)
-		bad = health.unusable() && (health.Kind != errKindUsageLimit || health.QuotaScope == scope)
+		bad = health.unusable() && !health.agyQuota() && (health.Kind != errKindUsageLimit || health.QuotaScope == scope)
 	}
 	if bad && health.Kind != errKindUsageLimit {
 		return health, true
+	}
+	if launcher == "agy" || health.Agent == "agy" {
+		return health, false
 	}
 	now := time.Now()
 	limited, _ := s.nodeSessionsWhere(machine, func(sess *proto.Session) bool {
@@ -71,7 +74,7 @@ type accountQuotaLimit struct {
 }
 
 func accountQuotaEvidence(s *proto.Session, now time.Time) bool {
-	return s.QuotaScope() != "" && s.TurnErrorKind == proto.TurnErrorUsageLimit && s.TurnError != "" &&
+	return s.Agent != "agy" && s.Launcher != "agy" && s.QuotaScope() != "" && s.TurnErrorKind == proto.TurnErrorUsageLimit && s.TurnError != "" &&
 		s.TurnErrorResetsAt != nil && s.TurnErrorResetsAt.After(now) && s.TurnErrorResetsAt.Sub(now) <= healthLimitMax
 }
 

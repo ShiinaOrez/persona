@@ -56,14 +56,13 @@ func waitNeedsYouIdle(t *testing.T, s *Service) {
 	})
 }
 
-// setHub makes h s's hub; tests swap the hub with it, never with s.hub = h. The "Needs you" teller reads s.hub on a
-// goroutine of its own, and a test's service may still run the one its first inbox read started (or any later
-// change's): the teller reads the hub only under needsYouMu, and setHub swaps it under that lock. It does not wait for
-// the teller: in a synctest bubble a wait's sleep moves the clock, and the bubble's timers would fire while the hub
-// changes.
+// setHub makes h s's hub; tests swap the hub with it, never with s.hub = h. Background callers (the "Needs you"
+// teller, broadcastEvent, publish) read s.hub through currentHub() under s.hubMu, and setHub swaps it under that
+// lock. It does not wait for the teller: in a synctest bubble a wait's sleep moves the clock, and the bubble's timers
+// would fire while the hub changes.
 func setHub(s *Service, h Hub) {
-	s.inbox.needsYouMu.Lock()
-	defer s.inbox.needsYouMu.Unlock()
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
 	s.hub = h
 }
 

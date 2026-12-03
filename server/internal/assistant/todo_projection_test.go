@@ -123,8 +123,14 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 		return &Supervision{State: state, Reviews: r, UpdatedAt: *ago(2)}
 	}
 	parked, accepted, needsUser, pending := base("parked"), base("accepted"), base("needs_user"), base("pending")
-	parked.Supervision = ledger(reviewParked, TaskReview{At: *ago(2), Verdict: reviewParked})
-	parked.Supervision.Parked = &Parked{Reason: "The venue answers by mail", Until: now.Add(time.Hour), WaitingOn: parkSomeoneElse}
+	parked.Supervision = ledger(reviewParked, TaskReview{
+		At:        *ago(2),
+		Verdict:   reviewParked,
+		Reason:    "The venue answers by mail",
+		Until:     now.Add(time.Hour),
+		WaitingOn: parkSomeoneElse,
+	})
+	parked.Supervision.Parked = parked.Supervision.parked()
 	accepted.Supervision = ledger(reviewAccepted, TaskReview{At: *ago(2), Verdict: reviewAccepted})
 	needsUser.Supervision = ledger(reviewNeedsUser, TaskReview{At: *ago(2), Verdict: reviewNeedsUser, Reason: "Which one?"})
 	pending.Supervision = ledger(reviewPending)
@@ -480,5 +486,30 @@ func TestDeliveryApprovalProjectsToNeedsYou(t *testing.T) {
 	task.Delivery.Unblock, task.Todo.DoneAt = unblockUser, &now
 	if view := project(); view.Phase != assistantwire.TodoPhaseDone {
 		t.Fatalf("closed task returned to the owner: %+v", view)
+	}
+}
+
+func TestProjectionWatchUsesCurrentParkAndLatestReview(t *testing.T) {
+	at := time.Date(2026, 12, 2, 10, 0, 0, 123, time.UTC)
+	current := &parkWatchObservation{CheckedAt: at.Add(time.Minute), Result: proto.RoutineCheckResult{ExitCode: 1, Summary: "Current check", Matched: true}, Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "offline"}, Failures: 2}
+	row := listedTodo{Todo: Todo{Supervision: &Supervision{State: reviewParked,
+		Parked:  &Parked{WatchStopped: true, Until: at.Add(time.Hour), Evidence: &ParkEvidence{Kind: "watch", Wake: "Build completes", Watch: &parkWatch{Machine: "computer", Command: "check-build", Interval: 300, Timeout: 30, Trigger: "exit_code", Risk: "low"}}, WatchObservation: current},
+		Reviews: []TaskReview{{At: at.Add(-time.Hour), Verdict: reviewParked, WatchObservation: &parkWatchObservation{Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "stale"}}}, {At: at, Verdict: reviewParked}},
+	}}}
+	facts := projectionFacts(row, nil, time.UTC)
+	wait := projection.Wait(facts, at.Add(time.Minute))
+	if wait == nil {
+		t.Fatal("missing parked wait")
+	}
+	watch := wait.Watch
+	if watch == nil || !watch.Stopped || !watch.ParkAt.Equal(at) || watch.ExitCode != 0 || watch.IntervalS != 300 || watch.TimeoutS != 30 {
+		t.Fatalf("watch identity/config lost: %+v", watch)
+	}
+	if watch.Observation == nil || watch.Observation.Failure == nil || watch.Observation.Failure.Message != "offline" || watch.Observation.Result.Summary != "Current check" || !watch.Observation.Result.Matched {
+		t.Fatalf("current observation lost: %+v", watch.Observation)
+	}
+	current.Result.Summary = "Changed later"
+	if watch.Observation.Result.Summary != "Current check" {
+		t.Fatal("adapter retained mutable observation")
 	}
 }

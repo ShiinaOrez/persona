@@ -7,6 +7,7 @@ import persona.core.contracts.HubScope
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
+import persona.core.contracts.isRemoteAttachmentPath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -234,7 +235,7 @@ class HttpChatComposerService internal constructor(
                 }))
             }
             JsonCodec.parseToJsonElement(response.body!!.string()).jsonObject["path"]!!.jsonPrimitive.content.also {
-                require(it.startsWith('/') && !it.contains('\n') && !it.contains('\r'))
+                require(isRemoteAttachmentPath(it))
             }
         }
     }

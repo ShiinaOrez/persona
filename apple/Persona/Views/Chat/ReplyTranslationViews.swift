@@ -257,7 +257,7 @@ private struct ReplyTranslationModeMenu: View {
         let title = String(localized: "Show Translation As")
         Menu {
             Picker(title, selection: Binding(get: { entry.mode }, set: { mode in
-                entry.setMode(mode)
+                entry.setDisplayMode(mode)
                 TranslationPrefs.replyMode = mode
             })) {
                 ForEach(ReplyTranslationMode.allCases, id: \.self) { Text($0.title).tag($0) }

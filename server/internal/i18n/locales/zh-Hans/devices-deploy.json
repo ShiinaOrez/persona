@@ -18,6 +18,7 @@
   "not_back": "装好了，但这台电脑 {wait}内没有重新连上 hub",
   "not_back_why": "装好了，但这台电脑 {wait}内没有重新连上 hub：{why}",
   "still_old": "装好了，但这台电脑上跑的还是 {version}：在那台电脑上重启一下 personad",
+  "not_restarted": "装好了，但这台电脑上运行的 node 进程没有替换（仍是 {version}）：在那台电脑上重启一下 personad",
   "save_progress_failed": "保存更新进度失败：{err}",
   "save_task_failed": "保存更新任务失败：{err}",
   "save_result_failed": "更新已确认，但保存结果失败：{err}",

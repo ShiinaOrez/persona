@@ -17,15 +17,15 @@
       },
       "id": {
         "type": "string",
-        "description": "existing routine id to edit"
+        "description": "existing id to edit"
       },
       "title": {
         "type": "string",
-        "description": "short name shown in the app, e.g. 早报"
+        "description": "short app title, e.g. 早报"
       },
       "prompt": {
         "type": "string",
-        "description": "self-contained instructions for each run"
+        "description": "self-contained run instructions"
       },
       "time": {
         "type": "string",
@@ -38,18 +38,18 @@
           "minimum": 1,
           "maximum": 7
         },
-        "description": "1=Mon…7=Sun; omit/empty = every day"
+        "description": "1=Mon-7=Sun; omit=every day"
       },
       "cron": {
         "type": "string",
-        "description": "replaces time/weekdays: 5 fields in user's zone (e.g. */30 9-18 * * 1-5) or @hourly/@daily/@weekly/@monthly/@yearly"
+        "description": "replaces time/weekdays: 5 fields or @hourly/@daily/@weekly/@monthly/@yearly (e.g. */30 9-18 * * 1-5)"
       },
       "enabled": {
         "type": "boolean"
       },
       "report": {
         "type": "boolean",
-        "description": "daily report: prepends Persona's north-star lines. Omit to keep"
+        "description": "daily report: prepends north-star lines. Omit keeps"
       },
       "push": {
         "type": "string",
@@ -57,7 +57,7 @@
           "every",
           "asked"
         ],
-        "description": "every (default): push every answer; asked: only notify_user (own chat). Omit to keep"
+        "description": "asked (default): only notify_user (own chat), for watches/patrols; every: push every answer (pass explicitly for daily briefings/weekly reports). Omit keeps"
       },
       "inbox": {
         "type": "string",
@@ -66,7 +66,7 @@
           "worthy",
           "every"
         ],
-        "description": "Inbox rows (only when requested): off (default), worthy (inbox_post), every. Omit to keep"
+        "description": "Inbox rows (only if asked): off (default), worthy (inbox_post), every. Omit keeps"
       },
       "run_if": {
         "type": [

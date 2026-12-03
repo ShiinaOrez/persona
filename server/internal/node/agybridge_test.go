@@ -1305,3 +1305,443 @@ func TestAgyBridgePreemptsOutdatedExternalCompanion(t *testing.T) {
 		}
 	}
 }
+
+func dialAgyPeer(t *testing.T, ctx context.Context, host *RuntimeHost) (*rpc.Peer, net.Conn) {
+	t.Helper()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	go host.serve(ctx, server)
+	peer := rpc.New("test", client)
+	go peer.Serve(ctx, client)
+	return peer, client
+}
+
+func TestAgyBridgeOutdatedExternalSelfUpdate(t *testing.T) {
+	dir := t.TempDir()
+	writeAgy(t, filepath.Join(dir, agyPackage, "antigravity", "package.json"), `{"type":"module","version":"0.2.0"}`)
+	writeAgy(t, filepath.Join(dir, "persona-dsh-runtime", "dsh", "package.json"), `{"type":"module","version":"0.2.0"}`)
+	t.Setenv(runtimepkg.OverrideEnv, dir)
+	pkg, err := runtimepkg.Load(agyPackage)
+	if err != nil || pkg == nil {
+		t.Fatalf("load builtin: %v", err)
+	}
+
+	type helloReply struct {
+		Protocol    int      `json:"protocol"`
+		NodeVersion string   `json:"node_version"`
+		Hub         bool     `json:"hub"`
+		Features    []string `json:"features"`
+		Update      *struct {
+			Name    string `json:"name"`
+			Hash    string `json:"hash"`
+			Version string `json:"version"`
+		} `json:"update"`
+	}
+	type packageReply struct {
+		Name    string `json:"name"`
+		Hash    string `json:"hash"`
+		Version string `json:"version"`
+		Files   []struct {
+			Path string `json:"path"`
+			Data string `json:"data"`
+		} `json:"files"`
+	}
+
+	setupHostWithBuiltin := func(t *testing.T, ctx context.Context) (*RuntimeHost, *syncBuffer, *runtimeConn) {
+		t.Helper()
+		host := NewRuntimeHost("test-v2", "runtime.sock")
+		host.autoCompanions = true
+		var logs syncBuffer
+		host.logger = log.New(&logs, "", 0)
+		host.agy.instance = "builtin"
+		_, builtinHello := startAgyHello(t, ctx, host, "builtin")
+		if err := <-builtinHello; err != nil {
+			t.Fatalf("builtin hello: %v", err)
+		}
+		builtin, external := host.agyPeers("builtin")
+		if builtin == nil || external {
+			t.Fatalf("expected builtin only, got builtin=%v external=%v", builtin != nil, external)
+		}
+		return host, &logs, builtin
+	}
+
+	for _, tc := range []struct {
+		name          string
+		companionHash string
+		withBuiltin   bool
+	}{
+		{name: "legacy_empty_hash_with_builtin", companionHash: "", withBuiltin: true},
+		{name: "mismatched_hash_with_builtin", companionHash: "old-hash", withBuiltin: true},
+		{name: "mismatched_hash_auto_companions_without_builtin", companionHash: "old-hash", withBuiltin: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var (
+					host    *RuntimeHost
+					logs    *syncBuffer
+					builtin *runtimeConn
+				)
+				if tc.withBuiltin {
+					host, logs, builtin = setupHostWithBuiltin(t, ctx)
+				} else {
+					host = NewRuntimeHost("test-v2", "runtime.sock")
+					host.autoCompanions = true
+					logs = &syncBuffer{}
+					host.logger = log.New(logs, "", 0)
+				}
+
+				extPeer, extConn := dialAgyPeer(t, ctx, host)
+				params := map[string]any{
+					"runtime":  agyRuntimeID,
+					"instance": "ext-old",
+					"package":  map[string]any{"name": agyPackage, "hash": "old-hash"},
+				}
+				if tc.companionHash != "" {
+					params["companion_hash"] = tc.companionHash
+				}
+				var reply helloReply
+				if err := extPeer.Call(ctx, "runtime.hello", params, &reply); err != nil {
+					t.Fatalf("outdated self-updatable external hello failed: %v", err)
+				}
+				if reply.Hub {
+					t.Fatalf("expected update-only hello hub=false, got true")
+				}
+				if reply.Update == nil || reply.Update.Name != agyPackage || reply.Update.Hash != pkg.Hash || reply.Update.Version != "test-v2" {
+					t.Fatalf("unexpected update offer: %+v (want %s %s)", reply.Update, agyPackage, pkg.Hash)
+				}
+
+				// Update-only connection must not displace builtin or register sessions.
+				if err := extPeer.Notify("runtime.sessions", map[string]any{
+					"sessions": []proto.Session{{SessionID: "agy-stale-1", Agent: "agy", Status: proto.StatusIdle}},
+				}); err != nil {
+					t.Fatalf("notify runtime.sessions: %v", err)
+				}
+				synctest.Wait()
+				if tc.withBuiltin {
+					gotBuiltin, gotExternal := host.agyPeers("builtin")
+					if gotBuiltin != builtin || gotExternal || builtin.peer.Err() != nil {
+						t.Fatalf("builtin was displaced: gotBuiltin=%v external=%v err=%v", gotBuiltin == builtin, gotExternal, builtin.peer.Err())
+					}
+				} else if host.agyConnected() {
+					t.Fatalf("update-only external must not register as active agy runtime")
+				}
+				if got := host.reg.appendSessions(nil); len(got) != 0 {
+					t.Fatalf("update-only external sessions leaked into registry: %+v", got)
+				}
+
+				// Non-package RPCs and unrelated packages are refused on update-only connections.
+				var rpcErr *rpc.Error
+				if err := extPeer.Call(ctx, "mcp.tools", map[string]any{}, nil); !errors.As(err, &rpcErr) || rpcErr.Code != "runtime_conflict" {
+					t.Fatalf("mcp.tools on update-only conn: got %v, want runtime_conflict", err)
+				}
+				if err := extPeer.Call(ctx, "runtime.package", map[string]any{"name": "persona-dsh-runtime"}, nil); !errors.As(err, &rpcErr) || rpcErr.Code != "bad_request" {
+					t.Fatalf("unrelated runtime.package on update-only conn: got %v, want bad_request", err)
+				}
+
+				// Fetching the offered agy package succeeds so the companion can self-update.
+				var fetched packageReply
+				if err := extPeer.Call(ctx, "runtime.package", map[string]any{"name": agyPackage}, &fetched); err != nil {
+					t.Fatalf("runtime.package failed on update-only conn: %v", err)
+				}
+				if fetched.Name != agyPackage || fetched.Hash != pkg.Hash || len(fetched.Files) != len(pkg.Files) {
+					t.Fatalf("unexpected package response: %+v", fetched)
+				}
+				if !strings.Contains(logs.String(), "update-only mode") {
+					t.Fatalf("expected update-only log message, got: %s", logs.String())
+				}
+
+				// After exiting and restarting on the installed package, the matching companion registers normally.
+				_ = extConn.Close()
+				synctest.Wait()
+				restartedPeer, _ := dialAgyPeer(t, ctx, host)
+				var restartedReply helloReply
+				if err := restartedPeer.Call(ctx, "runtime.hello", map[string]any{
+					"runtime":        agyRuntimeID,
+					"instance":       "ext-new",
+					"companion_hash": pkg.Hash,
+					"package":        map[string]any{"name": agyPackage, "hash": pkg.Hash},
+				}, &restartedReply); err != nil {
+					t.Fatalf("restarted matching external hello failed: %v", err)
+				}
+				if restartedReply.Update != nil {
+					t.Fatalf("matching external should not receive an update offer: %+v", restartedReply.Update)
+				}
+				synctest.Wait()
+				if tc.withBuiltin {
+					gotBuiltin, gotExternal := host.agyPeers("builtin")
+					if gotBuiltin != nil || !gotExternal || builtin.peer.Err() == nil {
+						t.Fatalf("expected matching external to take over from builtin: builtin=%v external=%v builtinErr=%v",
+							gotBuiltin != nil, gotExternal, builtin.peer.Err())
+					}
+				} else {
+					host.reg.mu.Lock()
+					active := host.reg.byRuntime(agyRuntimeID)
+					host.reg.mu.Unlock()
+					if active == nil {
+						t.Fatalf("expected matching external to register as active agy runtime")
+					}
+				}
+			})
+		})
+	}
+
+	for _, tc := range []struct {
+		name          string
+		companionHash string
+		pkg           map[string]any
+	}{
+		{name: "no_package_empty_hash", companionHash: "", pkg: nil},
+		{name: "no_package_old_hash_no_update", companionHash: "old-hash", pkg: nil},
+		{name: "unrelated_package", companionHash: "old-hash", pkg: map[string]any{"name": "persona-dsh-runtime", "hash": "old-hash"}},
+		{name: "empty_package_hash", companionHash: "old-hash", pkg: map[string]any{"name": agyPackage, "hash": ""}},
+		{name: "package_hash_already_matches_builtin", companionHash: "old-hash", pkg: map[string]any{"name": agyPackage, "hash": pkg.Hash}},
+	} {
+		t.Run("rejects_non_self_updatable/"+tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				host, logs, builtin := setupHostWithBuiltin(t, ctx)
+
+				extPeer, _ := dialAgyPeer(t, ctx, host)
+				params := map[string]any{
+					"runtime":        agyRuntimeID,
+					"instance":       "ext-reject",
+					"companion_hash": tc.companionHash,
+				}
+				if tc.pkg != nil {
+					params["package"] = tc.pkg
+				}
+				var rpcErr *rpc.Error
+				err := extPeer.Call(ctx, "runtime.hello", params, nil)
+				if !errors.As(err, &rpcErr) || rpcErr.Code != "runtime_conflict" || !strings.Contains(rpcErr.Message, "outdated external agy companion") {
+					t.Fatalf("expected outdated runtime_conflict, got %v", err)
+				}
+				// Rejected connection cannot fetch packages either.
+				if err := extPeer.Call(ctx, "runtime.package", map[string]any{"name": agyPackage}, nil); err == nil {
+					t.Fatalf("expected runtime.package to fail after rejected hello")
+				}
+				gotBuiltin, gotExternal := host.agyPeers("builtin")
+				if gotBuiltin != builtin || gotExternal || builtin.peer.Err() != nil {
+					t.Fatalf("builtin should remain active after rejecting non-self-updatable external")
+				}
+				if !strings.Contains(logs.String(), "preempting outdated external companion (hash "+tc.companionHash+") with builtin "+pkg.Hash) {
+					t.Fatalf("expected preemption log, got: %s", logs.String())
+				}
+			})
+		})
+	}
+
+	t.Run("matching_hash_without_package_registers_normally", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			host, _, builtin := setupHostWithBuiltin(t, ctx)
+
+			extPeer, _ := dialAgyPeer(t, ctx, host)
+			var reply helloReply
+			if err := extPeer.Call(ctx, "runtime.hello", map[string]any{
+				"runtime":        agyRuntimeID,
+				"instance":       "ext-current",
+				"companion_hash": pkg.Hash,
+			}, &reply); err != nil {
+				t.Fatalf("matching external hello failed: %v", err)
+			}
+			if reply.Update != nil {
+				t.Fatalf("unexpected update offer: %+v", reply.Update)
+			}
+			synctest.Wait()
+			gotBuiltin, gotExternal := host.agyPeers("builtin")
+			if gotBuiltin != nil || !gotExternal || builtin.peer.Err() == nil {
+				t.Fatalf("expected matching external to take over from builtin: builtin=%v external=%v builtinErr=%v",
+					gotBuiltin != nil, gotExternal, builtin.peer.Err())
+			}
+		})
+	})
+}
+
+// A companion advertising caps.binary_update cuts over to a new agy binary live without blocking on long sessions or
+// setting draining, while active sessions finish on their existing workers (#21106).
+func TestAgyBridgeLiveBinaryCutoverWhileBusy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fixture")
+	}
+	dir := t.TempDir()
+	bin, marks := filepath.Join(dir, "agy"), filepath.Join(dir, "marks")
+	writeAgy(t, bin, "v1")
+	oldFind, oldCmd, oldProbe := findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery
+	t.Cleanup(func() { findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery = oldFind, oldCmd, oldProbe })
+	agyBridgeProbeEvery = 10 * time.Millisecond
+	findAgyExecutable = func() string { return bin }
+	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
+		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
+		return exec.Command("/bin/sh", "-c", script), nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	host := NewRuntimeHost("test", filepath.Join(dir, "runtime.sock"))
+	logs := &syncBuffer{}
+	host.logger = log.New(logs, "", 0)
+	host.setAgyBridge(true)
+	defer host.setAgyBridge(false)
+	waitFor(t, "the companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
+
+	instance := host.builtinAgyInstance()
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	go host.serve(ctx, server)
+	peer := rpc.New("test", client)
+	updatedPaths := make(chan string, 2)
+	peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		if method == "runtime.binary_update" {
+			var p struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+			updatedPaths <- p.Path
+			return map[string]any{"ok": true, "binary_gen": 1}, nil
+		}
+		return nil, &rpc.Error{Code: "unsupported", Message: method}
+	}
+	go peer.Serve(ctx, client)
+	helloParams := map[string]any{
+		"runtime":  "agy",
+		"instance": instance,
+		"caps":     map[string]any{"start": true, "binary_update": true},
+	}
+	if pkg, _ := runtimepkg.Load(agyPackage); pkg != nil {
+		helloParams["companion_hash"] = pkg.Hash
+	}
+	if err := peer.Call(ctx, "runtime.hello", helloParams, nil); err != nil {
+		t.Fatal(err)
+	}
+	var builtin *runtimeConn
+	waitFor(t, "the companion registered", func() bool { builtin, _ = host.agyPeers(instance); return builtin != nil })
+	builtin.mu.Lock()
+	builtin.sessions = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking}}
+	builtin.mu.Unlock()
+
+	writeAgy(t, bin, "v2")
+	select {
+	case got := <-updatedPaths:
+		if got != bin {
+			t.Fatalf("runtime.binary_update path = %q, want %q", got, bin)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("live binary cutover was not sent while busy; log:\n%s", logs.String())
+	}
+	if host.agyDraining(instance) {
+		t.Fatal("live binary cutover must not leave companion draining")
+	}
+	if got := starts(marks); !slices.Equal(got, []string{"start"}) {
+		t.Fatalf("live binary cutover restarted the companion process: %v", got)
+	}
+	waitFor(t, "live cutover logged", func() bool {
+		return strings.Contains(logs.String(), "switched companion live to new binary")
+	})
+}
+
+// A legacy companion without live binary cutover fails new starts promptly with agy_upgrading while draining and
+// restarts once agyBridgeDrainMax elapses instead of stalling indefinitely behind long sessions (#21106).
+func TestAgyBridgeDrainLimitRestartsLegacyCompanionAndFailsStartsFast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fixture")
+	}
+	dir := t.TempDir()
+	bin, marks := filepath.Join(dir, "agy"), filepath.Join(dir, "marks")
+	writeAgy(t, bin, "v1")
+	oldFind, oldCmd, oldProbe, oldDrain := findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery, agyBridgeDrainMax
+	t.Cleanup(func() {
+		findAgyExecutable, agyBridgeCommand, agyBridgeProbeEvery, agyBridgeDrainMax = oldFind, oldCmd, oldProbe, oldDrain
+	})
+	agyBridgeProbeEvery = 10 * time.Millisecond
+	agyBridgeDrainMax = 150 * time.Millisecond
+	findAgyExecutable = func() string { return bin }
+	agyBridgeCommand = func(context.Context, *RuntimeHost, string, string) (*exec.Cmd, error) {
+		script := fmt.Sprintf("echo start >> %q; trap 'echo stopped >> %q; exit 0' TERM; while :; do sleep 0.02; done", marks, marks)
+		return exec.Command("/bin/sh", "-c", script), nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n, _ := runtimeNode(t)
+	logs := &syncBuffer{}
+	n.runtimeHost.logger.SetOutput(logs)
+	n.runtimeHost.setAgyBridge(true)
+	defer n.runtimeHost.setAgyBridge(false)
+	waitFor(t, "the companion started", func() bool { return slices.Equal(starts(marks), []string{"start"}) })
+
+	instance := n.runtimeHost.builtinAgyInstance()
+	client, hello := startAgyHello(t, ctx, n.runtimeHost, instance)
+	if err := <-hello; err != nil {
+		t.Fatal(err)
+	}
+	var builtin *runtimeConn
+	waitFor(t, "the companion registered", func() bool { builtin, _ = n.runtimeHost.agyPeers(instance); return builtin != nil })
+	builtin.mu.Lock()
+	builtin.hello.Agent = agyAgent
+	builtin.sessions = []proto.Session{{SessionID: "s1", Status: proto.StatusWorking}}
+	builtin.mu.Unlock()
+
+	writeAgy(t, bin, "v2")
+	waitFor(t, "legacy companion entered draining", func() bool { return n.runtimeHost.agyDraining(instance) })
+
+	_, _, err := n.runtimeStartOn(ctx, builtin, runtimeStartParams{Cwd: dir, Launcher: agyAgent})
+	var rpcErr *rpc.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code != "agy_upgrading" {
+		t.Fatalf("runtimeStartOn while draining = %v, want agy_upgrading", err)
+	}
+
+	waitFor(t, "drain limit forced restart despite active session", func() bool {
+		return slices.Contains(starts(marks), "stopped") && strings.Contains(logs.String(), "drain limit")
+	})
+	_ = client.Close()
+}
+
+// Timing out a runtime session.start sends rpc.cancel over the runtime socket so the companion aborts any queued start (#21106).
+func TestRuntimeStartPropagatesRPCCancelOnTimeout(t *testing.T) {
+	oldTimeout := runtimeCallTimeout
+	t.Cleanup(func() { runtimeCallTimeout = oldTimeout })
+	runtimeCallTimeout = 80 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n, _ := runtimeNode(t)
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	go n.runtimeHost.serve(ctx, server)
+
+	cancelled := make(chan string, 1)
+	peer := rpc.New("rt", client)
+	peer.OnRequest = func(reqCtx context.Context, method string, _ json.RawMessage) (any, error) {
+		if method == "session.start" {
+			<-reqCtx.Done()
+			cancelled <- "cancelled"
+			return nil, reqCtx.Err()
+		}
+		return nil, &rpc.Error{Code: "unsupported", Message: method}
+	}
+	go peer.Serve(ctx, client)
+	if err := peer.Call(ctx, "runtime.hello", map[string]any{
+		"runtime":  "toy",
+		"agent":    "agy",
+		"launcher": "toy",
+		"caps":     map[string]any{"start": true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var h *runtimeConn
+	waitFor(t, "toy runtime registered", func() bool { h = n.runtimes.launcherRuntime("toy"); return h != nil })
+
+	_, _, err := n.runtimeStartOn(ctx, h, runtimeStartParams{Cwd: t.TempDir(), Launcher: "toy"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("runtimeStartOn err = %v, want DeadlineExceeded", err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runtime handler was not cancelled via rpc.cancel after session.start timeout")
+	}
+}

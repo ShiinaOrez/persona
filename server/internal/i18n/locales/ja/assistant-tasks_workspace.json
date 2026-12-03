@@ -1,4 +1,6 @@
 {
+  "operation_id_required": "キャンセルまたはクリーンアップにはoperation_idを指定してください。現在のワークスペース操作はありません。",
+  "operation_id_head": "キャンセルまたはクリーンアップにはoperation_idを指定してください。現在のワークスペース操作は{operation}です。",
   "launch_owner": "Agent {owner} がワークスペースを使用中です。停止を確認して再試行し、不明な場合は状態を確認してください（操作 {operation}、パス {path}）。",
   "leader_placement_pending": "このコンピュータでリーダーのワークスペースをまだ確認できません。リーダーの準備ができてからメンバーの開始を再試行してください。",
   "infer": "{machine} のタスクワークスペースを推定できません。ワークスペースを明示的に選んでください",

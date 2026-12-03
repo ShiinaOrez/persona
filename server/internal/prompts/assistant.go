@@ -366,6 +366,8 @@ type SnapshotTier struct {
 
 // Snapshot is the live context a starting assistant gets in its system prompt.
 type Snapshot struct {
+	SourceSyncHeading  string
+	SourceSync         []string
 	ModelProfile       *SnapshotProfile // nil: none in use; always refreshed outside the cached sources
 	DefaultCodingAgent string           // resolved Coding (agent.new) launcher/provider summary for main chat dispatch
 	Now                time.Time        // in the user's zone
@@ -559,6 +561,8 @@ type TaskRun struct {
 	State string // formatted scheduled-task state and update instructions
 	// PageHeader: for a routine bound to a dashboard page (#13020), the rendered page_routine_run header.
 	PageHeader string
+	// Wake: for a one-off that waited for a reply in a chat, the rendered task_wake block (RenderTaskWake).
+	Wake string
 }
 
 func RenderTaskRun(t TaskRun) string { return render("assistant/task_run", t) }
@@ -898,6 +902,8 @@ type SuperviseEntry struct {
 	OutageRecovery string
 	// AgentSendIncomplete marks a reply batch with targets that settled without a reply.
 	AgentSendIncomplete bool
+	// DriftCheck carries a read-only [Drift Check] advisory block attached in model_led supervision.
+	DriftCheck string
 }
 
 // SuperviseTodoReady describes an open, unstarted to-do ready to advance once all of its after prerequisites are met.

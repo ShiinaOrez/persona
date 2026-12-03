@@ -108,5 +108,14 @@
   "end_machine_offline": "このコンピューターはオフラインです",
   "end_failed": "音声で問題が発生しました",
   "speaker_interrupt_hint": "スピーカーモードでは、ボタンをタップして発話を止められます。",
-  "text_not_sent": "音声接続が切れたため、メッセージを送信できませんでした。"
+  "text_not_sent": "音声接続が切れたため、メッセージを送信できませんでした。",
+  "elsewhere_on_call": "{device}で通話中 · {time}",
+  "elsewhere_ending": "{device}の通話を終了しています…",
+  "elsewhere_open": "この通話のチャットを開く",
+  "elsewhere_question": "{device}の通話を終了して、ここで通話しますか？",
+  "end_elsewhere": "この通話は、あなたの別のデバイスから終了されました。",
+  "device_phone": "スマートフォン",
+  "device_web": "別のブラウザ",
+  "device_watch": "スマートウォッチ",
+  "device_other": "別のデバイス"
 }

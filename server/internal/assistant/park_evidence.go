@@ -23,10 +23,11 @@ const nextActorExternal = "external"
 // fetched by the hub: the supervisor must inspect the linked source before recording it. nil means a legacy park
 // without recorded evidence, not a verified contact. RecordedBy is set by task_review, never trusted from its input.
 type ParkEvidence struct {
-	Kind   string `json:"kind"`
-	Target string `json:"target"`
-	URL    string `json:"url,omitempty"`
-	Wake   string `json:"wake"`
+	Kind   string     `json:"kind"`
+	Watch  *parkWatch `json:"watch,omitempty"`
+	Target string     `json:"target"`
+	URL    string     `json:"url,omitempty"`
+	Wake   string     `json:"wake"`
 	// NextActor is required on admission. Old reviews can have typed evidence without it.
 	NextActor string `json:"next_actor,omitempty"`
 	// InteractionID is an external_event's existing pending owner request, verified against this task's worker.
@@ -54,6 +55,14 @@ func (e *ParkEvidence) clone() *ParkEvidence {
 		return nil
 	}
 	out := *e
+	if e.Watch != nil {
+		w := *e.Watch
+		out.Watch = &w
+	}
+	if e.Watch != nil {
+		w := *e.Watch
+		out.Watch = &w
+	}
 	if e.Contact != nil {
 		c := *e.Contact
 		out.Contact = &c
@@ -94,6 +103,9 @@ func readParkEvidence(input *ParkEvidence, waitingOn, until string, now time.Tim
 	default:
 		missing = append(missing, "evidence.next_actor (external for a third party, a system or a date that needs no owner action; use needs_user for owner action)")
 	}
+	if e.Watch != nil && e.Kind != "watch" {
+		missing = append(missing, "evidence.watch applies only to watch")
+	}
 	want := ""
 	switch e.Kind {
 	case "person_reply", "merge_review":
@@ -131,6 +143,14 @@ func readParkEvidence(input *ParkEvidence, waitingOn, until string, now time.Tim
 		want = parkExternalEvent
 		if e.Deploy == nil && !parkSourceURL(e.URL) {
 			missing = append(missing, "evidence.url (the observable external object)")
+		}
+	case "watch":
+		want = parkExternalEvent
+		if err := readParkWatch(e.Watch); err != nil {
+			missing = append(missing, err.Error())
+		}
+		if e.URL != "" || e.PREvent != "" || e.Deploy != nil || e.Reply != nil || e.InteractionID != "" {
+			missing = append(missing, "watch must be the sole external binding")
 		}
 	case "date":
 		want = parkDate

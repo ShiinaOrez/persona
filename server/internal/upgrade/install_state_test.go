@@ -21,6 +21,7 @@ func testSwitchIntent(t *testing.T, home string) SwitchIntent {
 }
 
 func TestInstallStateBeforeAndAfterCommitBoundary(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	store := InstallStateAt(home)
 	if got, err := store.ClaimRollback(AttemptID{}); got != OrdinaryRollback() || err != nil {
@@ -67,6 +68,7 @@ func TestInstallStateBeforeAndAfterCommitBoundary(t *testing.T) {
 }
 
 func TestInstallStateInterruptedWriteAndStaleAttempt(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	store := InstallStateAt(home)
 	intent := testSwitchIntent(t, home)
@@ -116,7 +118,36 @@ func TestInstallStateInterruptedWriteAndStaleAttempt(t *testing.T) {
 	}
 }
 
+func TestPreparedIntentPrecedesDiagnostic(t *testing.T) {
+	for _, blocked := range []string{attemptFile, diagnosticFile} {
+		t.Run(blocked, func(t *testing.T) {
+			home := t.TempDir()
+			store := InstallStateAt(home)
+			var reserved AttemptID
+			_, err := store.BeginCutover(testSwitchIntent(t, home), func(id AttemptID) error {
+				reserved = id
+				return os.Mkdir(store.path(blocked), 0o700)
+			})
+			if err == nil {
+				t.Fatal("write unexpectedly succeeded with a directory at its destination")
+			}
+			if err := os.Remove(store.path(blocked)); err != nil {
+				t.Fatal(err)
+			}
+			status, err := InstallStateAt(home).Inspect()
+			if blocked == attemptFile {
+				if err != nil || status.Phase() != NoAttempt() {
+					t.Fatalf("failed intent left recovery state %s: %v", status.Phase(), err)
+				}
+			} else if err != nil || status.Phase() != Prepared() || status.AttemptID() != reserved {
+				t.Fatalf("failed diagnostic lost the prepared intent: %s %s, %v", status.Phase(), status.AttemptID(), err)
+			}
+		})
+	}
+}
+
 func TestInstallStateInvalidAttemptRequiresRecovery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		damage func(t *testing.T, path string)
@@ -174,6 +205,7 @@ func damageInstallRecord(t *testing.T, path string, f func(*installRecord)) {
 }
 
 func TestInstallStateRollbackAndCommitAreMutuallyExclusive(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		home := t.TempDir()
 		store := InstallStateAt(home)

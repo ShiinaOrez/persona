@@ -55,6 +55,8 @@
   "builtin.status.starting": "起動中",
   "builtin.status.rate_limited": "速度制限中",
   "builtin.status_error": "今は接続できません",
+  "builtin.sync_reconnect": "このソースの一部は再接続が必要です",
+  "builtin.sync_behind": "このソースの一部はしばらく同期できていません",
   "builtin.status_footer": "読み込み時刻は hub の前回の起動からのものです。",
   "builtin.trouble_title": "読み込めていません",
   "builtin.trouble_why": "これまでに入ったものは受信箱に残ります。Persona が自動でやり直します。",

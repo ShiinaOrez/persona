@@ -28,7 +28,7 @@ import {
 import { api, ApiError, enc, errorText } from "../../lib/api";
 import { readinessChanged } from "../../lib/readiness";
 import { clock, secondsLeft } from "../../lib/connect-device";
-import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
+import { BUILTIN_MANAGER, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useRoster } from "../../lib/managers";
 import { useStore } from "../../lib/store";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
@@ -37,6 +37,7 @@ import { Button, copyText, Dialog, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Field, inputClass, Segmented } from "../assistant/parts";
 import { useShownOffline } from "../ManagerParts";
+import { SSHSetup } from "./SSHSetup";
 
 const POLL_MS = 3000;
 const NAME_MAX = 40; // the hub's limit (docs/protocol/protocol.md "Computer pairing codes")
@@ -49,7 +50,7 @@ export interface PendingComputer {
 
 type Outcome = "confirmed" | "rejected" | null;
 
-export function AddComputer({ open, onClose, again, confirm }: { open: boolean; onClose: () => void; again?: PendingComputer | null; confirm?: PendingComputer | null }) {
+export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { open: boolean; onClose: () => void; onSSHAdded?: () => void; again?: PendingComputer | null; confirm?: PendingComputer | null }) {
   const [os, setOS] = useState<ComputerOS>("mac");
   const [name, setName] = useState("");
   const [code, setCode] = useState<ComputerCodeReply | null>(null);
@@ -64,6 +65,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
   // the hub refused a new one (too_many_pending): the computers in the way are listed with "Remove"
   const [tooMany, setTooMany] = useState(false);
   const [removing, setRemoving] = useState("");
+  const [sshOpen, setSSHOpen] = useState(false);
   const seen = useRef(false);
   // Only the latest pair-codes request may land: a reply to one made before the dialog closed or switched computers is dropped.
   const seq = useRef(0);
@@ -71,6 +73,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
   // where a reused one is
   const listed = useStore((s) => s.machines);
   const canAdd = useStore((s) => canAddComputer(s.features));
+  const canSSH = useStore((s) => s.features.includes("machines_ssh"));
   // A new computer is the current assistant's (docs/assistant/managers.md "Clients"): its real id, the default's too,
   // once the roster said which that is; until then (the first moments after a reload) nothing is added, and a hub
   // without a roster gets the request it always got. A roster that failed to read (not a 404, which clears the pick)
@@ -122,6 +125,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
     setBusy(false);
     if (!open) return;
     reset();
+    setSSHOpen(false);
     setAsked(undefined);
     setName("");
     if (again) {
@@ -200,6 +204,7 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
   ) : null;
   // a new link for a computer that never came online (or for the one being confirmed, which is not online)
   const relink = again ?? (confirm && code ? confirm : null);
+  const showSSH = canSSH && !busy && !code && !again && !confirm;
   let body: React.ReactNode;
   let footer: React.ReactNode = (
     <Button tone="quiet" onClick={onClose}>
@@ -207,7 +212,9 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
     </Button>
   );
 
-  if (!code && again) {
+  if (showSSH && sshOpen) {
+    body = null;
+  } else if (!code && again) {
     body = error ? <Failure text={error} onRetry={() => void make({ machine: again.id })} /> : <Busy />;
   } else if (!code && !confirm && offline) {
     // the current assistant is offline: nothing is added to it now
@@ -367,8 +374,27 @@ export function AddComputer({ open, onClose, again, confirm }: { open: boolean; 
   return (
     <Dialog open={open} onClose={onClose} width={480} title={again ? t("machines-addcomputer.title_again", { name: again.name }) : confirm ? t("machines-addcomputer.title_confirm") : t("machines-addcomputer.title")} footer={footer}>
       {body}
+      {showSSH && (
+        <SSHSetup open={sshOpen} onToggle={setSSHOpen} className={sshOpen ? undefined : "mt-4"}
+          test={(host, signal) => api("/machines/ssh/test", { method: "POST", json: { ssh_host: host }, signal })}
+          add={(input, signal) => api("/machines/ssh", { method: "POST", json: input, signal })}
+          errorText={sshSetupError}
+          ownerName={shownManager !== BUILTIN_MANAGER ? roster?.managers.find((m) => m.id === BUILTIN_MANAGER)?.name : undefined}
+          onAdded={() => {
+            onSSHAdded?.();
+            void readinessChanged();
+            onClose();
+          }} />
+      )}
     </Dialog>
   );
+}
+
+function sshSetupError(error: unknown): string {
+  if (error instanceof ApiError && error.isJson && (error.code?.startsWith("ssh_") || error.code === "invalid_ssh_host")) {
+    return error.message;
+  }
+  return errorText(error);
 }
 
 /** How to use the link on that system: one line on Linux and Windows, Persona Link on a Mac. */

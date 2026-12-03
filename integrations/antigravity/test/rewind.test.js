@@ -1071,3 +1071,36 @@ test('assistant conversation supports conversation-only rewind by target_item_id
   assert.deepEqual(page2.items, [])
   void db
 })
+
+test('committed_to_seq stays anchored during projected tail and clears monotonically on graduation vs rewind', async (t) => {
+  const { node, transcript, db, nativeFile, rewind } = await fixture(t, { promptPlan: [{ reply: 'Third answer' }] })
+  const idle = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(idle.committed_to_seq, undefined)
+
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Third' })
+  await until('the projected reply is visible', async () => texts(await node.peer.call('session.items', { session_id: SESSION })).includes('Third answer'))
+  const projected = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(projected.history, idle.history)
+  assert.equal(projected.committed_to_seq, idle.to_seq)
+  assert.ok(projected.to_seq > projected.committed_to_seq)
+
+  const turn = [{ step_index: 4, type: 'USER_INPUT', content: 'Third' }, { step_index: 5, type: 'PLANNER_RESPONSE', content: 'Third answer' }]
+    .map((step) => ({ ...step, status: 'DONE', created_at: later }))
+  appendFileSync(transcript, turn.map((step) => JSON.stringify(step)).join('\n') + '\n')
+  const snapshot = JSON.parse(readFileSync(nativeFile, 'utf8'))
+  snapshot.trajectory.steps.push(
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { source: 'CORTEX_STEP_SOURCE_USER_EXPLICIT' }, userInput: { items: [{ text: 'Third' }] } },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { source: 'MODEL' } },
+  )
+  writeFileSync(nativeFile, JSON.stringify(snapshot))
+  db.exec('UPDATE conversation_summaries SET step_count = 6')
+  await until('graduation rotates history', async () => (await node.peer.call('session.items', { session_id: SESSION })).history !== idle.history)
+  const graduated = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(graduated.committed_to_seq, undefined)
+  assert.ok(graduated.to_seq >= projected.committed_to_seq)
+
+  await rewind({ prompt: 'Third' })
+  const rewound = await node.peer.call('session.items', { session_id: SESSION })
+  assert.equal(rewound.committed_to_seq, undefined)
+  assert.ok(rewound.to_seq < graduated.to_seq)
+})

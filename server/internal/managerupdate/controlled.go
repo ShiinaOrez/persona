@@ -143,7 +143,7 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	targets := func(part string) (backup.Target, error) { return backup.ControlledTarget(part, url) }
 	// The cutover belongs to the candidate process, beyond the request and Hub connection that authorized the
 	// package. Its supervisor can still stop it and claim rollback before it acquires may_commit.
-	ctx, cancel := context.WithTimeout(ctx, controlledStartupWait)
+	ctx, cancel := context.WithTimeout(ctx, controlledStartupWait-upgrade.CutoverStartupReserve)
 	defer cancel()
 	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), targets, archive, nil, nil, nil); err != nil {
 		return false, fmt.Errorf("standalone Manager cutover: %w", err)
@@ -283,6 +283,19 @@ func (c managerCutover) confirmable() error {
 		return errors.Join(c.state.ManagerRecoveryError(), err)
 	}
 	return nil
+}
+
+func (c managerCutover) crossedCommitBoundary() bool {
+	status, err := c.state.Inspect()
+	if err != nil || status.AttemptID() != c.id {
+		return false
+	}
+	switch status.Phase() {
+	case upgrade.MayCommit(), upgrade.CommitUnknown(), upgrade.Committed():
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *managerCutover) resolve() error {

@@ -142,6 +142,9 @@ type runtimeHello struct {
 		// History: sessions.history goes to it (its driver's listHistory), for sessions active in a time window,
 		// inactive ones too (sessions_history.go).
 		History bool `json:"history"`
+		// BinaryUpdate: runtime.binary_update updates the companion's CLI binary path in place so new sessions
+		// spawn on the updated binary immediately while active turns finish on their existing workers (#21106).
+		BinaryUpdate bool `json:"binary_update,omitempty"`
 	} `json:"caps"`
 	// CodexClaims are the Codex app-server instances the runtime serves itself, which the node leaves to it
 	// (codex_instance_claims.go): a runtime on the socket's, never a daemon's.
@@ -200,6 +203,12 @@ type runtimeConn struct {
 	// builtinAgy is true only when RuntimeHost.registerRuntime verified this connection matches the built-in
 	// Antigravity companion instance it spawned (agybridge.go).
 	builtinAgy bool
+	// updateOnly is true when an outdated external agy companion advertising a self-updatable agy package
+	// completed an update-only runtime.hello without registering as the active runtime: it may fetch
+	// updatePackage via runtime.package to converge while events are ignored and other RPCs are refused.
+	updateOnly    bool
+	updatePackage string
+	updateRuntime string
 	// pid is the process at the other end of the runtime socket; 0 when not known (a daemon's link, the Orca bridge,
 	// a system that does not tell). A runtime running the assistant vouches for its descendants' MCP servers
 	// (mcpAssistantOf). hostPIDs optionally records verified sibling desktop host PIDs (runtime.host_pids).
@@ -235,6 +244,40 @@ func (h *runtimeConn) id() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.hello.Runtime
+}
+
+// isUpdateOnly reports whether this connection completed an update-only hello without registering as an active runtime.
+func (h *runtimeConn) isUpdateOnly() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.updateOnly
+}
+
+// packageAccess returns the registered runtime id (if ready) and any update-only package/runtime grant.
+func (h *runtimeConn) packageAccess() (runtimeID, updatePackage, updateRuntime string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Runtime, h.updatePackage, h.updateRuntime
+}
+
+// instance is the runtime's instance identifier from hello ("" before hello or when omitted).
+func (h *runtimeConn) instance() string {
+	if h == nil {
+		return ""
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Instance
+}
+
+// supportsBinaryUpdate reports whether the runtime can switch new workers to an updated CLI binary live.
+func (h *runtimeConn) supportsBinaryUpdate() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hello.Caps.BinaryUpdate
 }
 
 // agent is the agent its sessions run.

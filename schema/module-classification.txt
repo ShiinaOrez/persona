@@ -104,6 +104,7 @@ go server/internal/assistant/inboxoffer core
 go server/internal/assistant/inboxoffer/inboxofferadapt core
 go server/internal/assistant/inboxoffer/inboxoffertest core
 go server/internal/assistant/kblark core
+go server/internal/assistant/kbsent core
 go server/internal/assistant/kernel core
 go server/internal/assistant/kernel/seam core
 go server/internal/assistant/repository core
@@ -358,6 +359,7 @@ apple apple/PersonaNotify core
 apple apple/PersonaShare core
 apple apple/PersonaTests core
 apple apple/PersonaUITests core
+apple apple/PersonaVisionUITests core
 apple apple/PersonaVisionWidgets core
 apple apple/PersonaWatch core
 apple apple/PersonaWatchWidgets core
@@ -424,6 +426,7 @@ gradle :platform:capsule core
 gradle :platform:notify core
 gradle :platform:phonetools core
 gradle :platform:shortcuts core
+gradle :spacepro core
 
 # --- Web (web/src) ----------------------------------------------------------------------------------------------
 web web/src/admin core
@@ -433,11 +436,13 @@ web web/src/core core
 web web/src/features core
 web web/src/features/external-sources core
 web web/src/features/todos core
+web web/src/features/todos/categories core
 web web/src/features/todos/detail core
 web web/src/features/todos/dialogs core
 web web/src/features/todos/list core
 web web/src/features/todos/model core
 web web/src/features/todos/testdata core
+web web/src/features/tasks core
 web web/src/i18n core
 web web/src/i18n/locales core
 web web/src/i18n/locales/en core
@@ -486,5 +491,6 @@ web web/src/views/settings/integrations core
 web web/src/views/spaces core
 web web/src/views/subscriptions core
 web web/src/views/terminal core
+web web/src/views/tasks core
 web web/src/views/todos core
 web web/src/views/workspace-board core

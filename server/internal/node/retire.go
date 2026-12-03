@@ -755,6 +755,9 @@ func (n *Node) resumeWith(id string, opts sendOpts) resumed {
 	}
 	r.launcher, r.execution = n.resumeLauncher(st, id, opts)
 	r.execution.Source = st.ModelSource
+	if filepath.IsAbs(st.ConfigDir) && !n.isAssistantSession(id) {
+		r.execution.ConfigDir = st.ConfigDir
+	}
 	if r.cwd == "" {
 		if p := n.transcriptPath(id); p != "" {
 			if fi, err := os.Stat(p); err == nil {
@@ -790,6 +793,9 @@ func (n *Node) fillResume(id string, asked resumed) resumed {
 	out.launcher = cmp.Or(asked.launcher, r.launcher)
 	if out.launcher == r.launcher && asked.execution.Model == "" && asked.execution.Fingerprint == "" {
 		out.execution.Model, out.execution.Fingerprint = r.execution.Model, r.execution.Fingerprint
+	}
+	if out.launcher == r.launcher {
+		out.execution.ConfigDir = r.execution.ConfigDir
 	}
 	out.cwd = cmp.Or(asked.cwd, r.cwd)
 	out.mode = cmp.Or(asked.mode, r.mode)
@@ -951,14 +957,14 @@ func (n *Node) resumeCodex(ctx context.Context, launch host.Launcher, id string,
 		return n.startTabFailed(ctx, launch, created, ws, id, err)
 	}
 	shells := n.startPaneShells(ctx, launch, created)
-	done, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(shellQuote(n.bin)+" codex-start "+shellQuote(file), shellQuote, shells...), shells...) // typedstart.go
+	typed, err := n.runAgentCommand(ctx, launch, created, ws, "", n.agentStartCommand(shellQuote(n.bin)+" codex-start "+shellQuote(file), shellQuote, shells...), shells...) // typedstart.go
 	if err != nil {
 		if adoptedPane(ctx) != nil && prompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
 			return unconfirmedStart(err) // a switch's message may be in it (engine_switch.go)
 		}
 		return err // the tab is closed: no pane to bind
 	}
-	defer done()
+	defer typed.done()
 	n.bindPane(pane, id) // the pane runs this thread (kept in its state): no guessing another rollout for it
 	if src, ok := n.codexSource(id); ok && src.home != "" && n.codices != nil {
 		n.codices.mu.Lock()

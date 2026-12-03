@@ -17,6 +17,10 @@
   "answer_not_now": "先不",
   "answer_ok": "好，按你说的做",
   "transient_retrying": "模型服务暂时出错，自动重试",
+  "rate_limit_retrying": "请求过于频繁，正在自动重试。",
+  "rate_limit_stopped": "请求过于频繁，已停止自动重试。",
+  "rate_limit_switch_launcher": "因请求受限而停止。切换启动器后可继续。",
+  "rate_limit_recovery": "请选择可用的启动器。如果当前默认的编程启动器不同且可用，也可以选择它。",
   "upstream_unavailable_retrying": "上游模型服务暂不可用（仍在重试）：{error}",
   "upstream_unavailable_stopped": "上游模型服务暂不可用（已停下）：{error}",
   "runtime_step_desync_retrying": "Agent 运行时取消了自己的工具步骤，自动续一次",
@@ -59,5 +63,7 @@
   "relay_why_not_in_session": "\n（这个链接不是它自己的命令打印出来的，Persona 不替你授权）",
   "relay_why_failed": "\n（Persona 试着替你授权，没有成功）",
   "relay_why_done": "\n（Persona 已经替你授权了，但没能告诉它：点「已授权，继续」）",
-  "conversation_invalid": "此会话已失效：压缩上下文属于另一个账号。请换新会话接着做。"
+  "conversation_invalid": "此会话已失效：压缩上下文属于另一个账号。请换新会话接着做。",
+  "conversation_reply": "对话里在等你回复",
+  "conversation_reply_question": "对话里在等你回复：\n{question}"
 }

@@ -88,6 +88,30 @@ func checkAssistantViewJSON(view json.RawMessage) error {
 	return nil
 }
 
+type assistantViewSnapshotWindowKey struct{}
+
+type assistantViewSnapshotWindow struct {
+	at     time.Time
+	before bool
+}
+
+// WithAssistantViewSnapshotWindow gives feed snapshot reads an exclusive lower or inclusive upper creation bound.
+// Explicit card and item lookups remain separate from the feed window.
+func WithAssistantViewSnapshotWindow(ctx context.Context, at time.Time, before bool) context.Context {
+	return context.WithValue(ctx, assistantViewSnapshotWindowKey{}, assistantViewSnapshotWindow{at: at, before: before})
+}
+
+func assistantViewSnapshotFilter(ctx context.Context, column, conversation string) (string, []any) {
+	if window, ok := ctx.Value(assistantViewSnapshotWindowKey{}).(assistantViewSnapshotWindow); ok {
+		condition := " AND " + column + " > $2"
+		if window.before {
+			condition = " AND " + column + " <= $2"
+		}
+		return condition, []any{conversation, window.at}
+	}
+	return "", []any{conversation}
+}
+
 const assistantViewColumns = `id, conversation, machine_id, view, version, created_at, updated_at`
 
 func scanAssistantView(row pgx.Row) (*AssistantViewRow, error) {
@@ -108,7 +132,8 @@ func (d *DB) AssistantView(ctx context.Context, conversation, id string) (*Assis
 }
 
 func (d *DB) AssistantViews(ctx context.Context, conversation string) ([]AssistantViewRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+assistantViewColumns+` FROM assistant_views WHERE conversation = $1 ORDER BY created_at, id`, conversation)
+	filter, args := assistantViewSnapshotFilter(ctx, "created_at", conversation)
+	rows, err := d.pool.Query(ctx, `SELECT `+assistantViewColumns+` FROM assistant_views WHERE conversation = $1`+filter+` ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +166,8 @@ type AssistantViewKeyed struct {
 
 // AssistantViewKeys lists the conversation's cards without reading view, so Postgres never detoasts their contents.
 func (d *DB) AssistantViewKeys(ctx context.Context, conversation string) ([]AssistantViewKey, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, version, xmin FROM assistant_views WHERE conversation = $1`, conversation)
+	filter, args := assistantViewSnapshotFilter(ctx, "created_at", conversation)
+	rows, err := d.pool.Query(ctx, `SELECT id, version, xmin FROM assistant_views WHERE conversation = $1`+filter, args...)
 	if err != nil {
 		return nil, err
 	}

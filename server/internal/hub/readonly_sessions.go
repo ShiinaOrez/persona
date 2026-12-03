@@ -178,7 +178,17 @@ func writeReadOnlyError(w http.ResponseWriter, status int, code, message, scope 
 }
 
 func (h *Hub) readOnlySessionsAllowed() bool {
+	h.readOnlyMu.RLock()
+	defer h.readOnlyMu.RUnlock()
 	return h.cfg != nil && h.cfg.Security.AllowReadOnlySessions
+}
+
+func (h *Hub) setAllowReadOnlySessions(allow bool) {
+	h.readOnlyMu.Lock()
+	defer h.readOnlyMu.Unlock()
+	if h.cfg != nil {
+		h.cfg.Security.AllowReadOnlySessions = allow
+	}
 }
 
 // readOnlyPrincipalAllowed reports whether a roleReadOnly credential of the given kind may currently

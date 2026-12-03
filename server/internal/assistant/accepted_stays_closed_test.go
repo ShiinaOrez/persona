@@ -120,7 +120,12 @@ func closedUnchanged(t *testing.T, s *Service, was Todo) {
 // doneAndReviewed is a plan-started supervised task whose agent finished, told as waiting for review.
 func doneAndReviewed(t *testing.T) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	s, f, todo := newSupervisedService(t)
+	return doneAndReviewedWithOpts(t, Options{})
+}
+
+func doneAndReviewedWithOpts(t *testing.T, opts Options) (*Service, *fakeHub, Todo) {
+	t.Helper()
+	s, f, todo := newSupervisedServiceWithOpts(t, nil, opts)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "Fixed it: PR https://github.com/o/r/pull/77 is merged", 0)
 	waitFor(t, "the review message", func() bool { return supervisionOf(s, f, todo.ID).notices == 1 })

@@ -323,9 +323,7 @@ func (s *Service) finishScheduledTodo(ctx context.Context, task Task, run Schedu
 	if evicted {
 		// The watcher still owns the original identity even after unrelated runs evicted its row.
 		sc.runs = append(sc.runs, run)
-		if len(sc.runs) > maxRuns {
-			sc.runs = slices.Clone(sc.runs[len(sc.runs)-maxRuns:])
-		}
+		sc.runs = trimRuns(sc.runs, sc.tasks)
 		j = len(sc.runs) - 1
 	}
 	cur := sc.tasks[i]

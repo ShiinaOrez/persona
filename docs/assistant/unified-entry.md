@@ -1188,11 +1188,12 @@ permissions and questions go to its supervising conversation (the main conversat
   conversation's own internal cards use an independent background reviewer; if none is registered, the manager starts
   that reviewer through the existing audited conversation lifecycle. Failure to obtain a reviewer closes the request
   unanswered. This does not grant a new task supervisor or authorize the source to answer its own card.
-  A supervising conversation's (main, background supervisor, leader) tool permission raised in a turn the owner started
-  is the owner's at once: shown with Allow/Deny and pushed, never routed to a reviewer
-  (`ownerStartedSupervisorPermission`, #18719). In a background round it goes to the reviewer with the standalone hold
-  below. When the hold expires, the unresolved card becomes answerable in the app. Only another conversation can
-  hold the asker's card (`askLadder`).
+  A supervising conversation's (main, background supervisor, leader) ordinary tool permission raised in a turn the owner
+  started is the owner's at once in the app: shown with Allow/Deny (`delegating` false) and never routed to a reviewer,
+  without pushing the owner's phone (`ownerStartedSupervisorPermission`, #18719, #20947); six-class permissions keep
+  their classified push. In a background round it goes to the reviewer with the standalone hold below. When the hold
+  expires, the unresolved card becomes answerable in the app. Only another conversation can hold the asker's card
+  (`askLadder`).
   An extension source label is not maintenance authority: routing and execution use the same explicit operation
   predicate. Unknown operations retain their owner gate. Before Assistant setup, manual node questions keep their
   existing interaction; manager-owned internal questions never use that fallback.
@@ -1215,8 +1216,9 @@ permissions and questions go to its supervising conversation (the main conversat
   the request unanswered. A title or runtime-supplied origin never grants this authority. Their non-owner permissions remain with
   the task supervisor or main conversation until answered, explicitly handed to the owner, or expired. The designated reviewer can use
   `interaction_answer`, attributed to the assistant, including after route restoration. Missing reviewers or durable
-  delivery close the request unanswered. The owner's user/channel side conversations retain immediate Allow/Deny
-  (#17771); secrets, private turns and the six owner decision classes keep their existing boundaries.
+  delivery close the request unanswered. The owner's user/channel side conversations retain immediate in-app Allow/Deny
+  (and direct channel cards where applicable) without a phone push for ordinary tool permissions (#17771, #20947);
+  secrets, private turns and the six owner decision classes keep their existing boundaries.
 - **Explicit handoff without a supervised to-do** (#20059) lets the current reviewer use
   `ask_escalate {interaction_id, reason, recommend}` for one pending card. The original card goes to Needs you with
   its decision context and the same push grading as task escalation. Releasing the route retires its wake. A resumable
@@ -1386,7 +1388,10 @@ to me" (`agent_cards_to_owner` in `GET/PUT /api/v1/assistant`, settings key `ass
 settable with the assistant's settings tool) is off by default. Off keeps the routes above. On, a question, tool
 permission, plan or parsed terminal dialog raised by an ordinary Agent takes no supervisor route: `askLadder`
 returns no ladder, `handNonOwnerCard` declines and, with `agents.delegate` on, `delegable` declines a question too, so
-the card is announced to the owner at once (apps, push and channels, as any card) and is never shown as `delegating`. Code: `server/internal/assistant/ask_owner.go`.
+the card is announced to the owner at once (apps, push and channels, as any card) and is never shown as `delegating`.
+Non-six-class cards pushed under this opt-in switch are recorded in the card ledger as `agent_cards_to_owner` (category
+7, owner-subscribed), while genuine six-class cards keep their six-class sources. Code:
+`server/internal/assistant/ask_owner.go`.
 
 - **Ordinary Agents only**: the main conversation, the leads, the background supervisor and every other assistant
   conversation (scheduled and hub-opened ones included) keep their independent reviewer (#18619, #18719), and so do

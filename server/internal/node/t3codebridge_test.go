@@ -47,6 +47,13 @@ type fakeT3Code struct {
 	listCalls int                         // t3_thread_list calls: one a refresh
 	startID   string                      // the thread `t3 thread start` makes ("thr-new" when "")
 
+	// Models (t3codebridge_models.go): what orchestrator_capabilities lists, and the provider and model each start ran
+	// with. As T3 Code does, a start that passes none in a project with no default model is refused.
+	providers   []map[string]any // t3codeFakeProviders when nil
+	defaults    map[string]any   // project id -> its defaultModelSelection (proj-2's codex/gpt-5-mini when nil)
+	startModels []string         // "<project> <instance>/<model>" of each `t3 thread start` and t3_thread_launch
+	noCaps      bool             // orchestrator_capabilities is an unknown tool (an older server)
+
 	// Pictures (t3codebridge_pictures.go): the sign-in for MCP clients, the uploads and the tools that send them.
 	clients    map[string]string    // client id -> its name (POST /oauth/mcp/register)
 	pairings   []string             // labels of the pairing codes `t3 auth pairing create` made
@@ -70,6 +77,107 @@ type t3codeFakeUpload struct {
 	size       int
 	data       []byte
 	posted     bool
+}
+
+// t3codeFakeProviders are the provider instances a fake T3 Code lists unless a test gives its own: Codex, Claude (one
+// of its models left out of the short list), a second Claude instance of its own name, and a disabled Antigravity.
+func t3codeFakeProviders() []map[string]any {
+	models := func(ids ...string) []map[string]any {
+		out := []map[string]any{}
+		for _, id := range ids {
+			out = append(out, map[string]any{"id": id})
+		}
+		return out
+	}
+	return []map[string]any{
+		{"providerInstanceId": "codex", "driverKind": "codex", "displayName": "Codex", "models": models("gpt-5", "gpt-5-mini"), "constraints": []string{}},
+		{"providerInstanceId": "claudeAgent", "driverKind": "claudeAgent", "displayName": "Claude",
+			"models": models("claude-sonnet", "claude-opus"), "omittedModels": 1, "constraints": []string{}},
+		{"providerInstanceId": "claude-relay", "driverKind": "claudeAgent", "displayName": "Claude · Relay", "models": models("claude-opus"),
+			"constraints": []string{}},
+		{"providerInstanceId": "antigravity", "driverKind": "antigravity", "displayName": "Antigravity", "models": models("gemini-pro"),
+			"constraints": []string{"Provider instance is disabled."}},
+	}
+}
+
+// t3codeFakeOmitted are the models orchestrator_capabilities leaves out of its short list, found by search.
+var t3codeFakeOmitted = map[string][]string{"claudeAgent": {"claude-haiku"}}
+
+// capabilities answers orchestrator_capabilities: the short list, or with search the models matching it.
+func (f *fakeT3Code) capabilities(w http.ResponseWriter, id json.RawMessage, args map[string]any) {
+	f.mu.Lock()
+	providers, noCaps := f.providers, f.noCaps
+	f.mu.Unlock()
+	if noCaps {
+		writeT3Failure(w, id, "invalid_request", "unknown tool")
+		return
+	}
+	if providers == nil {
+		providers = t3codeFakeProviders()
+	}
+	if search, _ := args["search"].(string); search != "" {
+		var out []map[string]any
+		for _, p := range providers {
+			q := maps.Clone(p)
+			var found []map[string]any
+			ids := append([]string{}, t3codeFakeOmitted[fmt.Sprint(p["providerInstanceId"])]...)
+			for _, m := range p["models"].([]map[string]any) {
+				ids = append(ids, fmt.Sprint(m["id"]))
+			}
+			for _, mid := range ids {
+				if strings.Contains(mid, search) {
+					found = append(found, map[string]any{"id": mid})
+				}
+			}
+			q["models"], q["omittedModels"] = found, 0
+			out = append(out, q)
+		}
+		providers = out
+	}
+	writeT3Tool(w, id, map[string]any{"parentThreadId": nil, "runtimeMode": "approval-required", "interactionMode": "default",
+		"providers": providers})
+}
+
+// defaultOf is project's defaultModelSelection (nil: none). f.mu held.
+func (f *fakeT3Code) defaultOf(project string) any {
+	if f.defaults == nil {
+		if project == "proj-2" {
+			return map[string]any{"instanceId": "codex", "model": "gpt-5-mini"}
+		}
+		return nil
+	}
+	return f.defaults[project]
+}
+
+// startModel is the provider and model a start in project runs with, as T3 Code's t3_thread_launch resolves them: the
+// ones passed, else the project's default; an error with T3 Code's words when neither is there or the provider does
+// not offer the model. f.mu held.
+func (f *fakeT3Code) startModel(project, instance, model string) (string, error) {
+	if instance == "" {
+		def, _ := f.defaultOf(project).(map[string]any)
+		if def == nil {
+			return "", errors.New("Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.")
+		}
+		instance, model = fmt.Sprint(def["instanceId"]), fmt.Sprint(def["model"])
+	}
+	providers := f.providers
+	if providers == nil {
+		providers = t3codeFakeProviders()
+	}
+	for _, p := range providers {
+		if p["providerInstanceId"] != instance {
+			continue
+		}
+		ids := append([]string{}, t3codeFakeOmitted[instance]...)
+		for _, m := range p["models"].([]map[string]any) {
+			ids = append(ids, fmt.Sprint(m["id"]))
+		}
+		if !slices.Contains(ids, model) {
+			return "", fmt.Errorf("Model %s is not advertised by provider %s.", model, instance)
+		}
+	}
+	f.startModels = append(f.startModels, project+" "+instance+"/"+model)
+	return instance + "/" + model, nil
 }
 
 // t3codeFakeThreads are the threads a fake T3 Code lists unless a test gives its own.
@@ -149,10 +257,15 @@ func (f *fakeT3Code) serve(w http.ResponseWriter, r *http.Request) {
 	args := msg.Params.Arguments
 	switch msg.Params.Name {
 	case "t3_project_list":
-		writeT3Tool(w, msg.ID, map[string]any{"projects": []map[string]any{
-			{"id": "proj-1", "title": "Demo App", "workspaceRoot": "/code/demo"},
-			{"id": "proj-2", "title": "Demo App Docs", "workspaceRoot": "/code/demo/docs"},
-		}, "nextCursor": nil})
+		f.mu.Lock()
+		projects := []map[string]any{
+			{"id": "proj-1", "title": "Demo App", "workspaceRoot": "/code/demo", "defaultModelSelection": f.defaultOf("proj-1")},
+			{"id": "proj-2", "title": "Demo App Docs", "workspaceRoot": "/code/demo/docs", "defaultModelSelection": f.defaultOf("proj-2")},
+		}
+		f.mu.Unlock()
+		writeT3Tool(w, msg.ID, map[string]any{"projects": projects, "nextCursor": nil})
+	case "orchestrator_capabilities":
+		f.capabilities(w, msg.ID, args)
 	case "t3_thread_list":
 		f.mu.Lock()
 		threads := f.threads
@@ -314,6 +427,15 @@ func (f *fakeT3Code) pictureTool(w http.ResponseWriter, id json.RawMessage, tool
 			writeT3Failure(w, id, "invalid_request", "not launched")
 			return
 		}
+		sel, _ := args["modelSelection"].(map[string]any)
+		instance, model := "", ""
+		if sel != nil {
+			instance, model = fmt.Sprint(sel["instanceId"]), fmt.Sprint(sel["model"])
+		}
+		if _, err := f.startModel(fmt.Sprint(args["projectId"]), instance, model); err != nil {
+			writeT3Failure(w, id, "invalid_request", err.Error())
+			return
+		}
 		msg, _ := args["message"].(string)
 		f.launched = append(f.launched, strings.Join(append([]string{fmt.Sprint(args["projectId"]), fmt.Sprint(args["title"]), msg}, pics...), " "))
 		writeT3Tool(w, id, map[string]any{"threadId": t3codeFakeLaunched, "projectId": args["projectId"], "runId": "run-10", "status": "starting",
@@ -455,8 +577,20 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 		f.sends = append(f.sends, args[3]+" "+stdin)
 		return json.Marshal(map[string]any{"threadId": args[3], "delivery": "queued"})
 	case strings.HasPrefix(joined, "thread start --json "):
-		f.starts = append(f.starts, args[3]+" "+stdin)
-		return json.Marshal(map[string]any{"threadId": cmp.Or(f.startID, "thr-new"), "projectId": args[3], "runId": "run-9"})
+		// t3 thread start --json [--provider <instance> --model <model>] <project> -
+		rest, flags := args[3:], map[string]string{}
+		for len(rest) > 2 && strings.HasPrefix(rest[0], "--") {
+			flags[rest[0]], rest = rest[1], rest[2:]
+		}
+		if len(rest) != 2 || rest[1] != "-" || (flags["--provider"] == "") != (flags["--model"] == "") || len(flags) > 2 {
+			return nil, errors.New("t3 thread: unexpected arguments " + joined)
+		}
+		project := rest[0]
+		if _, err := f.startModel(project, flags["--provider"], flags["--model"]); err != nil {
+			return nil, errors.New("t3 thread: " + err.Error())
+		}
+		f.starts = append(f.starts, project+" "+stdin)
+		return json.Marshal(map[string]any{"threadId": cmp.Or(f.startID, "thr-new"), "projectId": project, "runId": "run-9"})
 	}
 	return nil, errors.New("t3: unexpected command " + joined)
 }

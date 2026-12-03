@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -34,13 +35,16 @@ type ExtensionSkill struct {
 	Digest    string            `json:"digest"`
 	Files     map[string][]byte `json:"files,omitempty"` // relative path → content
 	Programs  []string          `json:"programs,omitempty"`
+	// Granted: the skill takes the place of the built-in skill of its name (skill_grants.go).
+	Granted bool `json:"granted,omitempty"`
 	// programFiles reads a program skill's files when the machine needs them (extension_skill_programs.go); nil for
 	// every other skill, whose Files are read with it.
 	programFiles func() map[string][]byte
 }
 
 // extensionSkills are the skills of every plugin switched on, read from their packages, then those their programs
-// wrote in their data directories (dataSkillsOf). A name taken already (by another extension's skill) is left out.
+// wrote in their data directories (dataSkillsOf). A name taken already (by another extension's skill) is left out, and
+// so is a built-in's name the host grants, unless this is the skill granted it (skill_grants.go: then Granted).
 // A skill with programs is listed for platform, the assistant's computer's ("" when unknown): with that platform's
 // builds, without its files (programFiles reads them), and not at all when one of its programs has no build for it
 // (extension_skill_programs.go).
@@ -50,6 +54,7 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 		return out
 	}
 	taken := map[string]string{}
+	readable := ps.marketsReadable()
 	add := func(s ExtensionSkill) {
 		if by, ok := taken[s.Name]; ok {
 			ps.logf("plugin %s: skill %s: not sent, %s has one with that name", s.Extension, s.Name, by)
@@ -72,6 +77,13 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 		for _, a := range p.Manifest.AssistantParts() { // with the declarative skills (contributes.skills)
 			for _, dir := range a.Skills {
 				root := filepath.Join(p.Dir, filepath.FromSlash(dir))
+				reserved, granted := ps.assistantGrant(p, withPrograms[dir], filepath.Base(root), readable)
+				if reserved && !granted {
+					ps.reservedSkillLog(p.Record.ID, filepath.Base(root), "the assistant")
+					continue
+				} else if granted {
+					ps.reservedSkillSent(p.Record.ID, filepath.Base(root), "the assistant")
+				}
 				if s, ok := withPrograms[dir]; ok {
 					// The 8 MB are counted as this platform's computer gets the skill: its own builds only.
 					// A skill not sent does not count against the others.
@@ -86,7 +98,7 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 					default:
 						ps.dataLogged.Delete(key)
 						total += b.size
-						add(ExtensionSkill{Name: filepath.Base(root), Extension: p.Record.ID, Digest: b.digest,
+						add(ExtensionSkill{Name: filepath.Base(root), Extension: p.Record.ID, Digest: b.digest, Granted: granted,
 							Programs: slices.Sorted(maps.Keys(s.Programs)), programFiles: ps.programFilesLoader(p, s, platform, b.digest)})
 					}
 					continue
@@ -122,6 +134,10 @@ func (ps *extensions) extensionSkills(platform string) []ExtensionSkill {
 		}
 		skills, _ := ps.dataSkillsOf(p)
 		for _, s := range skills {
+			if _, _, _, reserved := assistantskills.SkillGrant(s.Name); reserved {
+				ps.reservedSkillLog(p.Record.ID, s.Name, "the assistant") // a data skill never takes a built-in's place
+				continue
+			}
 			add(s)
 		}
 	}

@@ -244,6 +244,32 @@ with a **Source Relationships** row whose press answers `open_url` `persona://so
 extension with filters, a sheet for the picked source). Only these pages may answer it, and a device that may only look may
 press it too, as it changes nothing. The frozen Mac app sends no `context.graph`.
 
+Connector and relationship responses can include `sync_health`. Each record describes one synchronization stage for
+an entire source or one opaque account or binding. It includes the outcome, redacted reason, and latest attempt and
+success times when known. An Inbox enumeration failure has its own record, so a failed inventory cannot be mistaken
+for a successful empty inventory. Inbox triage continues to use its existing backlog state and read-error notices.
+
+Mail stores its observations in Manager Postgres settings under `source_sync_health.v1.mail`. Subscriptions and Lark user
+sync use their own persisted run and binding state. For frequent sources, a blocking failure is sustained after
+three consecutive failures and at least the longer of ten minutes or two poll intervals. A daily source can record
+an outage from its first failed scheduled run. Confirmed credential rejection requires reconnection immediately.
+A complete read clears the active failure and leaves notification cooldown timestamps available for future incidents.
+A disabled feed is excluded from active outages and a failed body read is an informational degradation.
+
+The main Assistant conversation reads active sustained outages on each turn. Daily briefings include outages that have
+lasted an hour and sources that need reconnection. The fixed facts appear beside the brief in the existing chat notice
+format, and the model-failure fallback uses the same section. The copy contains only a localized source category and
+the repair entry in Settings.
+
+An outage can issue one P1 after an hour. An enabled Inbox entry that is blocked can issue one P0 after 24 hours of
+blockage or immediately on confirmed credential rejection. A daily source's outage starts at the first failed scheduled
+read, with a failed early manual read counting from its next slot. The notification policy is independent of the briefing
+schedule. Each effective level has a 12-hour cooldown across incidents. The manager commits each receipt with its outbox
+item and checks the live outage again before handing the push to the hub.
+
+When a mail archive page fails, the archive commits any healthy batches and their safe cursor before returning the
+failure. The unread folder or gap remains eligible on the next scheduled read.
+
 | Page (`state.p`) | What it shows |
 | --- | --- |
 | list (none) | Needs attention (built-in sources that can't read: signed out, a failed read, an account that failed; `failing` and `needs_recipe` subscriptions), Read by Persona (the built-in sources: where their things go, how often, when they were read), Subscriptions, Turned off, Recommended, This device's Shortcuts source, and a row to More to Subscribe. `{"ext": id}` or `{"c": id}` narrows it to one extension or connector, with its sources to subscribe to listed on it (an extension's or connector's Subscriptions row) |

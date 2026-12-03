@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { BrowserWindow, Menu, app, dialog, nativeTheme, protocol, screen, shell, powerMonitor, Notification } from "electron";
+import { BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
 import { parseDeepLink, parseHubAddress, inHub, allowHubPermission } from "./urls.js";
 import { AdminWindow, keepNavigation, openNewWindowLink } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
@@ -30,6 +30,11 @@ import { installAutoUpdate } from "./updater.js";
 import { HubWindowLifecycle, installHubBadgeReset } from "./hub-window-lifecycle.js";
 import { desktopPresence } from "./presence.js";
 import { NotchIsland, installIslandProtocol } from "./island.js";
+import { DesktopLiveState, liveMenu } from "./live.js";
+import { DesktopRinger } from "./ring.js";
+import { grantDisplay, pickScreen, screenSound } from "./display-capture.js";
+import type { LiveLabels } from "./live.js";
+import type { DesktopLive, DesktopLiveAction } from "../../spec/desktop-bridge.js";
 import { ISLAND_SCHEME } from "./island-page.js";
 
 installSmokeCapture();
@@ -52,6 +57,48 @@ let screenLocked = false;
 let presenceTimer: ReturnType<typeof setInterval> | undefined;
 const hubWindow = new HubWindowLifecycle<BrowserWindow | undefined>();
 const store = () => JSONStore.inUserData(app.getPath("userData"));
+
+// Calls and meetings (live.ts, #21379): what the page keeps live, which the tray offers to act on; the system is kept
+// from suspending the app while one is, and Quit asks first. The tray's words come with the strings, once loaded.
+let liveLabels: LiveLabels | undefined;
+let drawLive: (live: DesktopLive) => void = () => {};
+const live = new DesktopLiveState(powerSaveBlocker, next => {
+  drawLive(next);
+  island.setLive(next);
+});
+let quitConfirmed = false;
+let quitWords: { call: string; recording: string; detail: string; quit: string; cancel: string } | undefined;
+
+/** The tray's choice goes to the page; Call Persona and Start Meeting bring the window forward too. */
+function liveAction(action: DesktopLiveAction): void {
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) return;
+  if (action === "call" || action === "start-meeting") {
+    window.show();
+    window.focus();
+  }
+  window.webContents.send("desktop:live-action", action);
+}
+
+/** Whether the app may quit now: always, unless a call or a recording is live, when the person is asked first and Quit
+ *  is remembered (so the quit that follows does not ask again). */
+function mayQuit(): boolean {
+  if (quitConfirmed || !live.busy()) return true;
+  const now = live.get();
+  const words = quitWords ?? { call: "A call is on. Quit Persona anyway?", recording: "A meeting is being recorded. Quit Persona anyway?", detail: "Quitting ends it.", quit: "Quit", cancel: "Cancel" };
+  const choice = dialog.showMessageBoxSync({ type: "warning", message: now.call ? words.call : words.recording, detail: words.detail, buttons: [words.quit, words.cancel], defaultId: 1, cancelId: 1 });
+  quitConfirmed = choice === 0;
+  return quitConfirmed;
+}
+
+// First of the before-quit listeners: while a call or a recording is live, Quit asks first (Cmd+Q, the tray, the Dock;
+// Restart to update asks before it closes anything: updater.ts). Kept on: the others see defaultPrevented and leave
+// everything as it was.
+app.prependListener("before-quit", event => {
+  if (mayQuit()) return;
+  event.preventDefault();
+  quitting = false;
+});
 function windowBackground(surface: "hub" | "setup" = "hub"): string {
   if (surface === "setup") {
     // Match --page in setup.css until the local renderer paints.
@@ -101,12 +148,25 @@ async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promis
   await ses.closeAllConnections();
 }
 // The island at the MacBook notch (#7669): off until the person turns it on; a clicked row opens as a notification does.
+// Its calls and meetings (#21418): Answer and Decline go to the window's ringer as the notification's buttons do, a
+// live row's words bring the window forward, and the rest go to the page as the tray's choices do.
+let currentRinger: DesktopRinger | undefined;
 const island = new NotchIsland(route => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show();
     mainWindow.focus();
     openRoute(mainWindow, route);
   } else void showMain();
+}, (action, ringId) => {
+  if (action === "answer" || action === "decline") {
+    if (ringId) currentRinger?.act(ringId, action);
+    return;
+  }
+  if (action === "open") {
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    return;
+  }
+  liveAction(action);
 });
 
 function navigateFromDeepLink(raw: string): void {
@@ -147,6 +207,20 @@ function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => voi
   });
   contents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
     allowHubPermission(hub, permission, details.isMainFrame, details.requestingUrl));
+  // Sharing the screen (display-capture.ts, #21411): the hub's own top document, inside a click, gets the primary
+  // screen (with the system's sound on Windows); macOS 15+ asks with the system's picker instead.
+  contents.session.setDisplayMediaRequestHandler((request, callback) => {
+    const top = request.frame !== null && request.frame.parent === null;
+    if (!grantDisplay({ topFrame: top, origin: request.securityOrigin, userGesture: request.userGesture }, hub)) {
+      callback({});
+      return;
+    }
+    desktopCapturer.getSources({ types: ["screen"] }).then(sources => {
+      const source = pickScreen(sources, String(screen.getPrimaryDisplay().id));
+      if (!source) callback({});
+      else callback(screenSound(process.platform) && request.audioRequested ? { video: source, audio: "loopback" } : { video: source });
+    }, () => callback({}));
+  }, { useSystemPicker: true });
 }
 
 /** Hub Admin's window (#16992): the Assistant window's hub session (its sign-in cookies, TLS pin and permission
@@ -307,6 +381,29 @@ async function showMain(): Promise<BrowserWindow | undefined> {
   const admin = new AdminWindow(() => createAdminWindow(owner));
   secureHubWindow(current, url => { admin.open(url); });
   closeToTray(current, () => quitting);
+  // A call ringing in this window's page (ring.ts, #21403): its notification's Answer and Decline, the Dock bouncing
+  // (the taskbar flashing elsewhere), and the window shown in front without taking the keyboard.
+  const ringer = new DesktopRinger({
+    notify: (n, on) => {
+      const note = new Notification({ title: n.title, body: n.body, actions: n.buttons.map(text => ({ type: "button" as const, text })), timeoutType: "never", urgency: "critical" });
+      note.on("action", (details, index) => on.action(typeof details?.actionIndex === "number" ? details.actionIndex : index));
+      note.on("click", on.click);
+      note.show();
+      return { close: () => note.close() };
+    },
+    attention: () => {
+      if (process.platform === "darwin" && app.dock) {
+        const id = app.dock.bounce("critical");
+        return () => app.dock?.cancelBounce(id);
+      }
+      if (!current.isDestroyed()) current.flashFrame(true);
+      return () => { if (!current.isDestroyed()) current.flashFrame(false); };
+    },
+    showInactive: () => { if (!current.isDestroyed()) current.showInactive(); },
+    focus: () => { if (!current.isDestroyed()) { current.show(); current.focus(); } },
+    send: (id, action) => { if (!current.isDestroyed()) current.webContents.send("desktop:ring-action", id, action); },
+  }, rings => island.setRings(rings));
+  currentRinger = ringer;
   const removeIPC = installDesktopIPC(current, {
     // The partition is immutable, so derive authorization from this window's actual origin, never a later global hub.
     hub: () => {
@@ -333,6 +430,8 @@ async function showMain(): Promise<BrowserWindow | undefined> {
       routes.open(route);
     }),
     windowChrome: readWindowChrome,
+    live: { set: value => live.set(value), clear: () => live.clear() },
+    ring: { ring: value => ringer.ring(value), stop: id => ringer.stop(id), stopAll: () => ringer.stopAll() },
     setSurfaceStyle: style => {
       surfaceStyle = style;
       applySurfaceStyle(current, style);
@@ -620,6 +719,20 @@ else {
     powerMonitor.on("resume", publishPresence);
     presenceTimer = setInterval(publishPresence, 30_000);
     const strings = await loadStrings(join(import.meta.dirname, "locales"), desktopLocale(app.getLocale()));
+    liveLabels = {
+      call: strings.tray_call ?? "Call Persona", startMeeting: strings.tray_start_meeting ?? "Start Meeting",
+      onCall: strings.tray_on_call ?? "On a call with {name}", mute: strings.tray_mute ?? "Mute", unmute: strings.tray_unmute ?? "Unmute",
+      hangUp: strings.tray_hang_up ?? "Hang Up", recording: strings.tray_recording ?? "Recording “{name}”", stopRecording: strings.tray_stop_recording ?? "Stop Recording",
+    };
+    island.setLiveWords({
+      mute: liveLabels.mute, unmute: liveLabels.unmute, hangUp: liveLabels.hangUp, stop: strings.island_stop ?? "Stop",
+      pause: strings.island_pause ?? "Pause", resume: strings.island_resume ?? "Resume",
+      recording: strings.island_recording ?? "Recording", paused: strings.island_paused ?? "Paused",
+    });
+    quitWords = {
+      call: strings.quit_live_call ?? "A call is on. Quit Persona anyway?", recording: strings.quit_live_recording ?? "A meeting is being recorded. Quit Persona anyway?",
+      detail: strings.quit_live_detail ?? "Quitting ends it.", quit: strings.quit_live_quit ?? "Quit", cancel: strings.quit_live_cancel ?? "Cancel",
+    };
     const applicationMenu = appMenuTemplate(process.platform, app.name, strings);
     if (applicationMenu) {
       Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu));
@@ -631,6 +744,7 @@ else {
     const updates = installAutoUpdate({
       changed: state => { updateItems = updateMenu(state, strings); tray?.setUpdate(updateItems); },
       prepareQuit: () => { quitting = true; },
+      mayQuit,
     });
     const saved = await store().read<{ hub?: string; island?: boolean; pins?: Record<string, string> }>();
     if (saved?.pins && typeof saved.pins === "object" && !Array.isArray(saved.pins)) {
@@ -657,15 +771,22 @@ else {
     }, () => { quitting = true; app.quit(); }, action => {
       if (action === "restart") updates?.restart();
       else updates?.check();
-    });
+    }, liveAction);
     tray.setUpdate(updateItems);
+    const shownTray = tray;
+    drawLive = next => shownTray.setLive(liveLabels ? liveMenu(next, liveLabels) : []);
+    drawLive(live.get());
   }).catch(error => {
     if (quitting) return;
     dialog.showErrorBox("Persona could not start", error instanceof Error ? error.message : String(error));
     app.quit();
   });
 }
-app.on("before-quit", () => { quitting = true; if (presenceTimer) clearInterval(presenceTimer); });
+app.on("before-quit", event => {
+  if (event.defaultPrevented) return; // kept on (a call or a recording is live, above)
+  quitting = true;
+  if (presenceTimer) clearInterval(presenceTimer);
+});
 app.on("window-all-closed", () => {
   // Closing to the tray deliberately keeps the app alive; an explicit Quit exits on every platform.
 });

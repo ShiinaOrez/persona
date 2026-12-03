@@ -3,12 +3,14 @@ import { t } from "../../i18n";
 import { archiveSession } from "../../lib/agent-archives";
 import { api, ApiError, errorText, isTransient, sessionPath } from "../../lib/api";
 import { isBackgroundSupervisor } from "../../lib/background-supervisor";
+import { stripBase } from "../../lib/base";
+import { chosenManager, defaultManager } from "../../lib/manager-choice";
 import { NEW_MAIN_FEATURE } from "../../lib/compaction";
 import { conversationPage } from "../../lib/conversation-page";
 import { uuid } from "../../lib/format";
 import { adoptConversation } from "../../lib/outbox";
 import { apiOp } from "../../lib/ops";
-import { navigate } from "../../lib/router";
+import { navigate, parse, showsSession } from "../../lib/router";
 import { hubHas, upsertSession, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { Button, IconButton, toast } from "../../ui/atoms";
@@ -18,14 +20,14 @@ const NewMainDialog = lazyDialog(() => import("../assistant/NewMainDialog").then
 
 /** Continue in a new chat (POST …/continue-in-new-chat, docs/protocol/protocol.md): a fresh side conversation or Agent
  *  that carries the chat's latest compact summary or its recent messages, opened when the page has not moved on, with a
- *  toast to archive the previous one. `started` runs once it is open. The context restart notice and the expired prompt
+ *  toast to archive the previous one. `started` runs once creation is confirmed. The context restart notice and the expired prompt
  *  cache notice (PromptCacheNotice) both offer it. */
 export function useContinueInNewChat(session: Session, assistant: boolean | undefined, started: () => void) {
   const [starting, setStarting] = useState(false);
   const operation = useRef<string | undefined>(undefined);
   const start = async () => {
     if (starting) return;
-    const sourcePage = location.href;
+    const sourceManager = session.manager ?? chosenManager() ?? defaultManager();
     setStarting(true);
     try {
       const path = `${sessionPath(session.machine_id, session.session_id)}/continue-in-new-chat`;
@@ -42,11 +44,24 @@ export function useContinueInNewChat(session: Session, assistant: boolean | unde
       const manager = next.manager ?? session.manager;
       upsertSession({ ...next, manager });
       if (assistant) adoptConversation(manager, next.session_id, next.machine_id);
-      if (location.href === sourcePage) {
-        navigate(assistant ? conversationPage(next.session_id, next.machine_id, manager)
-          : { name: "session", mid: next.machine_id, sid: next.session_id });
-      }
+      const target = assistant ? conversationPage(next.session_id, next.machine_id, manager)
+        : { name: "session" as const, mid: next.machine_id, sid: next.session_id };
+      const current = parse(stripBase(location.pathname), location.search);
+      const stillAtSource = assistant
+        ? (current.name === "track" && current.sid === session.session_id
+          && (chosenManager() ?? defaultManager()) === sourceManager)
+          || (current.name === "persona" && current.sid === session.session_id
+            && (!current.mid || current.mid === session.machine_id)
+            && (current.manager ?? chosenManager() ?? defaultManager()) === sourceManager)
+        : showsSession(current, session.machine_id, session.session_id);
+      if (stillAtSource) navigate(target);
       started();
+      if (!stillAtSource) {
+        toast(t("chat-contextrestart.ready"), "info", {
+          label: t("chat-contextrestart.open"), sticky: true, run: () => navigate(target),
+        });
+        return;
+      }
       toast(t("chat-contextrestart.started"), "info", {
         label: t("chat-contextrestart.archive"),
         sticky: true,

@@ -342,30 +342,38 @@ export function ImageViewer({
       tabIndex={-1}
       className="fixed inset-0 z-50 flex flex-col bg-black/90 text-white outline-none backdrop-blur-sm"
       style={{ animation: "fade-in 150ms ease-out both" }}
+      // a click on the dark around the picture closes it, the bars' empty stretches included (the owner, 2026-12-02;
+      // only the middle used to). Beside the picture not when that ended a drag, nor while it is zoomed (a click there
+      // is the first half of the double click back to fit); never a double click's second click (← / → went away under
+      // it on the last picture), nor while a note is written
+      data-viewer-backdrop
+      onClick={(e) => {
+        const el = e.target as HTMLElement;
+        if (el.dataset?.viewerBackdrop === undefined || e.detail >= 2 || note) return;
+        if (el === area.current && (gesture.current.moved || zoomed)) return;
+        onClose();
+      }}
     >
-      <div inert={Boolean(note)} className="flex h-14 shrink-0 items-center gap-2 px-3">
+      <div inert={Boolean(note)} data-viewer-backdrop className="flex h-14 shrink-0 items-center gap-2 px-3">
         <RoundButton icon="x" label={t("chat-imageviewer.close")} onClick={onClose} />
-        <div className="flex-1" />
+        <div data-viewer-backdrop className="flex-1" />
         {cur.label && <span className="min-w-0 truncate text-[13px] font-medium">{cur.label}</span>}
         {many && (
           <span className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-[12.5px] font-medium tabular-nums whitespace-nowrap" aria-live="polite">
             {index + 1} / {images.length}
           </span>
         )}
-        <div className="flex-1" />
+        <div data-viewer-backdrop className="flex-1" />
         <RoundButton icon="external" label={t("chat-imageviewer.open_in_new_tab")} onClick={() => void openOriginal()} />
       </div>
 
       <div
         ref={area}
         inert={Boolean(note)}
+        data-viewer-backdrop
         className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-4 sm:px-16"
         // the viewer takes every touch gesture: a pinch zooms the picture, not the page
         style={{ touchAction: "none" }}
-        // beside the picture closes it, unless that ended a drag, the picture is zoomed (a click there is the first
-        // half of the double click back to fit) or it is a double click's second click (← / → went away under it
-        // on the last picture)
-        onClick={(e) => e.target === e.currentTarget && e.detail < 2 && !gesture.current.moved && !zoomed && onClose()}
         onDoubleClick={(e) => {
           // touch has its own double tap below; a browser that also sends dblclick would undo it
           if (gesture.current.type !== "mouse" || !zoomTarget(e.target, e.currentTarget)) return;
@@ -485,7 +493,7 @@ export function ImageViewer({
         )}
       </div>
 
-      <div inert={Boolean(note)} data-dialog-footer className={cx("flex shrink-0 items-center justify-center gap-2 px-4 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]", note && "invisible")}>
+      <div inert={Boolean(note)} data-dialog-footer data-viewer-backdrop className={cx("flex shrink-0 items-center justify-center gap-2 px-4 pt-2 pb-[max(12px,env(safe-area-inset-bottom))]", note && "invisible")}>
         {bar.map((b) => (
           <BarButton
             key={b.key}

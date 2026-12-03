@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -250,6 +251,14 @@ type PlanTask struct {
 	// failure receipt) and the admission queue loop retries it on a timer (task_queue.go, #6909). Cleared the moment
 	// a retry starts; the task's card reads as waiting with the queue's reason while it is set.
 	Queue *TaskQueue `json:"queue,omitempty"`
+	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
+	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
+	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
+	StartOpID string `json:"start_op_id,omitempty"`
+	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
+	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
+	preStartSessionIDs map[string]bool
+	startAttemptAt     time.Time
 	// defaulted: Launcher was filled in from a default by an earlier try of this start (startTaskAgent), not named by
 	// whoever planned the task, so a retry may still swap it for one its computer has (launcher_fit.go).
 	defaulted bool
@@ -383,10 +392,23 @@ const routedFromAssistant = "assistant"
 
 const trustSetting = "tasks.trust"
 
+// fastDoneSettleDelay caps the task turn settlement wait after a supervised task Agent explicitly
+// reports kind="done" and ends its turn cleanly. Keeping a brief debounce lets native transcript
+// flushes or immediate turn bounces land before settleTurn reads the transcript, while avoiding
+// the full 60s DoneDelayMS hold for completed tasks.
+const fastDoneSettleDelay = 2 * time.Second
+
 // settleDelay is how long a task's agents stay still before it counts as done: as long as the hub waits before its
 // own finished push.
 func (s *Service) settleDelay(ctx context.Context) time.Duration {
 	return time.Duration(s.hello(ctx).DoneDelayMS) * time.Millisecond
+}
+
+type taskSettleTimer struct {
+	timer   *time.Timer
+	endedAt time.Time
+	fireAt  time.Time
+	seq     uint64
 }
 
 type tasksState struct {
@@ -409,8 +431,27 @@ type tasksState struct {
 	// awaitingAnswer remembers a stopped status whose transcript still ends in a tool.
 	awaitingAnswer map[SessionRef]bool
 	// limitLooks: when a task agent's usage-limit wait is looked at again (taskTurnEndedAfter), one look per agent
-	// however many turns the wait's wakes end.
-	limitLooks map[SessionRef]time.Time
+	// however many turns the wait's wakes end. recheckTimers/recheckWG track live receipt-recheck timers so tests
+	// can stop and drain them before teardown; reachAttempts/reachBackoff/reachMax snapshot the reach retry bounds
+	// at service construction so in-flight rechecks never read package globals mutated by another test.
+	limitLooks     map[SessionRef]time.Time
+	recheckStopped bool
+	recheckTimers  map[*time.Timer]struct{}
+	recheckCtx     context.Context
+	recheckCancel  context.CancelFunc
+	recheckWG      sync.WaitGroup
+	// settleTimers tracks each session's pending task-turn settlement timer (scheduleTaskTurnSettle)
+	// so an explicit report_to_supervisor(done) within DoneDelayMS can shorten it without duplicate runs,
+	// a resumed turn can cancel it, and test teardown can stop, cancel, and drain it cleanly.
+	settleStopped bool
+	settleSeq     uint64
+	settleTimers  map[SessionRef]*taskSettleTimer
+	settleCtx     context.Context
+	settleCancel  context.CancelFunc
+	settleWG      sync.WaitGroup
+	reachAttempts int
+	reachBackoff  time.Duration
+	reachMax      time.Duration
 	// sendsOut: by agent (machine, session), the sends of more for its accepted task from a conversation that may ask
 	// for it (noteAgentSend: agent_send, agent_interrupt with then, the owner's message on a task's card), while each
 	// still counts, and a turn of the agent held for them (closedTurnHeld). A task its supervisor accepted opens again
@@ -485,6 +526,9 @@ func newTasksState() tasksState {
 		outcomes: map[string]time.Time{}, reusing: map[string]bool{}, taking: map[string]*taskStart{}, sendsOut: map[[2]string]*sendsOut{},
 		workspaceDispatching: map[string]bool{},
 		sendsRetryAfter:      sendsRetryEvery,
+		reachAttempts:        agentReachAttempts,
+		reachBackoff:         agentReachBackoff,
+		reachMax:             agentReachMax,
 		overlapCache:         map[string]planOverlapCache{},
 		overlapRefresh:       map[string]uint64{},
 		turns: turnsState{again: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
@@ -749,7 +793,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			return FeedItem{}, false, err
 		}
 	}
-	s.broadcastFeedItem(ctx, conversation, s.presentPlanFeed(ctx, it, nil))
+	s.broadcastFeedItem(ctx, conversation, s.presentFeedItem(ctx, it, nil))
 	if kind == feedReceipt {
 		s.interruptsSoon() // a task went on after being cut off (interruptions.go)
 	}
@@ -771,8 +815,11 @@ func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, it
 
 const feedPage = 500
 
-// presentPlanFeed projects an embedded plan from the current record when available.
-func (s *Service) presentPlanFeed(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+// presentFeedItem reconciles action cards with the current records before sending them to clients.
+func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+	if it.Kind == modapi.FeedKindBrief {
+		return s.presentBriefAcceptance(ctx, it)
+	}
 	if it.Kind != feedPlan || len(it.Body) == 0 {
 		return it
 	}
@@ -803,7 +850,7 @@ func (s *Service) feedItems(ctx context.Context, conversation string, since time
 		return nil, err
 	}
 	for i, item := range items {
-		items[i] = s.presentPlanFeed(ctx, readTaskNotice(item), nil)
+		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
 	s.settleCards(ctx, items)
 	s.fileCards(ctx, items)
@@ -1464,11 +1511,16 @@ func (s *Service) taskRoutes() {
 			apierr.Write(w, http.StatusNotFound, errNoSuchConversation)
 			return
 		}
+		window, err := s.feedClearWindow(r.Context(), r.PathValue("id"), query.Get("before_clear") == "1")
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, err)
+			return
+		}
 		var items []FeedItem
 		var nextCursor string
-		var err error
-		if paginated {
-			items, nextCursor, err = s.pagedFeed(r.Context(), r.PathValue("id"), since, query.Get("cursor"))
+		if paginated || window.at != nil {
+			ctx := context.WithValue(r.Context(), feedClearWindowKey{}, window)
+			items, nextCursor, err = s.pagedFeed(ctx, r.PathValue("id"), since, query.Get("cursor"))
 		} else {
 			items, err = s.feedItems(r.Context(), r.PathValue("id"), since)
 		}
@@ -1513,7 +1565,7 @@ func (s *Service) taskRoutes() {
 		// Replace the embedded snapshot only once the item has passed that check.
 		for i, item := range items {
 			if item.Kind == feedPlan && plans[item.Ref] != nil {
-				items[i] = s.presentPlanFeed(r.Context(), item, plans[item.Ref])
+				items[i] = s.presentFeedItem(r.Context(), item, plans[item.Ref])
 			}
 		}
 		if items == nil {
@@ -1528,20 +1580,36 @@ func (s *Service) taskRoutes() {
 		}
 		out := map[string]any{"items": items, "plans": plans, "task_cards": cards}
 		if !skipSnapshot {
-			views, err := s.conversationViews(r.Context(), r.PathValue("id"))
+			ctx := r.Context()
+			if window.at != nil {
+				ctx = db.WithAssistantViewSnapshotWindow(ctx, *window.at, window.before)
+			}
+			views, err := s.conversationViews(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			actions, err := s.conversationViewActions(r.Context(), r.PathValue("id"))
+			actions, err := s.conversationViewActions(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}
-			blocks, err := s.conversationViewBlockKeys(r.Context(), r.PathValue("id"))
+			blocks, err := s.conversationViewBlockKeys(ctx, r.PathValue("id"))
 			if err != nil {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
+			}
+			if ext {
+				for id := range views {
+					if extensionViewHidden(id) {
+						delete(views, id)
+					}
+				}
+				for key := range actions {
+					if extensionViewHidden(key) {
+						delete(actions, key)
+					}
+				}
 			}
 			out["views"] = views
 			out["view_actions"] = actions
@@ -1549,6 +1617,9 @@ func (s *Service) taskRoutes() {
 		}
 		if pendingIDs != nil {
 			out["pending_plan_ids"] = pendingIDs
+		}
+		if window.at != nil {
+			out["clear_floor_at"] = window.at
 		}
 		if paginated {
 			out["next_cursor"] = nextCursor
@@ -1561,9 +1632,10 @@ func (s *Service) taskRoutes() {
 			return
 		}
 		var in struct {
-			TodoID  string `json:"todo_id"`
-			Text    string `json:"text"`
-			AskedAt string `json:"asked_at"`
+			TodoID       string `json:"todo_id"`
+			Text         string `json:"text"`
+			AskedAt      string `json:"asked_at"`
+			Verification bool   `json:"verification"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
 			writeTypedNothing(w, http.StatusBadRequest, "", err)
@@ -1575,7 +1647,9 @@ func (s *Service) taskRoutes() {
 		}
 		var it FeedItem
 		var err error
-		if in.AskedAt != "" {
+		if in.Verification {
+			it, err = s.routeVerificationFeedback(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
+		} else if in.AskedAt != "" {
 			it, err = s.routeDecisionAnswer(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
 		} else {
 			it, err = s.routeToTask(r.Context(), r.PathValue("id"), in.TodoID, in.Text)

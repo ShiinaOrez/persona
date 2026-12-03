@@ -48,23 +48,22 @@ func nodeUpdateHandoffGraceOf(h Hello) time.Duration {
 // callDevice retries only the transport's explicit pre-delivery compatibility refusals. Everything before this point
 // (model preparation, origin decisions and conversation bookkeeping) happens once, with the same request bytes.
 func (s *Service) callDevice(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	once := func() (json.RawMessage, error) {
-		var finish func(json.RawMessage)
+	once := func() (res json.RawMessage, err error) {
+		var finish func(json.RawMessage, error)
 		if devicewire.IsSessionStart(call.Method) {
 			finish = s.beginPlacementBind(ctx, call.Device, call.Params)
+			defer func() { finish(res, err) }()
 		}
-		res, ok, err := s.logicalCall(ctx, call.Device, call.Method, call.Params)
+		var ok bool
+		res, ok, err = s.logicalCall(ctx, call.Device, call.Method, call.Params)
 		if !ok {
-			if err := s.checkRoutedWake(ctx, call.Method); err != nil {
+			if err = s.checkRoutedWake(ctx, call.Method); err != nil {
 				return nil, err
 			}
 			res, ok, err = s.localFleetDeviceCall(ctx, call)
 		}
 		if !ok {
 			res, err = s.hub.DeviceCall(ctx, call)
-		}
-		if finish != nil {
-			finish(res)
 		}
 		return res, err
 	}

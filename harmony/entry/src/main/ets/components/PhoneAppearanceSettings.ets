@@ -160,6 +160,7 @@ export struct PhoneAppearanceSettings {
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
             .fontColor(Colors.secondary)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Toggle({type:ToggleType.Switch,isOn:glow ? this.look.composerGlow : this.look.returnSends})
@@ -183,6 +184,7 @@ export struct PhoneAppearanceSettings {
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
+          .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
           .fontColor(Colors.secondary)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (isHerdr) {
@@ -204,6 +206,7 @@ export struct PhoneAppearanceSettings {
           .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
+          .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
           .fontColor(Colors.secondary)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Toggle({ type: ToggleType.Switch, isOn: this.model.keepSeenUnread })
@@ -245,6 +248,7 @@ export struct PhoneAppearanceSettings {
               .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
+              .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
               .fontColor(Colors.secondary)
           }
           .layoutWeight(1)
@@ -292,6 +296,7 @@ export struct PhoneAppearanceSettings {
             .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
             .fontColor(Colors.secondary)
         }
         .layoutWeight(1)
@@ -347,6 +352,7 @@ export struct PhoneAppearanceSettings {
       .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
       .minFontScale(Tokens.typeMinScale('caption'))
       .maxFontScale(Tokens.typeMaxScale('caption'))
+      .lineHeight(Tokens.typeLineHeightVp('caption', this.environment.fontScale, this.environment.isCompactSlab))
       .fontColor(Colors.secondary)
       .width('100%').padding({left:16,right:16,top:7,bottom:9})
   }
@@ -669,7 +675,7 @@ export struct PhoneAppearanceSettings {
             if (page==='phone_look_layout' && this.model.hideAgentIntroducedUnreadSupported) this.quietAgentIntroducedSwitch()
             if (page==='phone_look_scheme' || page==='phone_look_navigation') this.caption(page+'_footer')
           }
-        }.width('100%').alignItems(HorizontalAlign.Start).padding({left:16,right:16,top:page==='appearance' || page==='phone_look_layout' ? 0 : 35,bottom:28})
+        }.width('100%').alignItems(HorizontalAlign.Start).padding({left:16,right:16,top:page==='appearance' || page==='phone_look_layout' ? 0 : 35,bottom:40})
       }.width('100%').height('100%').scrollBar(BarState.Off).align(Alignment.TopStart)
         .backgroundColor(Colors.sheetBackground).id('settings.appearance.page.'+page)
     },(page:string)=>page)

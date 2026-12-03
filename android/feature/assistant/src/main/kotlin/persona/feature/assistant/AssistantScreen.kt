@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -2045,7 +2046,7 @@ internal fun AssistantDrawer(
     val mainEnd = groups.main?.let { m -> onEnd?.let { action -> { action(m) } } }
     val mainEditTags = groups.main?.let { m -> onEditTags?.let { action -> { action(m) } } }
     val mainDiagnostics = groups.main?.let { m -> onDiagnostics?.let { action -> { action(m) } } }
-    Column(Modifier.fillMaxHeight().padding(horizontal = if (drawer || narrowDrawer) Tokens.Space.s else 12.dp.dense)) {
+    Column(Modifier.fillMaxHeight().padding(horizontal = if (PersonaTheme.style == AppStyle.Brief) Tokens.Space.Standard.l else if (drawer || narrowDrawer) Tokens.Space.s else 12.dp.dense)) {
         SidebarDrawerTopBar(
             narrowDrawer = narrowDrawer, assistantName = assistantName, switcher = switcher,
             drawer = drawer, merged = merged != null, searchInHead = searchInHead,
@@ -2546,30 +2547,34 @@ internal fun ConversationRow(
             ConversationTagLabels(session, Modifier.padding(horizontal = Tokens.Space.l).padding(bottom = Tokens.Space.xs))
         }
     } else JSwipeActions(modifier, end = swipe) { JGroupItem(position) {
-        // The time goes on the line under the title, with the state: beside the title it left the title two or three
-        // characters in the wide window's 300dp list (2026-11-02), and a narrow drawer cut it short too.
-        JRow(dated?.topic ?: title, onClick = onOpen, onLongClick = openMenu,
-            titleAccessory = accessory, titleLead = dated?.head,
-            subtitle = if (said == null) deliveryHint ?: session.lastText?.takeIf { it.isNotBlank() } else null,
-            subtitleMark = said,
-            leading = {
-                if (leadActive) JSpinner(Modifier.size(Tokens.Size.iconXS), color = PersonaTheme.palette.accent, stroke = SpinnerTokens.compactStroke)
-                else JIcon(if (selected) PhIcons.CheckCircle else PhIcons.ChatCircle, null,
-                    selected = selected, tint = if (selected) PersonaTheme.palette.accent else PersonaTheme.palette.ink2)
-            },
-            trailing = {
-                disclosure?.invoke()
-                openMenu?.let { JIconButton(PhIcons.DotsThree, stringResource(R.string.assistant_conversation_actions), it) }
-            }, chevron = false)
-        ConversationTagLabels(session, Modifier.padding(start = rowTitleStart, end = rowPadding, bottom = Tokens.Space.xs))
-        // Under the title, not the icon: a fixed 16dp put it under the icon in glass and board and past it in brief.
-        Row(Modifier.padding(start = rowTitleStart, end = rowPadding, bottom = 10.dp.dense),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
-            if (showState) StatusLabel(ownStatus)
-            counts?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
-            historyTime(session.updated, resources)?.let { time ->
-                Text(time, Modifier.weight(1f), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+        val selectedIconTint = if (PersonaTheme.style == AppStyle.Brief) PersonaTheme.palette.ink else PersonaTheme.palette.accent
+        val selectedSemantics = if (selected) Modifier.semantics(mergeDescendants = true) { this.selected = true } else Modifier
+        Column(Modifier.selectedRow(selected, includeSemantics = false)) {
+            // The time goes on the line under the title, with the state: beside the title it left the title two or three
+            // characters in the wide window's 300dp list (2026-11-02), and a narrow drawer cut it short too.
+            JRow(dated?.topic ?: title, modifier = selectedSemantics.swipeActionSemantics(), onClick = onOpen, onLongClick = openMenu,
+                titleAccessory = accessory, titleLead = dated?.head,
+                subtitle = if (said == null) deliveryHint ?: session.lastText?.takeIf { it.isNotBlank() } else null,
+                subtitleMark = said,
+                leading = {
+                    if (leadActive) JSpinner(Modifier.size(Tokens.Size.iconXS), color = PersonaTheme.palette.accent, stroke = SpinnerTokens.compactStroke)
+                    else JIcon(PhIcons.ChatCircle, null,
+                        selected = selected, tint = if (selected) selectedIconTint else PersonaTheme.palette.ink2)
+                },
+                trailing = {
+                    disclosure?.invoke()
+                    openMenu?.let { JIconButton(PhIcons.DotsThree, stringResource(R.string.assistant_conversation_actions), it) }
+                }, chevron = false)
+            ConversationTagLabels(session, Modifier.padding(start = rowTitleStart, end = rowPadding, bottom = Tokens.Space.xs))
+            // Under the title, not the icon: a fixed 16dp put it under the icon in glass and board and past it in brief.
+            Row(Modifier.padding(start = rowTitleStart, end = rowPadding, bottom = 10.dp.dense),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
+                if (showState) StatusLabel(ownStatus)
+                counts?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
+                historyTime(session.updated, resources)?.let { time ->
+                    Text(time, Modifier.weight(1f), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+                }
             }
         }
     } }

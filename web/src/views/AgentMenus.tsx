@@ -24,6 +24,19 @@ import type { SpaceMenuProps } from "./SpaceMenu";
 import { lazyDialog } from "./LazyOverlay";
 import { onDemand } from "../lib/on-demand";
 
+/** Active WebSpatial session marker synced by SpatialBridge (or `?spatial=1` preview) with zero extra startup chunks. */
+export function isSpatialUi(): boolean {
+  return typeof document !== "undefined" && (
+    document.documentElement.dataset.spatial === "true" ||
+    document.documentElement.classList.contains("is-spatial")
+  );
+}
+
+/** Opens an Agent session in a dedicated spatial window while keeping `lib/spatial` and the WebSpatial SDK lazy. */
+export function openAgentSpatial(machineId: string, sessionId: string): Promise<Window | null> {
+  return import("../lib/spatial").then((m) => m.openAgentSpatialWindow(machineId, sessionId));
+}
+
 export type NoticeTone = "ok" | "error" | "info";
 export interface ArchiveCloseActions {
   onArchive?: (s: Session) => void | Promise<void>;
@@ -102,6 +115,7 @@ export function agentRowMenuItems(s: Session, o: AgentRowMenuItemsOptions): Menu
       },
     }] : []),
     ...(allowed.includes("attach") ? [{ key: "attach", label: t("chat-chatview.attach"), icon: "link" as const, onSelect: () => (o.onAttach ? runControlled(() => o.onAttach!(s), o.onNotice) : void import("../lib/attach-live").then((m) => m.attachLive(s))) }] : []),
+    ...(isSpatialUi() ? [{ key: "open-spatial", label: t("agentmenus.open_spatial_window"), icon: "external" as const, onSelect: () => void openAgentSpatial(s.machine_id, s.session_id) }] : []),
     { key: "pin", label: o.pinned ? t("agentmenus.unpin") : t("agentmenus.pin"), icon: "pin", accel: "p", onSelect: () => (o.onTogglePin ? runControlled(() => o.onTogglePin!(s), o.onNotice) : void flipPin(s)) },
     // as the chat's ⋯: by capabilities.rename where the node says so (a runtime's session, #6294)
     ...(sessionCanRename(s) ? [{ key: "rename", label: t("agentmenus.rename"), icon: "pencil" as const, accel: "r", onSelect: () => onRename(s) }] : []),

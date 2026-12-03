@@ -53,5 +53,9 @@
   "prepare_failed": "現在、宛先または送信者の利用可否を確認できないため、送信していません。",
   "no_sender_available": "この宛先に送信できる利用可能な送信者がないため、送信していません。",
   "target_unresolved": "この宛先の会話名または受信者を確認できませんでした。宛先を先に確認してください。送信していません。",
-  "reply_target_unverified": "このチャット内の返信先メッセージを確認できないため、送信していません。"
+  "reply_target_unverified": "このチャット内の返信先メッセージを確認できないため、送信していません。",
+  "tone_adapt_invalid_request": "口調変換のリクエストが無効です。",
+  "tone_adapt_same_identity": "変換元と変換先の送信者IDは異なる必要があります。",
+  "tone_adapt_unavailable": "口調変換は現在利用できません。モデル設定を確認するか、しばらくしてから再試行してください。",
+  "tone_adapt_invariant_failed": "リンク・メンション・コード・数値や日時を保ったまま安全に変換できなかったため、元の文を保持しました。"
 }

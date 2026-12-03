@@ -1,6 +1,8 @@
 // Interactive editor for a ModelProfile (name, description, purpose bindings, managed launcher overrides,
 // and Agent presets/tiers). Lazy-loaded from ModelProfiles so it stays out of Settings' initial chunk.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { agentId } from "../../lib/agent-kind";
+import { RouteAxisFields } from "../../ui/RouteAxisFields";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
 import { launcherBindingState, useCanonicalLauncherBinding } from "../../lib/launcher-model-binding";
@@ -1089,11 +1091,11 @@ function TierEditorCard({
   const launcherOptions = useMemo(() => {
     const opts = launcherProviders.map((p) => {
       const id = p.id.slice("launcher.".length);
-      return { id, label: providerLabel(namedLauncher(id, providerNames)) };
+      return { id, label: providerLabel(namedLauncher(id, providerNames)), title: providerTitle(namedLauncher(id, providerNames)), engine: agentId(p.agent) };
     });
     if (!opts.some((o) => o.id === "claude")) {
       const claudeProvider = providers.find((p) => p.id === "launcher.claude");
-      if (claudeProvider) opts.unshift({ id: "claude", label: claudeProvider.name });
+      if (claudeProvider) opts.unshift({ id: "claude", label: claudeProvider.name, title: claudeProvider.name, engine: "claude" });
     }
     return opts;
   }, [launcherProviders, providers, providerNames]);
@@ -1256,7 +1258,7 @@ function TierCandidateCard({
   index: number;
   total: number;
   providers: ModelProvider[];
-  launcherOptions: { id: string; label: string }[];
+  launcherOptions: { id: string; label: string; title?: string; engine?: string }[];
   providerNames: Named[];
   statusDays?: number;
   status?: ModelProfileCandidateStatus;
@@ -1268,6 +1270,7 @@ function TierCandidateCard({
   onMoveDown: () => void;
   onRemove: () => void;
 }) {
+  const axisSources = useMemo(() => launcherOptions.map((o) => ({ id: o.id, name: o.title ?? o.label, engine: o.engine })), [launcherOptions]);
   const providerId = candidate.launcher.trim() ? `launcher.${candidate.launcher.trim()}` : "";
   const chosenProvider = providers.find((p) => p.id === providerId);
   const { list: launcherList, reload: reloadLauncher, hasPicker } = useLauncherModels(providerId, { manager });
@@ -1378,32 +1381,24 @@ function TierCandidateCard({
         </div>
       )}
 
-      <label className="block">
+      {/* four-dimension picker: engine and channel as two dimensions; the model and effort fields follow */}
+      <div className="block" role="group" aria-label={t("settings-modelprofiles.tier_launcher")}>
         <span className="mb-1 block text-label font-medium text-ink-2">
           {t("settings-modelprofiles.tier_launcher")}
         </span>
-        <select
-          aria-label={t("settings-modelprofiles.tier_launcher")}
-          className={pickerInputClass}
+        <RouteAxisFields
+          sources={axisSources}
           value={candidate.launcher}
           disabled={busy}
-          onChange={(e) => {
-            const nextLauncher = e.target.value;
+          onChange={(nextLauncher) => {
             if (nextLauncher === candidate.launcher) return;
             onChange({ launcher: nextLauncher, model: "", effort: "", orchestrator: undefined, speed: "", originalModel: undefined, runtime: "", channel: "" });
           }}
-        >
-          <option value="">{t("settings-modelprofiles.tier_launcher_placeholder")}</option>
-          {candidate.launcher && !launcherOptions.some((o) => o.id === candidate.launcher) && (
-            <option value={candidate.launcher}>{providerLabel(namedLauncher(candidate.launcher, providerNames))}</option>
-          )}
-          {launcherOptions.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>
+        />
+        {candidate.launcher && !launcherOptions.some((o) => o.id === candidate.launcher) && (
+          <p className="mt-1 text-submeta text-ink-3">{providerLabel(namedLauncher(candidate.launcher, providerNames))}</p>
+        )}
+      </div>
 
       <ExecutionCheck
         machine=""

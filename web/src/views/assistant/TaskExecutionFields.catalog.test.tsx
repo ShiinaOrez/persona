@@ -66,9 +66,10 @@ it.each(["computer", "launcher"])("does not expose another %s's catalog during l
   expect(host.textContent).toContain("Current catalog unavailable");
   expect(changed).not.toHaveBeenCalled();
   // A failed model read must not disable the saved-launcher inheritance recovery control.
-  const agent = [...host.querySelectorAll("label")].find((el) => el.textContent?.startsWith(t("assistant-taskeditor.execution_agent")))!.querySelector("select")!;
-  expect(agent.disabled).toBe(false);
-  expect(agent.options[0].value).toBe("");
+  // four-dimension picker: the engine × channel chips stay usable and lead with Automatic (inherit)
+  const agent = host.querySelector<HTMLElement>("[data-route-axis-fields]")!;
+  expect(agent.hasAttribute("aria-disabled")).toBe(false);
+  expect(agent.querySelector('[data-panel-axis="runtime"] [data-panel-axis-option]')!.getAttribute("data-panel-axis-option")).toBe("@auto");
 });
 
 it("previews the selected computer's inherited provider and its own model defaults", async () => {

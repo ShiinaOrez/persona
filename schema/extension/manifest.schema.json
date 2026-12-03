@@ -442,6 +442,7 @@
         "disk_offload": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/DiskOffloadItem"}},
         "web_shells": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/WebShellItem"}},
         "cloud_hosts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/CloudHostItem"}},
+        "code_intelligence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/CodeIntelligenceItem"}},
         "messaging": {"type": "array", "minItems": 1, "items": {"$ref": "messaging.schema.json#/$defs/MessagingItem"}}
       }
     },
@@ -723,6 +724,33 @@
         "languages": {"type": "array", "description": "The languages it looks up. Only \"en\" is accepted for now; omitted means [\"en\"].", "minItems": 1, "maxItems": 1, "items": {"type": "string", "enum": ["en"]}}
       },
       "required": ["id"]
+    },
+    "CodeIntelligenceContributionID": {
+      "type": "string",
+      "x-id": "CodeIntelligenceContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "description": "Identifies one code_intelligence provider within its extension."
+    },
+    "CodeIntelCapability": {
+      "description": "A question a code_intelligence provider answers about a file the built-in file viewer shows: definition, implementation, references, hover, symbols (the file's outline). workspace_symbols and call_hierarchy are reserved: a manifest may name them, the manager does not ask for them yet.",
+      "type": "string",
+      "enum": ["definition", "implementation", "references", "hover", "symbols", "workspace_symbols", "call_hierarchy"],
+      "x-enum": "closed"
+    },
+    "CodeIntelligenceItem": {
+      "description": "A provider of code intelligence for the built-in file viewer (docs/extensions/extensions.md \"Code intelligence for the file viewer\"): where a name is defined or implemented, where it is used, what it is, and a file's outline, on a computer's files. The manager asks the program (code_intel.status, code_intel.definition, code_intel.implementation, code_intel.references, code_intel.hover, code_intel.symbols; code_intelligence.schema.json). Needs the program to speak the protocol.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/CodeIntelligenceContributionID"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 80, "description": "What the provider is called, in a few words."},
+        "capabilities": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/CodeIntelCapability"},
+          "description": "The questions it answers, each once."},
+        "languages": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_+.-]{0,31}$"},
+          "description": "The language ids it knows (go, typescript, python, rust…), as the Language Server Protocol names them. Omitted says nothing."}
+      },
+      "required": ["id", "capabilities"]
     },
     "DiskOffloadItem": {
       "description": "A provider that moves items from a computer to storage elsewhere, lists what it already holds and brings items back (docs/server/machine-usage-map.md \"Extension point disk_offload\"): the disk usage map draws its inventory beside the computer's disk and offers Offload; the manager asks the program (offload.inventory, offload.run, offload.job, offload.cancel; offload.schema.json) after the user confirmed. Needs the program to speak the protocol.",

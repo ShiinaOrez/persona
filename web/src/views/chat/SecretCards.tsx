@@ -4,7 +4,7 @@
 // What the agent is waiting on (questions, plans, permissions, terminal dialogs, MCP forms and links), as Beautiful UI's Approval Card.
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Interaction } from "../../lib/types";
-import { secretHandoffInput, secretRunInput } from "../../lib/tool-detail";
+import { secretHandoffInput, secretRunInput, type HandoffLauncherKind } from "../../lib/tool-detail";
 import { Button, SECRET_INPUT } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { t } from "../../i18n";
@@ -112,11 +112,24 @@ export function SecretRunCard({ ix }: { ix: Interaction }) {
  * notifications open the chat instead), and no key does: Allow is a press of its button. It says what goes where:
  * each variable with the item it comes from, the Agent and its computer, where it runs and what it is asked.
  */
+/** What an Agent's hand-off starts through, as the card says it (#20563): a script's path, a shell function's or alias's
+ *  name, a provider's, or claude. */
+function handoffStarts(kind: HandoffLauncherKind, launcher: string): string {
+  switch (kind) {
+    case "script": return t("chat-interactions.secret_handoff_starts_script", { path: launcher });
+    case "function": return t("chat-interactions.secret_handoff_starts_function", { name: launcher });
+    case "alias": return t("chat-interactions.secret_handoff_starts_alias", { name: launcher });
+    case "shell": return t("chat-interactions.secret_handoff_starts_shell", { name: launcher });
+    case "provider": return t("chat-interactions.secret_handoff_starts_provider", { name: launcher });
+    case "claude": return t("chat-interactions.secret_handoff_starts_claude");
+  }
+}
+
 export function SecretHandoffCard({ ix }: { ix: Interaction }) {
   const [busy, setBusy] = useState<"allow" | "always" | "deny" | null>(null);
   const keys = useCardKeys();
   const tapGuard = useChatCardTapGuard(ix);
-  const { variables, store, agent, machine, cwd, prompt } = secretHandoffInput(ix.tool_input);
+  const { variables, store, agent, machine, cwd, prompt, site, launcher, launcherKind } = secretHandoffInput(ix.tool_input);
   // nothing says what would be handed over: only Deny
   const ready = variables.length > 0;
   const go = async (body: Record<string, unknown>, key: "allow" | "always" | "deny") => {
@@ -124,13 +137,17 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
     await resolve(ix, body, { handoffCard: true });
     setBusy(null);
   };
-  const lead = agent
-    ? t("chat-interactions.secret_handoff_lead", { agent, machine })
-    : t("chat-interactions.secret_handoff_lead_unnamed", { machine });
+  // A browser fill (#20352) says the website; an Agent's hand-off what it starts through (#20563), as it is.
+  const lead = site
+    ? machine ? t("chat-interactions.secret_fill_lead", { machine, site }) : t("chat-interactions.secret_fill_lead_bare", { site })
+    : agent
+      ? t("chat-interactions.secret_handoff_lead", { agent, machine })
+      : t("chat-interactions.secret_handoff_lead_unnamed", { machine });
+  const starts = site || !launcherKind ? "" : handoffStarts(launcherKind, launcher);
   return (
     <Card
       kicker={t("chat-interactions.permission_kicker")}
-      title={store ? ix.tool_title || ix.summary || t("chat-interactions.secret_handoff_title") : t("chat-interactions.secret_handoff_title")}
+      title={store ? ix.tool_title || ix.summary || t("chat-interactions.secret_handoff_title") : site ? t("chat-interactions.secret_fill_title") : t("chat-interactions.secret_handoff_title")}
       cardKeys={keys}
       tapGuard={tapGuard}
       footer={
@@ -152,7 +169,8 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
       }
     >
       <div className="flex flex-col gap-2">
-        <p className="text-meta leading-relaxed text-ink">{store ? ix.summary : machine ? lead : t("chat-interactions.secret_handoff_lead_bare")}</p>
+        <p className="text-meta leading-relaxed text-ink">{store ? ix.summary : machine || site ? lead : t("chat-interactions.secret_handoff_lead_bare")}</p>
+        {starts && <p data-handoff-launcher className="text-meta leading-snug break-words text-ink-2">{starts}</p>}
         <ul className="flex flex-col gap-1">
           {variables.map((v) => (
             <li key={v.name} data-handoff-variable className="flex min-w-0 items-baseline gap-2">
@@ -161,7 +179,7 @@ export function SecretHandoffCard({ ix }: { ix: Interaction }) {
             </li>
           ))}
         </ul>
-        {(cwd || prompt) && (
+        {!site && (cwd || prompt) && (
           <div className="flex flex-col gap-0.5 text-label leading-snug text-ink-3">
             {cwd && <span data-handoff-cwd className="truncate font-mono">{cwd}</span>}
             {prompt && <span data-handoff-prompt className="line-clamp-2">{prompt}</span>}

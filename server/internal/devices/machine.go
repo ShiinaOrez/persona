@@ -127,14 +127,15 @@ type Machine struct {
 	kick      chan struct{}
 	// deploying: the manager is sending this machine the hub's node build (deploy.go); deployErr: why the last try
 	// failed. deployRun ties each waiter to one run's outcome, including one the card does not retain.
-	deploying     bool
-	deployErr     string
-	deployPhase   string
-	deploySource  string
-	deployVersion string
-	deployRun     *deployRun
-	deployWatch   *nodeDeployWatch
-	updateHandoff bool // grace expired while waiting for idle: no new headless turns until the update settles
+	deploying            bool
+	deployErr            string
+	deployFailedInstance proto.NodeInstanceID
+	deployPhase          string
+	deploySource         string
+	deployVersion        string
+	deployRun            *deployRun
+	deployWatch          *nodeDeployWatch
+	updateHandoff        bool // grace expired while waiting for idle: no new headless turns until the update settles
 	// via is how the connection runs (local | ssh | tailcat | link | service | hub), path how tailcat's packets go.
 	via, path                  string
 	directFailed, switchedBack time.Time
@@ -326,7 +327,8 @@ func (m *Machine) snapshot() proto.Machine {
 	if m.online {
 		incompatible = compatOf(m.info).Incompatible
 	}
-	if m.online && version != "" && m.info.Version == version {
+	sameFailedInstance := m.deployFailedInstance != "" && m.info.Instance.Valid() && m.info.Instance.ID == m.deployFailedInstance
+	if m.online && version != "" && m.info.Version == version && !sameFailedInstance {
 		deployErr = ""
 	}
 	var updateManagedBy proto.UpdateManagedBy

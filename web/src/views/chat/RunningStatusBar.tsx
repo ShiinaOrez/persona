@@ -24,7 +24,6 @@ import type { RunStep } from "../../lib/run-step";
 import { useStore } from "../../lib/store";
 import { formatTokens } from "../../lib/tokens";
 import { timeOrNaN } from "../../lib/times";
-import { toolDisplayName } from "../../lib/turns";
 import type { SessionLive } from "../../lib/types";
 import { TICKING_DURATION, workDuration } from "../../lib/work-groups";
 import { workflowCounts, type BackgroundLine, type WaitLine } from "../../lib/workflows";
@@ -36,6 +35,9 @@ import { FADE_OUT_MS, LINGER_MS, useBreath, useCountUp } from "../../ui/motion";
 import { Rolling } from "../../ui/Rolling";
 import "../../ui/stream/stream.css";
 import { t, formatNumber } from "../../i18n";
+import { statusWords } from "./running-status-words";
+import { formatBackgroundWhat } from "./background-what";
+export { statusWords, formatBackgroundWhat };
 
 // The speed (its history, the button and its card) loads once an Agent's turn runs, off the chat's first screen: a
 // speed shows only once one is measured, seconds in, and until then the time and the tokens stand as they are.
@@ -54,59 +56,6 @@ function useSpeed(want: boolean): SpeedType | undefined {
 
 /** The tick in the bar's time ("1m 5s"): the work summary's format with cindy's status bar options. */
 const elapsedText = (seconds: number) => workDuration(seconds * 1000, TICKING_DURATION);
-
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]);
-const READ_TOOLS = new Set(["Read", "NotebookRead"]);
-const SEARCH_TOOLS = new Set(["Grep", "Glob", "LS"]);
-const START: RunStep = { kind: "start" };
-
-/** The left side's words, and whether they say the context is being compacted (cindy's Layers mark). `plain`: the
- *  Persona conversation's everyday words, which never name a tool. */
-export function statusWords(live: SessionLive | null, step: RunStep = START, plain = false): { text: string; compacting: boolean } {
-  if (live?.verb && /^compact/i.test(live.verb)) return { text: plain ? t("chat-runningstatusbar.organizing") : t("chat-runningstatusbar.compacting"), compacting: true };
-  return { text: live?.thinking ? t("chat-runningstatusbar.thinking") : (plain ? plainWord : agentWord)(step), compacting: false };
-}
-
-function agentWord(step: RunStep): string {
-  switch (step.kind) {
-    case "streaming":
-    case "text":
-      return t("chat-runningstatusbar.generating");
-    case "after":
-      return t("chat-runningstatusbar.working");
-    case "tool": {
-      const tool = step.tool ?? "";
-      if (EDIT_TOOLS.has(tool)) return t("chat-runningstatusbar.editing_files");
-      if (tool === "WebSearch") return t("chat-runningstatusbar.searching_web");
-      if (step.spawning) return t("chat-runningstatusbar.spawning_agent");
-      return t("chat-runningstatusbar.running_tool", { tool: toolDisplayName(tool) });
-    }
-    default:
-      return t("chat-runningstatusbar.thinking");
-  }
-}
-
-/** cindy's plain phases (publicToolPhase): only what everyone can follow, nothing of the tool or its target. */
-function plainWord(step: RunStep): string {
-  switch (step.kind) {
-    case "streaming":
-      return t("chat-runningstatusbar.replying");
-    case "text":
-    case "after":
-      return t("chat-runningstatusbar.processing");
-    case "tool": {
-      const tool = step.tool ?? "";
-      if (READ_TOOLS.has(tool)) return t("chat-runningstatusbar.reading_files");
-      if (EDIT_TOOLS.has(tool)) return t("chat-runningstatusbar.updating_files");
-      if (SEARCH_TOOLS.has(tool)) return t("chat-runningstatusbar.searching_files");
-      if (tool === "WebSearch") return t("chat-runningstatusbar.searching_web");
-      if (tool === "WebFetch") return t("chat-runningstatusbar.reading_web");
-      return t("chat-runningstatusbar.processing");
-    }
-    default:
-      return t("chat-runningstatusbar.thinking");
-  }
-}
 
 export interface RunningStatusProps {
   working: boolean;
@@ -182,49 +131,6 @@ function BackgroundWords({ line }: { line: BackgroundLine }) {
       {line.more > 0 && <span className="shrink-0" data-running-more>{` · ${t("chat-runningstatusbar.more_workflows", { count: line.more })}`}</span>}
     </span>
   );
-}
-
-const CRON_WHAT = /^Cron:\s*([^\r\n]+?)(?:,\s*Prompt:\s*([\s\S]*))?$/i;
-
-function formatCronSchedule(expr: string): string {
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return "";
-  const [min, hour, dom, mon, dow] = parts;
-  if (dom !== "*" || mon !== "*" || dow !== "*") return "";
-  const everyMin = /^\*\/(\d+)$/.exec(min);
-  if (everyMin && hour === "*") {
-    const count = Number(everyMin[1]);
-    if (count > 0) return t("chat-runningstatusbar.every_minutes", { count });
-  }
-  if (min === "*" && hour === "*") return t("chat-runningstatusbar.every_minutes", { count: 1 });
-  if (min === "0" && hour === "*") return t("chat-runningstatusbar.hourly");
-  const everyHour = /^\*\/(\d+)$/.exec(hour);
-  if (min === "0" && everyHour) {
-    const count = Number(everyHour[1]);
-    if (count === 1) return t("chat-runningstatusbar.hourly");
-    if (count > 0) return t("chat-runningstatusbar.every_hours", { count });
-  }
-  if (/^\d{1,2}$/.test(min) && /^\d{1,2}$/.test(hour)) {
-    const h = Number(hour);
-    const m = Number(min);
-    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      return t("chat-runningstatusbar.daily_at", { time: `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` });
-    }
-  }
-  return "";
-}
-
-/** Cleans raw `Cron: ..., Prompt: ...` strings into a concise single-line summary. */
-export function formatBackgroundWhat(raw: string): string {
-  const trimmed = raw.trim();
-  const match = CRON_WHAT.exec(trimmed);
-  if (!match) return raw;
-  const schedule = formatCronSchedule(match[1]);
-  const prompt = (match[2] ?? "").replace(/\s+/g, " ").trim();
-  if (schedule && prompt) return `${schedule} · ${prompt}`;
-  if (prompt) return prompt;
-  if (schedule) return schedule;
-  return match[1].trim();
 }
 
 function BackgroundCommandWords({ line, now }: { line: WaitLine; now: number }) {

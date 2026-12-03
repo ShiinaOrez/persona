@@ -303,9 +303,9 @@ struct ChatLines {
                 out.append(.supervision(id: "sv-" + first.id, lines: trace, live: running, source: source))
             }
         }
-        for block in blocks {
+        for (index, block) in blocks.enumerated() {
             let items = Self.transcriptItems(block)
-            var lines = flatLines([block], live: liveID, streaming: streaming)
+            var lines = flatLines([block], live: liveID, streaming: streaming, following: blocks.dropFirst(index + 1).first)
             if foldBackground { lines = lines.map(Self.hidingPrompt) }
             var isLive = false
             if case .turn(let turn) = block { isLive = turn.id == liveID }
@@ -402,9 +402,10 @@ struct ChatLines {
         }
     }
 
-    private func flatLines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false) -> [ChatLine] {
+    private func flatLines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false,
+                           following: ChatBlock? = nil) -> [ChatLine] {
         var out: [ChatLine] = []
-        for block in blocks {
+        for (blockIndex, block) in blocks.enumerated() {
             switch block {
             case .row(let r):
                 if botmuxSession, botmuxMode == .decoded, case .assistant(let item) = r,
@@ -446,7 +447,18 @@ struct ChatLines {
                         out.append(line)
                     }
                     if let u = seg.user { out.append(.row(u)) }
+                    let anchor = seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id
                     let last = live && streaming ? nil : seg.rows.lastIndex { if case .assistant = $0 { true } else { false } }
+                    var tail = last
+                    // Opening a live or interrupted exchange puts its preview back between the surrounding steps.
+                    if let index = last, openAll || !openWork.isEmpty, isOpen("w-" + anchor, live: live) {
+                        let later = seg.rows.dropFirst(index + 1)
+                        if later.contains(where: Self.isWorkAfterNarration),
+                           live || (k == segments.count - 1 && Self.interrupted(
+                               seg.rows, trailing: t.trailing, following: blocks.dropFirst(blockIndex + 1).first ?? following)) {
+                            tail = nil
+                        }
+                    }
                     // Only an idle compaction with no later work belongs after the answer. A running turn's
                     // latest narration is not its final answer, and tools can follow it before compaction.
                     let idleCompaction = !live && last.map { index in
@@ -459,30 +471,29 @@ struct ChatLines {
                         guard idleCompaction, let l = last, n > l, case .notice(let i) = seg.rows[n] else { return false }
                         return i.compact != nil
                     })
-                    let work = seg.rows.enumerated().filter { $0.offset != last && !after.contains($0.offset) }.map(\.element)
+                    let work = seg.rows.enumerated().filter { $0.offset != tail && !after.contains($0.offset) }.map(\.element)
                     let items = Self.workItems(work)
                     if !live, !items.isEmpty, items.allSatisfy(Self.isCompaction) {
                         // Only compactions (/compact): dividers across the chat, no work line to open.
                         out += work.filter { if case .notice(let i) = $0 { i.compact != nil } else { false } }.map { .row($0) }
                     } else if !items.isEmpty || live {
-                        let id = "w-" + (seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id)
                         // The answer and an interrupt end the exchange too; an idle compaction after it does not.
                         let ending = seg.rows.indices.filter { !after.contains($0) }.map { seg.rows[$0] }
                             + (k == segments.count - 1 ? t.trailing : [])
-                        out.append(.work(id: id, items: items, live: live,
+                        out.append(.work(id: "w-" + anchor, items: items, live: live,
                                          start: seg.user?.firstTS ?? (k == 0 ? wokeAt : nil) ?? seg.rows.first?.firstTS ?? t.startedAt,
                                          end: Self.workEnd(ending) ?? seg.rows.last?.lastTS))
                     }
                     // Between the work and the answer: what the work looked at and out-of-band tool UI views. Its id
                     // stays as items arrive so the row updates in place while the turn runs.
-                    out += Self.viewed("vi-" + (seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id), items)
-                    out += Self.toolViews("tv-" + (seg.user?.id ?? opening ?? seg.rows.first?.id ?? t.id), items)
-                    if let last {
-                        out.append(.row(seg.rows[last]))
+                    out += Self.viewed("vi-" + anchor, items)
+                    out += Self.toolViews("tv-" + anchor, items)
+                    if let tail {
+                        out.append(.row(seg.rows[tail]))
                         if includeTurnChanges, !live, idleCompaction,
                            seg.user != nil || seg.rows.first?.userInput != nil,
                            !(k == segments.count - 1 && !t.trailing.isEmpty),
-                           case .assistant(let answer) = seg.rows[last],
+                           case .assistant(let answer) = seg.rows[tail],
                            APIErrorInfo.parse(answer.text) == nil,
                            let changes = TurnChanges.of(items, cwd: turnChangesCwd) {
                             let id = "tc-" + (seg.user?.id ?? seg.rows.first?.userInput?.id ?? answer.id)
@@ -772,6 +783,58 @@ struct ChatLines {
         return false
     }
 
+    private static func isWorkAfterNarration(_ row: ChatRow) -> Bool {
+        switch row {
+        case .tools(let steps): return !steps.isEmpty
+        case .thinking(let item): return !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .notice(let item): return item.compact == nil && !SubagentDelivery.isWake(row) && !Self.isEnglishInterrupt(row)
+        default: return false
+        }
+    }
+
+    /// ChatStore leaves the hub's localized English interruption in the exchange's ordered rows.
+    private static func isEnglishInterrupt(_ row: ChatRow) -> Bool {
+        if case .notice(let item) = row { return item.task == nil && item.text == "Interrupted" } // i18n-ignore: transcript marker
+        return false
+    }
+
+    private static func interrupted(_ rows: [ChatRow], trailing: [ChatRow], following: ChatBlock?) -> Bool {
+        let notice = trailing.last { row in
+            if case .notice(let item) = row { return item.modelRefusal == nil && isTurnInterrupt(item) }
+            return false
+        }
+        let stop = [notice, rows.last(where: isEnglishInterrupt)].compactMap { row -> Int? in
+            if case .notice(let item)? = row { return item.seq }
+            return nil
+        }.max()
+        guard let stop else { return false }
+        let nextRow: ChatRow?
+        switch following {
+        case .row(let row): nextRow = row
+        case .turn(let turn): nextRow = turn.ordered.first ?? turn.trailing.first
+        case nil: nextRow = nil
+        }
+        let nextSequence = nextRow.flatMap { transcriptItems($0).first?.seq }
+        func followsStop(_ item: Item) -> Bool { item.seq >= stop }
+        func resultFollowsStop(_ item: Item) -> Bool {
+            // A result can be attached to this call even when it arrived in a later exchange.
+            followsStop(item) && (nextSequence.map { item.seq < $0 } ?? true)
+        }
+        return !rows.contains { row in
+            guard case .tools(let steps) = row else {
+                return !isEnglishInterrupt(row) && transcriptItems(row).contains(where: followsStop)
+            }
+            return steps.contains { step in
+                switch step {
+                case .call(let call):
+                    return followsStop(call.use) || call.result.map(resultFollowsStop) == true
+                        || call.results.contains(where: resultFollowsStop)
+                case .thought(let item), .folded(let item): return followsStop(item)
+                }
+            }
+        }
+    }
+
     /// What a work line folds from these rows: tools, thoughts, notices and the agent's words.
     static func workItems(_ rows: [ChatRow]) -> [WorkItem] {
         var items: [WorkItem] = []
@@ -833,25 +896,35 @@ extension ChatLines {
         feed.filter { $0.kind != .receipt && $0.kind != .report && $0.kind != .review }
     }
 
+    /// When the oldest loaded transcript item happened (mirrors Web `loadedFrom` in `web/src/lib/feed.ts`); nil when
+    /// no loaded item carries a meaningful timestamp.
+    static func loadedFrom<S: Sequence>(_ items: S) -> Date? where S.Element == Item {
+        items.lazy.compactMap(\.ts).first(where: \.isMeaningful)
+    }
+
     /// The lines with what the hub added to an assistant conversation (docs/assistant/unified-entry.md) among them: an item
     /// goes at the end of the exchange it happened in — before the first message sent after it — so a plan card or a
     /// receipt follows the answer of its turn instead of splitting it; what came after the last message goes last.
-    static func mergeFeed(_ lines: [ChatLine], _ feed: [FeedItem]) -> [ChatLine] {
-        guard !feed.isEmpty else { return lines }
+    /// `earliest`: while older transcript pages are still unloaded (`hasMore`), the time of the oldest loaded item
+    /// (`loadedFrom`); older historical feed cards wait for the page that covers them instead of piling up above the
+    /// newest window.
+    static func mergeFeed(_ lines: [ChatLine], _ feed: [FeedItem], earliest: Date? = nil) -> [ChatLine] {
+        let shown = earliest.map { cutoff in feed.filter { $0.at >= cutoff } } ?? feed
+        guard !shown.isEmpty else { return lines }
         var out: [ChatLine] = []
-        out.reserveCapacity(lines.count + feed.count)
+        out.reserveCapacity(lines.count + shown.count)
         var next = 0
         for line in lines {
             if let at = inputTime(line) {
-                while next < feed.count, feed[next].at < at {
-                    out.append(.feed(feed[next]))
+                while next < shown.count, shown[next].at < at {
+                    out.append(.feed(shown[next]))
                     next += 1
                 }
             }
             out.append(line)
         }
-        while next < feed.count {
-            out.append(.feed(feed[next]))
+        while next < shown.count {
+            out.append(.feed(shown[next]))
             next += 1
         }
         return out
@@ -859,8 +932,9 @@ extension ChatLines {
 
     /// The hidden rounds and their feed cards in transcript order. A quiet header has no top-level user input for
     /// `mergeFeed` to place against, so Background activity compares the round's own first timestamp instead.
-    static func mergeActivityFeed(_ lines: [ChatLine], _ feed: [FeedItem]) -> [ChatLine] {
-        guard !feed.isEmpty else { return lines }
+    static func mergeActivityFeed(_ lines: [ChatLine], _ feed: [FeedItem], earliest: Date? = nil) -> [ChatLine] {
+        let shown = earliest.map { cutoff in feed.filter { $0.at >= cutoff } } ?? feed
+        guard !shown.isEmpty else { return lines }
         func start(_ line: ChatLine) -> Date? {
             switch line.content {
             case .supervision(_, let trace, _, _): return trace.flatMap(Self.lineItems).compactMap(\.ts).min()
@@ -872,15 +946,15 @@ extension ChatLines {
         var next = 0
         for line in lines {
             if let at = start(line) {
-                while next < feed.count, feed[next].at < at {
-                    out.append(.feed(feed[next]))
+                while next < shown.count, shown[next].at < at {
+                    out.append(.feed(shown[next]))
                     next += 1
                 }
             }
             out.append(line)
         }
-        while next < feed.count {
-            out.append(.feed(feed[next]))
+        while next < shown.count {
+            out.append(.feed(shown[next]))
             next += 1
         }
         return out

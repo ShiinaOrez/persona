@@ -30,6 +30,7 @@ import { UsageSettingsRow } from "./settings/UsageSettingsRow";
 import { showTurnedOnPage } from "../lib/sidebar-pages";
 import { setStarredEnabled, useStarredSetting } from "../lib/starred-summary";
 import { setNeedsYouAutoOpen, useNeedsYouAutoOpen } from "../lib/needs-you-auto-open";
+import { setMainChatReturnPosition, useMainChatReturnPosition } from "../lib/main-chat-return";
 import { setReplyMotionEnabled, useReplyMotionSetting } from "../ui/stream/motion";
 import { setAgentDetails, useAgentDetails } from "../lib/context-usage";
 import { setConfirmationEnabled, useApprovalConfirmation } from "../lib/approval-confirmation";
@@ -80,12 +81,13 @@ import { ProviderLinkCopy } from "./settings/ProviderLinkCopy";
 import { builtinRows, loadLaunchers, rcFilesOf, rcGroups, syncStateText, type LauncherSync } from "../lib/launcher-list";
 import { TerminalModeRow } from "./settings/TerminalModeSetting";
 import { AgentOpenRow } from "./settings/AgentOpenSetting";
-import { ADVANCED_HUB_TABS, AGENT_KINDS, ASSISTANT_TABS, categoryState, FROM_LIST, INTEGRATIONS_SETTINGS_REGISTRATION, integrationChildState, integrationParent, isAdvancedHubTab, isCoreTab, isModuleTab, itemIsPage, itemState, navGroups, openedFromSub, redirectLegacySettings, settingsAt, settingsHref, SENT_SUB, stepsToList, tabInfo, TAB_INFO, type AgentTab, type SettingsSection, type Tab } from "./settings/nav";
+import { ADVANCED_HUB_TABS, AGENT_KINDS, categoryState, FROM_LIST, INTEGRATIONS_SETTINGS_REGISTRATION, integrationChildState, integrationParent, isAdvancedHubTab, isAssistantGroupTab, isAssistantModuleTab, isCoreTab, isModuleTab, itemIsPage, itemState, navGroups, openedFromSub, redirectLegacySettings, settingsAt, settingsHref, SENT_SUB, stepsToList, tabInfo, TAB_INFO, type AgentTab, type SettingsSection, type Tab } from "./settings/nav";
 import { decodeIntegrationsRoute, integrationHref, integrationManager, integrationScope, isIntegrationDetailRoute, isIntegrationTab, isLegacyIntegrationTab, readIntegrationsAddress, type IntegrationsRoute, type IntegrationView } from "./settings/integrations-route";
 import { useOtherIntegrationsMode } from "./settings/integrations-mode";
+import { useOtherManagerTasksKernel } from "./settings/use-manager-tasks-kernel";
 import { clearLastSettingsPage, lastSettingsHref, readLastSettingsPage, writeLastSettingsPage } from "./settings/last-page";
 import { moduleFeaturesSource } from "../core/module-features";
-import { useModuleStates } from "../core/module-host";
+import { moduleOn, useModuleStates } from "../core/module-host";
 import { ModuleSettingsPage } from "../core/ModuleSettingsPage";
 import { searchSettings, type SearchGroup } from "./settings/search";
 import { GroupAction, GroupFooter, GroupTitle, hasFooter } from "./settings/SettingsGroups";
@@ -270,8 +272,30 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     }
   }), []);
   const advancedChild = isAdvancedHubTab(tab);
-  const linkedManager = at.section === "repositories" || at.section === "knowledge-items"
-    ? new URLSearchParams(canonical.search).get("manager") ?? undefined : undefined;
+  const rawHashAnchor = canonical.hash.startsWith("#") ? canonical.hash.slice(1) : "";
+  const linkedManager =
+    at.section === "repositories"
+    || at.section === "knowledge-items"
+    || (tab === "persona" && rawHashAnchor === "default-permissions")
+    || isAssistantModuleTab(tab)
+      ? new URLSearchParams(canonical.search).get("manager") ?? undefined : undefined;
+  const taskWorkspaceOn = moduleOn("task-workspace");
+  const repoDeepLink = taskWorkspaceOn && !restoreHref && !redirect && !unavailable && at.tab === "persona" && at.section === "repositories";
+  const otherRepoManager = repoDeepLink && linkedManager && !sameManager(linkedManager, targetManager) ? linkedManager : undefined;
+  const currentTasksKernel = useStore((s) =>
+    s.assistant && sameManager(s.assistant.manager, targetManager) ? s.assistant.tasks_kernel === true : "loading",
+  );
+  const otherTasksKernel = useOtherManagerTasksKernel(otherRepoManager);
+  const repoTasksKernel = otherRepoManager ? otherTasksKernel : currentTasksKernel;
+  const repoRedirect = repoDeepLink && repoTasksKernel === true
+    ? `${settingsHref("task-workspace", null, phone, linkedManager)}#repositories`
+    : null;
+  const repoPending = repoDeepLink && repoTasksKernel === "loading";
+  useLayoutEffect(() => {
+    if (!repoRedirect) return;
+    history.replaceState(history.state, "", BASE + repoRedirect);
+    setAddress(readSettingsLocation());
+  }, [repoRedirect]);
   const manager = namedManager ?? linkedManager ?? otherManager(picked ?? undefined);
   const loadingIntegration = mode === "loading" && (tab === "integrations" || Boolean(namedManager));
   const canShowIntegration = !unavailable && !loadingIntegration;
@@ -303,19 +327,20 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     return () => observer.disconnect();
   }, [tab, phone, restoreHref]);
   const extensionPrefill = tab === "extensions" || tab === "integrations" ? settingsPrefill(canonical.search) : undefined;
+  const assistantTab = isAssistantGroupTab(tab);
   useLayoutEffect(() => (
-    !restoreHref && ASSISTANT_TABS.has(tab) && canShowIntegration ? pinManagerAt(ASSISTANT_PREFIXES, manager) : undefined
-  ), [tab, manager, canShowIntegration, restoreHref]);
+    !restoreHref && assistantTab && canShowIntegration ? pinManagerAt(ASSISTANT_PREFIXES, manager) : undefined
+  ), [assistantTab, manager, canShowIntegration, restoreHref]);
   // A new assistant starts at the current category's top level, even when the previous page named an owner.
   const pickSeen = useRef(picked);
   useLayoutEffect(() => {
     if (pickSeen.current === picked) return;
     pickSeen.current = picked;
-    if (!ASSISTANT_TABS.has(tab)) return;
+    if (!assistantTab) return;
     history.replaceState(categoryState(history.state), "", BASE + settingsHref(tab, null, phone));
     setAddress(readSettingsLocation());
-  }, [tab, phone, picked]);
-  const settled = !restoreHref && !redirect && !modePending && offered;
+  }, [tab, assistantTab, phone, picked]);
+  const settled = !restoreHref && !redirect && !repoRedirect && !repoPending && !modePending && offered;
   useEffect(() => {
     if (!settled) return;
     const current = readSettingsLocation();
@@ -328,9 +353,9 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       writeLastSettingsPage(address.path, search, picked, address.hash);
     }
   }, [address, at.tab, listed, picked, settled]);
-  const rawHashAnchor = canonical.hash.startsWith("#") ? canonical.hash.slice(1) : "";
   useEffect(() => {
-    const targetAnchor = at.section ?? (tab === "integrations" && rawHashAnchor ? rawHashAnchor : null);
+    const validRawHash = rawHashAnchor && /^[A-Za-z0-9_-]+$/.test(rawHashAnchor) ? rawHashAnchor : null;
+    const targetAnchor = at.section ?? validRawHash;
     if (!targetAnchor || listed) return;
     const section = at.section ? document.getElementById(`settings-${at.section}`) : null;
     if (!section) {
@@ -548,7 +573,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     canShowIntegration &&
     !other &&
     Boolean(integration && isIntegrationDetailRoute(integration.view));
-  const pageKey = ASSISTANT_TABS.has(tab) ? `${tab}@${namedManager ?? linkedManager ?? targetManager}` : tab;
+  const pageKey = assistantTab ? `${tab}@${namedManager ?? linkedManager ?? targetManager}` : tab;
   const widePage =
     (onExtensionPage && extensionPageWide) ||
     tab === "integrations" ||
@@ -558,7 +583,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     (tab === "sources" && sourcesGraph);
   const useTocLayout = !listed && !integrationsSplit && !widePage && tab !== "sources";
   const pageAnimation = { animation: `fade-up 320ms ${EASE} both` };
-  const tabBody = restoreHref ? <Loading /> : (
+  const tabBody = restoreHref || repoPending || repoRedirect ? <Loading /> : (
     <>
               {tab === "general" && <General onModel={() => pick("models", "translate", "model-config")} />}
               {tab === "appearance" && <Appearance />}
@@ -692,7 +717,7 @@ export function Settings({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                 </SettingsChapter>
               </>)}
               {tab === "managers" && <ManagersSettings />}
-              {!isCoreTab(tab) && <ModuleSettingsPage tab={tab} />}
+              {!isCoreTab(tab) && <ModuleSettingsPage tab={tab} manager={linkedManager} />}
     </>
   );
   return (
@@ -1031,6 +1056,7 @@ function General({ onModel }: { onModel: () => void }) {
   const starred = useStarredSetting();
   const autoOpenNeedsYou = useNeedsYouAutoOpen();
   const replyMotion = useReplyMotionSetting();
+  const returnPosition = useMainChatReturnPosition();
   const features = moduleFeaturesSource();
 
   return (
@@ -1050,6 +1076,17 @@ function General({ onModel }: { onModel: () => void }) {
           <UsageSettingsRow />
           <Row label={t("settings.needs_you_auto_open")} hint={t("settings.needs_you_auto_open_hint")} wrapHint stackOnNarrow anchor="needs-you-auto-open">
             <Switch on={autoOpenNeedsYou} onChange={setNeedsYouAutoOpen} label={t("settings.needs_you_auto_open")} />
+          </Row>
+          <Row label={t("settings.main_chat_return_position")} hint={t("settings.main_chat_return_position_hint")} wrapHint stackOnNarrow anchor="main-chat-return-position">
+            <select
+              value={returnPosition}
+              onChange={(e) => setMainChatReturnPosition(e.target.value === "restore" ? "restore" : "latest")}
+              aria-label={t("settings.main_chat_return_position")}
+              className="min-h-11 max-w-full rounded-control bg-field px-2.5 text-meta text-ink shadow-inset-field outline-none focus:shadow-[inset_0_0_0_1px_var(--accent)] max-sm:w-full"
+            >
+              <option value="latest">{t("settings.main_chat_return_latest")}</option>
+              <option value="restore">{t("settings.main_chat_return_restore")}</option>
+            </select>
           </Row>
         </Group>
 

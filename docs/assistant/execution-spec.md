@@ -64,6 +64,11 @@ read-only as the channel's `aliases`. Aliases are never stored as launchers (`pe
 routes refuse to edit or delete one on its own (`err_alias_read_only`): it is changed through its channel. A managed
 launcher carries `channel` when it is an alias.
 
+In the pickers that list launchers one row each (`GET /api/v1/machines/{mid}/launchers`: the iPhone's native picker, the
+web's provider rows), an alias's `display_name` is `<runtime> · <channel>` (`Codex · Team Gateway`), the channel's display
+name or else its name; a direct API alias shows the channel's. Its `name` stays what selection, presets and defaults use
+(`channelAliasTitle`).
+
 A save may fold existing launchers into the channel (`replace_launchers`): each must be a launcher of its own whose
 runtime speaks one of the channel's protocols (or a direct API the channel serves), at most one per runtime or API.
 Its name becomes that runtime's alias name, its Base URL that protocol's endpoint address when it differs from the
@@ -277,6 +282,12 @@ beside its `rev`: everything `rev` follows except the model list (`storedLaunche
 models restarts nothing, while a rotated key or another address restarts only the processes on it. A node keeps a
 process's `ProcFingerprint` apart from the model fingerprint and restarts only when the former changes; an older hub
 without `proc_rev` keeps the whole-entry key, as before.
+
+After a handoff (epoch 2 or later, the active segment not the first), every turn of the new segment carries the
+segment's choice finished like a pick (`fingerprintSegmentTurn` → `finishModel`): its preparation, its queued inputs and
+each direct send (`logicalSendModel`). A node honors the effort it is sent only with a `model_fingerprint` (`UseEffort`),
+so before this a model or effort changed on the segment after the handoff was saved but not run. Because the preparation
+carries the same fingerprints, the first input runs in the process the switch prepared.
 
 ## Usage source
 

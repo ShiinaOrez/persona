@@ -316,6 +316,7 @@ func (s *Service) accessToken(ctx context.Context, key, refused string) (string,
 			_, _ = s.change(ctx, func(st *syncState) error {
 				if b := st.binding(key); b != nil {
 					b.Health, b.LastError = larksyncwire.HealthNeedsReauth, errorDetail(err)
+					b.FullSync = b.FullSync.Observe(now, 0, connectorwire.SyncReadLoginRefused)
 				}
 				return nil
 			})
@@ -1395,6 +1396,20 @@ func (s *Service) finishRun(ctx context.Context, key, mode string, res larksyncw
 		if health == larksyncwire.HealthNeedsReauth || b.Health == larksyncwire.HealthNeedsReauth && runErr != nil {
 			health = larksyncwire.HealthNeedsReauth
 		}
+		if code := syncHealthCode(health); code != "" || !res.Partial {
+			if imOnly {
+				b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, code)
+			} else {
+				first := !b.FullSync.ActiveFailure()
+				b.FullSync = b.FullSync.Observe(now, 0, code)
+				if code != "" && code != connectorwire.SyncReadLoginRefused && first && b.NextRunAt.After(now) {
+					b.FullSync.FailureSince = b.NextRunAt // a manual failure cannot make the daily slot overdue early
+				}
+				if code == "" && st.effectiveTier(*b) == larksyncwire.TierFull && b.IncrementalSync.State != "" {
+					b.IncrementalSync = b.IncrementalSync.Observe(now, imEvery, "")
+				}
+			}
+		}
 		if imOnly && health == larksyncwire.HealthOK && b.Health == larksyncwire.HealthScopeMissing {
 			// Keep a full run's missing-scope status (e.g. Drive/Wiki) until the next full run clears it.
 		} else {
@@ -1676,6 +1691,7 @@ func (s *Service) remind(ctx context.Context) {
 			days := daysLeft(*b, now)
 			if days <= 0 {
 				b.Health, b.LastError = larksyncwire.HealthNeedsReauth, "authorization ended"
+				b.FullSync = b.FullSync.Observe(now, 0, connectorwire.SyncReadLoginRefused)
 				continue
 			}
 			fresh := false

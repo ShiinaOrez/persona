@@ -71,6 +71,8 @@ import { RAW_TODO_ID_RE, validateExternalPRUrl } from "./blocker-links";
 import { ADD_CHIP_ORDER, DetailAddChip } from "./DetailAddChip";
 import { DecisionsSection } from "./DecisionsSection";
 import { HeldForBriefing } from "./HeldForBriefing";
+import { TodoCategoryEditor } from "../categories/TodoCategoryEditor";
+import type { TodoCategoryCatalog } from "../categories/useTodoCategorySettings";
 import { TodoDetailActions } from "./TodoDetailActions";
 import { DetailAuditDisclosure, ResponsibleSection, ThreadSection } from "./TodoDetailAudit";
 import { TodoAddPRBlockerForm, TodoDetailFocusBanner } from "./TodoDetailFocusBanner";
@@ -88,6 +90,8 @@ const TodoTimeline = lazy(() => import("../../../views/todos/TodoTimelineLazy").
 const ShellQuestion = lazy(() => import("../../../views/ShellQuestionCard"));
 export function TodoDetail({
   todo,
+  categoryCatalog,
+  categoryManager,
   owner,
   activeAgents,
   releasedAgents,
@@ -115,6 +119,8 @@ export function TodoDetail({
   mergeTrainBadge,
 }: {
   todo: Todo;
+  categoryCatalog?: TodoCategoryCatalog;
+  categoryManager?: string;
   owner: string;
   activeAgents: TodoAgent[];
   releasedAgents: TodoAgent[];
@@ -971,6 +977,7 @@ export function TodoDetail({
           {t("todos.cancelled_reason", { reason: cancellationReason(todo) })}
         </p>
       )}
+      {categoryCatalog && <TodoCategoryEditor todo={todo} owner={owner} catalog={categoryCatalog} shownManager={categoryManager} />}
       {failedStart && (
         <p className="mt-2 text-meta leading-[1.6] text-red" data-testid="todo-detail-start-failed">
           {t("todos.start_failed", { error: todo.start_error ?? "" })}

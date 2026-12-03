@@ -69,6 +69,7 @@ func (s *Service) retireDetachedRetry(k [2]string, now time.Time) (*db.SessionWo
 			delete(s.work.gone, current.InteractionID)
 			retired.Work = proto.WorkState{TurnAt: current.TurnAt}
 			retired.WakeAt, retired.InteractionID, retired.Retries = nil, "", 0
+			retired.RateLimitRetries, retired.RateLimitLauncher = 0, ""
 		case current.WakeAt != nil || current.InteractionID != "" || current.Work.RetiredAt != nil:
 			return nil, ""
 		}
@@ -120,10 +121,12 @@ func (s *Service) workStartedObserved(ctx context.Context, machine, sid string, 
 	s.work.init()
 	s.work.started[k] = now
 	delete(s.work.viewed, k)
-	if s.work.triaging[k] {
-		s.work.generation[k]++
-	}
+	s.work.generation[k]++
 	e, ok := s.work.entries[k]
+	if ok && e.Work.By == conversationReplyBy && e.InteractionID != "" {
+		s.work.mu.Unlock()
+		return // Background input is not the owner answering the inferred question.
+	}
 	if !ok || e.Work.Phase == proto.WorkWorking && e.Work.RetiredAt == nil || e.Work.RetiredAt != nil && !newTurn {
 		s.work.mu.Unlock()
 		return
@@ -345,7 +348,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 			if retired, recovered := retiredRetry(c, last); recovered {
 				last = retired
 			} else {
-				last.Retries = 0
+				last.Retries, last.RateLimitRetries, last.RateLimitLauncher = 0, 0, ""
 			}
 			s.putWork(ctx, last)
 		}
@@ -450,11 +453,14 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		if !s.putTriageWork(e, generation) {
 			return
 		}
-	} else if tryBackup {
+	} else if tryBackup || stoppedOnTransientRateLimit(c, e.Work) {
 		if !s.putTriageWork(e, generation) {
 			return
 		}
-		s.tryGatewayFallback(ctx, machine, c)
+		if tryBackup {
+			s.tryGatewayFallback(ctx, machine, c)
+		}
+		s.settleRateLimitStop(ctx, c, e)
 	} else {
 		s.putWork(ctx, e)
 	}
@@ -511,6 +517,9 @@ func carryCounts(e *db.SessionWork, last db.SessionWork, c proto.Session) {
 		if !desyncCarries(c, last.Work.Wait) {
 			e.Retries = 0
 		}
+		if w.On == proto.WaitTransient && transientRateLimited(c) && last.RateLimitLauncher == c.Launcher {
+			e.RateLimitRetries, e.RateLimitLauncher = last.RateLimitRetries, last.RateLimitLauncher
+		}
 	}
 }
 
@@ -546,14 +555,15 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 	if c.PendingInteractions > 0 || c.Status == proto.StatusBlocked {
 		return nil, "", true
 	}
-	if e := c.TurnError; e != "" {
+	if e := c.TurnError; e != "" || transientRateLimited(c) {
 		if proto.UnrecoverableTurnErrorCode(e) != "" || c.TurnErrorKind == proto.TurnErrorUnrecoverable {
 			return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser,
 				Line: workT(l, "conversation_invalid")}, "rule", false
 		}
-		if proto.SilentTurnKind(c.TurnErrorKind) {
-			// The hub's word on a task Agent's turn with no output (silent_turns.go): no model error to ask the user about
-			// and none to continue by itself. Its task's receipt has the "Continue"; a turn Persona's Stop ended stays stopped.
+		if proto.SilentTurnKind(c.TurnErrorKind) || isCleanWorkerProcessExit(c) {
+			// The hub's word on a task Agent's turn with no output (silent_turns.go) or a local worker
+			// process exiting cleanly (0/SIGTERM/SIGKILL, #21106): not a model-service failure that should
+			// pile Needs-You cards on the user.
 			return nil, "", true
 		}
 		if sessionTurnErrorCode(c) == proto.TurnErrorModelFallbackUnavailable {
@@ -567,7 +577,9 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 		}
 		if turnErrorTransient(c) {
 			line := workT(l, "transient_retrying")
-			if c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable {
+			if transientRateLimited(c) {
+				line = workT(l, "rate_limit_retrying")
+			} else if c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable {
 				line = clip(oneLine(workT(l, "upstream_unavailable_retrying", i18n.Args{"error": e})), 120)
 			} else if runtimeStepDesync(c) {
 				line = workT(l, "runtime_step_desync_retrying")
@@ -632,6 +644,21 @@ func limitClock(reset, now time.Time, loc *time.Location) string {
 	return r.Format("01-02 15:04")
 }
 
+// isCleanWorkerProcessExit reports whether a session's turn ended because its
+// local Antigravity worker process exited cleanly (0) or was terminated by
+// SIGTERM/SIGKILL (#21106). That is a local process stop, not a model-service error.
+func isCleanWorkerProcessExit(c proto.Session) bool {
+	if c.TurnErrorKind != "" && c.TurnErrorKind != proto.TurnErrorStopped {
+		return false
+	}
+	switch strings.TrimSpace(c.TurnError) {
+	case "agy acp exited (0)", "agy acp exited (SIGTERM)", "agy acp exited (SIGKILL)":
+		return true
+	default:
+		return false
+	}
+}
+
 // backgroundRule: triageRules' state for c, when it gave one, is its background work's or its /loop's: no turn error
 // came before those (triageRules).
 func backgroundRule(c proto.Session) bool {
@@ -667,7 +694,7 @@ func turnErrorTransient(c proto.Session) bool {
 	case proto.TurnErrorUser, proto.TurnErrorUsageLimit, proto.TurnErrorNoOutput, proto.TurnErrorStopped:
 		return false
 	}
-	return transientError(c.TurnError)
+	return transientRateLimited(c) || transientError(c.TurnError)
 }
 
 // transientError: a model API error worth a "Continue" (the service failed for a moment), not one the user must fix
@@ -689,7 +716,21 @@ func transientError(text string) bool {
 	return modelretry.Temporary(text)
 }
 
-// rateLimitError: a transient error that is a rate limit (429): its "Continue" waits longer (retryBackoff).
+// transientRateLimited is a request throttle eligible for backoff, outside the
+// subscription reset and account pool recovery policies.
+func transientRateLimited(c proto.Session) bool {
+	switch c.TurnErrorKind {
+	case proto.TurnErrorUser, proto.TurnErrorUsageLimit, proto.TurnErrorNoOutput, proto.TurnErrorStopped, proto.TurnErrorUnrecoverable:
+		return false
+	}
+	if c.TurnErrorResetsAt != nil || c.TurnErrorResumes || modelretry.AccountExhausted(c.TurnError) ||
+		modelretry.Permanent(c.TurnError) || runtimeStepDesync(c) {
+		return false
+	}
+	return c.TurnErrorCode == proto.TurnErrorRateLimited || rateLimitError(c.TurnError)
+}
+
+// rateLimitError recognizes rate-limit text from runtimes that do not provide a code.
 func rateLimitError(text string) bool {
 	return modelretry.RateLimited(text)
 }

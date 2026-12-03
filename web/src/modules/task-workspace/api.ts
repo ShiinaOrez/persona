@@ -1,8 +1,21 @@
 // HTTP client, scoped snapshot cache, and pure helpers for the Task Workspace module
 // (/api/v1/modules/task-workspace/*, #19908 P4-6). Kept inside src/modules/task-workspace so
 // zero bytes ship on the first screen or while the module is off.
-import { api, ApiError, credentialOwner, enc, onCredentialChange } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, onCredentialChange, pastHub } from "../../lib/api";
 import { currentHeaders, MANAGER_HEADER } from "../../lib/manager-choice";
+import {
+  BUILTIN_REPOSITORY_PROVIDERS,
+  InvalidRepositoryReply,
+  repositoryRequestOptions,
+  validRepositoryBinding,
+  type RepositoryBinding,
+  type RepositoryCatalog,
+  type RepositoryPreview,
+  type RepositoryProvider,
+  type RepositoryRequestContext,
+  type RepositorySaveInput,
+} from "../../lib/task-repositories";
+import type { TodosV2DigestWindowMinutes } from "../../lib/types";
 import type {
   TodoBoardCounts,
   TodoBoardEntry,
@@ -10,6 +23,9 @@ import type {
   TodoBoardSectionKey,
   TodoChildSummary,
 } from "../../lib/todo-board-wire";
+import type { WorkspaceRules, WorkspaceRulesPatch } from "../../lib/workspace-naming";
+import type { DirectionNotesDeps, DirectionNotesEntry } from "../../views/settings/DirectionNotes";
+import type { RepositoriesTransport } from "../../views/settings/Repositories";
 
 const PREFIX = "/modules/task-workspace";
 
@@ -49,11 +65,293 @@ export interface WorkspaceRepositoryItem {
   verification_status?: string;
 }
 
-export interface WorkspaceHierarchy {
+export interface WorkspaceHierarchyLink {
   task_id: string;
   part_of: string;
+}
+
+export interface WorkspaceHierarchy extends WorkspaceHierarchyLink {
   children: string[];
 }
+
+export type WorkspaceDecisionCauseKind =
+  | "shared_blocker"
+  | "shared_pr"
+  | "shared_parent"
+  | "shared_cause"
+  | "singleton"
+  | (string & {});
+
+export interface WorkspaceDecisionOption {
+  id?: string;
+  label: string;
+  leads_to?: string;
+}
+
+export interface WorkspaceDecisionAsk {
+  outcome?: string;
+  verdict: string;
+  summary?: string;
+  recommend?: string;
+  link?: string;
+  asked_at: string;
+  risk?: string;
+  question?: string;
+  why_owner?: string;
+  options?: WorkspaceDecisionOption[];
+  cost_of_waiting?: string;
+  stands?: string;
+  background?: string;
+  deadline?: string;
+  default?: string;
+  responses?: string[];
+  response?: string;
+  for_briefing?: boolean;
+}
+
+export interface WorkspacePendingDecision {
+  task_id: string;
+  ask_id: string;
+  asked_at: string;
+  ask: WorkspaceDecisionAsk;
+}
+
+export interface WorkspaceDecisionGroup {
+  key: string;
+  cause_kind: WorkspaceDecisionCauseKind;
+  label: string;
+  url?: string;
+  items: WorkspacePendingDecision[];
+  count: number;
+}
+
+export interface WorkspaceDecisionGroups {
+  groups: WorkspaceDecisionGroup[];
+  total_pending: number;
+}
+
+export interface WorkspaceDecisionAnswer {
+  task_id: string;
+  expected_ask_id: string;
+  expected_asked_at: string;
+  option?: string;
+  reply?: string;
+}
+
+export interface WorkspaceDecisionBatch {
+  items: WorkspaceDecisionAnswer[];
+}
+
+export type WorkspaceDecisionErrorCode =
+  | "ask_fence_required"
+  | "ask_stale"
+  | "send_in_doubt"
+  | (string & {});
+
+export interface WorkspaceDecisionFailure {
+  status: number;
+  code?: WorkspaceDecisionErrorCode;
+  message: string;
+}
+
+export interface WorkspaceDecisionResult {
+  task_id: string;
+  ok: boolean;
+  error?: WorkspaceDecisionFailure;
+}
+
+export interface WorkspaceDecisionReceipt {
+  results: WorkspaceDecisionResult[];
+  succeeded: number;
+  failed: number;
+}
+
+export interface WorkspaceReorganizeRequest {
+  ids: string[];
+  part_of?: string;
+  direction_id?: string;
+  include_children?: boolean;
+  transfer_supervision?: boolean;
+}
+
+export interface WorkspaceReorganizedTask {
+  id: string;
+  title: string;
+  part_of: string;
+  direction_id: string;
+}
+
+export interface WorkspaceReorganizeResult {
+  updated: WorkspaceReorganizedTask[];
+  transferred_ids?: string[];
+}
+
+export interface WorkspaceRetitledTask {
+  id: string;
+  old_title: string;
+  new_title: string;
+}
+
+export interface WorkspaceRetitleResult {
+  dry_run: boolean;
+  todos: WorkspaceRetitledTask[];
+}
+
+export type WorkspaceConflictLayer = "static" | "runtime" | "both" | (string & {});
+export type WorkspaceConflictAction = "serialize" | "warn_overridden" | (string & {});
+
+export interface WorkspaceWriteConflict {
+  task_a: string;
+  task_b: string;
+  repo_key: string;
+  layer: WorkspaceConflictLayer;
+  action: WorkspaceConflictAction;
+  static_overlaps?: string[];
+  runtime_files?: string[];
+}
+
+export interface WorkspaceWriteConflicts {
+  conflicts: WorkspaceWriteConflict[];
+}
+
+export type WorkspaceMergeTrainState = "queued" | "active" | "awaiting_approval" | (string & {});
+export type WorkspaceMergeTrainReviewPolicy = "human_review_required" | "auto_merge" | (string & {});
+
+export interface WorkspaceMergeTrainItem {
+  todo_id: string;
+  pr_number?: number;
+  pr_url?: string;
+  state: WorkspaceMergeTrainState;
+  policy: WorkspaceMergeTrainReviewPolicy;
+  approved: boolean;
+  position: number;
+  conflicts: boolean;
+  head_oid?: string;
+  checked_at?: string;
+}
+
+export interface WorkspaceMergeTrainRepoQueue {
+  repo_key: string;
+  head?: WorkspaceMergeTrainItem;
+  queue: WorkspaceMergeTrainItem[];
+}
+
+export interface WorkspaceMergeTrainTodoBadge {
+  repo_key: string;
+  position: number;
+  ahead_pr_url?: string;
+  state: WorkspaceMergeTrainState;
+}
+
+export interface WorkspaceMergeTrainSnapshot {
+  repos: WorkspaceMergeTrainRepoQueue[];
+  by_todo: Record<string, WorkspaceMergeTrainTodoBadge>;
+}
+
+export type WorkspaceSplitPriority = "high" | "normal" | "low";
+
+export interface WorkspaceSplitChild {
+  title: string;
+  notes?: string;
+  priority?: WorkspaceSplitPriority;
+  after_indices?: number[];
+  after?: string[];
+  move_blocker_ids?: string[];
+  copy_repo_links?: boolean;
+}
+
+export interface WorkspaceSplitRequest {
+  children: WorkspaceSplitChild[];
+}
+
+export interface WorkspaceSplitChildResult {
+  id: string;
+  title: string;
+  after?: string[];
+}
+
+export interface WorkspaceSplitResult {
+  source_id: string;
+  children: WorkspaceSplitChildResult[];
+  moved_blockers: number;
+}
+
+export interface WorkspaceMergeRequest {
+  source_id: string;
+  force_with_active_agent?: boolean;
+}
+
+export interface WorkspaceMergeResult {
+  target_id: string;
+  source_id: string;
+  reparented_children: string[];
+  transferred_blockers: number;
+  transferred_links: number;
+}
+
+export type WorkspaceTaskCauseKind = "task" | "decision" | "gate" | "external_run" | (string & {});
+
+export interface WorkspaceTaskCauseRef {
+  kind: WorkspaceTaskCauseKind;
+  id: string;
+}
+
+export interface WorkspaceTraceEvent {
+  kind: string;
+  at: string;
+  cause_ref?: WorkspaceTaskCauseRef;
+}
+
+export interface WorkspaceTraceNode extends WorkspaceTaskCauseRef {
+  events?: WorkspaceTraceEvent[];
+}
+
+export interface WorkspaceTraceEdge {
+  cause: WorkspaceTaskCauseRef;
+  task_id: string;
+  event_index: number;
+}
+
+export interface WorkspaceTaskTrace {
+  task_id: string;
+  manager: string;
+  nodes: WorkspaceTraceNode[];
+  edges: WorkspaceTraceEdge[];
+  truncated?: boolean;
+}
+
+export interface WorkspaceTraceEdgeSummary {
+  key: string;
+  cause: WorkspaceTaskCauseRef;
+  task_id: string;
+  event_index: number;
+  event_kind?: string;
+  event_at?: string;
+  isCycle: boolean;
+  isShared: boolean;
+}
+
+export interface WorkspaceTraceLayerNode {
+  key: string;
+  node: WorkspaceTraceNode;
+  depth: number;
+  isRoot: boolean;
+  /** Edges where this node's events point to an upstream cause. */
+  outgoingCauses: WorkspaceTraceEdgeSummary[];
+  /** Number of downstream edges citing this node as a cause. */
+  downstreamCount: number;
+}
+
+export interface WorkspaceTraceView {
+  rootKey: string;
+  layers: { depth: number; nodes: WorkspaceTraceLayerNode[] }[];
+  cycleEdges: WorkspaceTraceEdgeSummary[];
+  nodeCount: number;
+  edgeCount: number;
+  truncated: boolean;
+}
+
+export const WORKSPACE_DECISION_BATCH_LIMIT = 50;
 
 export interface WorkspaceFilterOption {
   id: string;
@@ -235,11 +533,60 @@ export async function fetchWorkspaceRepositories(
   return repositories;
 }
 
+export function isAbortLikeError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
+export interface WorkspaceRequestOptions {
+  manager?: string;
+  signal?: AbortSignal;
+  owner?: string;
+}
+
 export async function fetchWorkspaceHierarchy(
   taskId: string,
-  opts: { manager?: string; signal?: AbortSignal; owner?: string } = {},
+  opts: WorkspaceRequestOptions = {},
 ): Promise<WorkspaceHierarchy> {
   const res = await api<Partial<WorkspaceHierarchy>>(`${PREFIX}/hierarchy/${enc(taskId)}`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    task_id: res.task_id || taskId,
+    part_of: res.part_of || "",
+    children: Array.isArray(res.children) ? res.children : [],
+  };
+}
+
+export async function setWorkspaceTaskParent(
+  taskId: string,
+  partOf: string,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceHierarchyLink> {
+  const res = await api<Partial<WorkspaceHierarchyLink>>(`${PREFIX}/hierarchy/${enc(taskId)}`, {
+    method: "PUT",
+    json: { part_of: partOf },
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    task_id: res.task_id || taskId,
+    part_of: res.part_of || partOf,
+  };
+}
+
+export async function detachWorkspaceTaskParent(
+  taskId: string,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceHierarchyLink> {
+  const res = await api<Partial<WorkspaceHierarchyLink>>(`${PREFIX}/hierarchy/${enc(taskId)}`, {
+    method: "DELETE",
     headers: managerHeaders(opts.manager),
     signal: opts.signal,
     isAuthContextCurrent: authFence(opts.owner),
@@ -247,7 +594,350 @@ export async function fetchWorkspaceHierarchy(
   return {
     task_id: res.task_id || taskId,
     part_of: res.part_of || "",
+  };
+}
+
+export async function fetchWorkspaceDecisionGroups(
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceDecisionGroups> {
+  const res = await api<Partial<WorkspaceDecisionGroups>>(`${PREFIX}/decisions/groups`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  const groups = Array.isArray(res.groups)
+    ? res.groups.map((g) => ({
+        ...g,
+        items: Array.isArray(g.items) ? g.items : [],
+        count: typeof g.count === "number" ? g.count : Array.isArray(g.items) ? g.items.length : 0,
+      }))
+    : [];
+  const totalPending =
+    typeof res.total_pending === "number"
+      ? res.total_pending
+      : groups.reduce((acc, g) => acc + g.count, 0);
+  return { groups, total_pending: totalPending };
+}
+
+export async function submitWorkspaceDecisionBatch(
+  batch: WorkspaceDecisionBatch,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceDecisionReceipt> {
+  const res = await api<Partial<WorkspaceDecisionReceipt>>(`${PREFIX}/decisions/batch`, {
+    method: "POST",
+    json: {
+      items: batch.items.map((item) => ({
+        task_id: item.task_id,
+        expected_ask_id: item.expected_ask_id,
+        expected_asked_at: item.expected_asked_at,
+        ...(item.option ? { option: item.option } : {}),
+        ...(item.reply ? { reply: item.reply } : {}),
+      })),
+    },
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  const results = Array.isArray(res.results) ? res.results : [];
+  return {
+    results,
+    succeeded: typeof res.succeeded === "number" ? res.succeeded : results.filter((r) => r.ok).length,
+    failed: typeof res.failed === "number" ? res.failed : results.filter((r) => !r.ok).length,
+  };
+}
+
+export async function reorganizeWorkspaceTasks(
+  req: WorkspaceReorganizeRequest,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceReorganizeResult> {
+  const payload: WorkspaceReorganizeRequest = {
+    ids: req.ids,
+    ...(req.part_of !== undefined ? { part_of: req.part_of } : {}),
+    ...(req.direction_id !== undefined ? { direction_id: req.direction_id } : {}),
+    ...(req.include_children ? { include_children: true } : {}),
+    ...(req.transfer_supervision ? { transfer_supervision: true } : {}),
+  };
+  const res = await api<Partial<WorkspaceReorganizeResult>>(`${PREFIX}/reorganize`, {
+    method: "POST",
+    json: payload,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    updated: Array.isArray(res.updated) ? res.updated : [],
+    transferred_ids: Array.isArray(res.transferred_ids) ? res.transferred_ids : [],
+  };
+}
+
+export async function retitleWorkspaceTasks(
+  dryRun: boolean,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceRetitleResult> {
+  const res = await api<Partial<WorkspaceRetitleResult>>(`${PREFIX}/retitle`, {
+    method: "POST",
+    query: dryRun ? { dry_run: "1" } : undefined,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    dry_run: Boolean(res.dry_run ?? dryRun),
+    todos: Array.isArray(res.todos) ? res.todos : [],
+  };
+}
+
+export async function fetchWorkspaceWriteConflicts(
+  opts: WorkspaceRequestOptions & { taskId?: string } = {},
+): Promise<WorkspaceWriteConflicts> {
+  const taskId = opts.taskId?.trim();
+  const res = await api<Partial<WorkspaceWriteConflicts>>(`${PREFIX}/write-conflicts`, {
+    query: taskId ? { task_id: taskId } : undefined,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    conflicts: Array.isArray(res.conflicts) ? res.conflicts : [],
+  };
+}
+
+export async function fetchWorkspaceMergeTrain(
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceMergeTrainSnapshot> {
+  const res = await api<Partial<WorkspaceMergeTrainSnapshot>>(`${PREFIX}/mergetrain`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    repos: Array.isArray(res.repos)
+      ? res.repos.map((r) => ({
+          ...r,
+          queue: Array.isArray(r.queue) ? r.queue : [],
+        }))
+      : [],
+    by_todo: res.by_todo && typeof res.by_todo === "object" ? res.by_todo : {},
+  };
+}
+
+export async function splitWorkspaceTask(
+  taskId: string,
+  req: WorkspaceSplitRequest,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceSplitResult> {
+  const payload: WorkspaceSplitRequest = {
+    children: req.children.map((c) => ({
+      title: c.title,
+      ...(c.notes?.trim() ? { notes: c.notes.trim() } : {}),
+      ...(c.priority ? { priority: c.priority } : {}),
+      ...(c.after_indices && c.after_indices.length > 0 ? { after_indices: c.after_indices } : {}),
+      ...(c.after && c.after.length > 0 ? { after: c.after } : {}),
+      ...(c.move_blocker_ids && c.move_blocker_ids.length > 0 ? { move_blocker_ids: c.move_blocker_ids } : {}),
+      ...(c.copy_repo_links ? { copy_repo_links: true } : {}),
+    })),
+  };
+  const res = await api<Partial<WorkspaceSplitResult>>(`${PREFIX}/tasks/${enc(taskId)}/split`, {
+    method: "POST",
+    json: payload,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    source_id: res.source_id || taskId,
     children: Array.isArray(res.children) ? res.children : [],
+    moved_blockers: typeof res.moved_blockers === "number" ? res.moved_blockers : 0,
+  };
+}
+
+export async function mergeWorkspaceTasks(
+  targetId: string,
+  req: WorkspaceMergeRequest,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceMergeResult> {
+  const payload: WorkspaceMergeRequest = {
+    source_id: req.source_id,
+    ...(req.force_with_active_agent ? { force_with_active_agent: true } : {}),
+  };
+  const res = await api<Partial<WorkspaceMergeResult>>(`${PREFIX}/tasks/${enc(targetId)}/merge`, {
+    method: "POST",
+    json: payload,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    target_id: res.target_id || targetId,
+    source_id: res.source_id || req.source_id,
+    reparented_children: Array.isArray(res.reparented_children) ? res.reparented_children : [],
+    transferred_blockers: typeof res.transferred_blockers === "number" ? res.transferred_blockers : 0,
+    transferred_links: typeof res.transferred_links === "number" ? res.transferred_links : 0,
+  };
+}
+
+export async function fetchWorkspaceTaskTrace(
+  taskId: string,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceTaskTrace> {
+  const res = await api<Partial<WorkspaceTaskTrace>>(`${PREFIX}/tasks/${enc(taskId)}/trace`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+  return {
+    task_id: res.task_id || taskId,
+    manager: res.manager || opts.manager || "",
+    nodes: Array.isArray(res.nodes) ? res.nodes : [],
+    edges: Array.isArray(res.edges) ? res.edges : [],
+    truncated: Boolean(res.truncated),
+  };
+}
+
+export function traceNodeKey(ref: WorkspaceTaskCauseRef): string {
+  return `${ref.kind}:${ref.id}`;
+}
+
+/**
+ * Organizes a raw server causal trace graph into finite BFS depth layers from the root task,
+ * safely identifying cycles (back-edges to equal/shallower depth or ancestors) and shared
+ * branching causes without ever looping infinitely.
+ */
+export function buildCausalTraceView(trace: WorkspaceTaskTrace): WorkspaceTraceView {
+  const rootRef: WorkspaceTaskCauseRef = { kind: "task", id: trace.task_id };
+  const rootKey = traceNodeKey(rootRef);
+
+  const nodeMap = new Map<string, WorkspaceTraceNode>();
+  for (const node of trace.nodes) {
+    const k = traceNodeKey(node);
+    if (!nodeMap.has(k)) nodeMap.set(k, node);
+  }
+  if (!nodeMap.has(rootKey)) {
+    nodeMap.set(rootKey, { ...rootRef, events: [] });
+  }
+
+  // Group edges by downstream task node key (an event in task_id was caused by edge.cause).
+  const edgesByTask = new Map<string, WorkspaceTraceEdge[]>();
+  const downstreamCounts = new Map<string, number>();
+  for (const edge of trace.edges) {
+    const fromKey = traceNodeKey({ kind: "task", id: edge.task_id });
+    const causeKey = traceNodeKey(edge.cause);
+    const list = edgesByTask.get(fromKey);
+    if (list) list.push(edge);
+    else edgesByTask.set(fromKey, [edge]);
+    downstreamCounts.set(causeKey, (downstreamCounts.get(causeKey) ?? 0) + 1);
+    if (!nodeMap.has(causeKey)) {
+      nodeMap.set(causeKey, { kind: edge.cause.kind, id: edge.cause.id });
+    }
+  }
+
+  // BFS from root to compute shortest upstream depth per reachable node.
+  const depthByKey = new Map<string, number>([[rootKey, 0]]);
+  const queue: string[] = [rootKey];
+  for (let i = 0; i < queue.length; i++) {
+    const curKey = queue[i]!;
+    const curDepth = depthByKey.get(curKey)!;
+    for (const edge of edgesByTask.get(curKey) ?? []) {
+      const causeKey = traceNodeKey(edge.cause);
+      if (!depthByKey.has(causeKey)) {
+        depthByKey.set(causeKey, curDepth + 1);
+        queue.push(causeKey);
+      }
+    }
+  }
+
+  // Any orphan nodes still returned by the server attach at maxDepth + 1 so nothing is dropped.
+  let maxDepth = 0;
+  for (const d of depthByKey.values()) {
+    if (d > maxDepth) maxDepth = d;
+  }
+  for (const key of nodeMap.keys()) {
+    if (!depthByKey.has(key)) {
+      depthByKey.set(key, maxDepth + 1);
+    }
+  }
+
+  // Detect cycle edges via DFS path tracking over the directed graph (node -> upstream cause).
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const cycleEdgeKeys = new Set<string>();
+  const edgeId = (e: WorkspaceTraceEdge, idx: number) =>
+    `${e.task_id}#${e.event_index}->${traceNodeKey(e.cause)}:${idx}`;
+
+  const dfs = (key: string) => {
+    visiting.add(key);
+    const list = edgesByTask.get(key) ?? [];
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!;
+      const nextKey = traceNodeKey(e.cause);
+      if (visiting.has(nextKey)) {
+        cycleEdgeKeys.add(edgeId(e, i));
+      } else if (!visited.has(nextKey)) {
+        dfs(nextKey);
+      }
+    }
+    visiting.delete(key);
+    visited.add(key);
+  };
+  dfs(rootKey);
+  for (const key of nodeMap.keys()) {
+    if (!visited.has(key)) dfs(key);
+  }
+
+  const cycleEdges: WorkspaceTraceEdgeSummary[] = [];
+  const layerBuckets = new Map<number, WorkspaceTraceLayerNode[]>();
+
+  for (const [key, node] of nodeMap) {
+    const depth = depthByKey.get(key) ?? 0;
+    const rawEdges = edgesByTask.get(key) ?? [];
+    const outgoingCauses: WorkspaceTraceEdgeSummary[] = rawEdges.map((edge, idx) => {
+      const ev = node.events?.[edge.event_index];
+      const eKey = edgeId(edge, idx);
+      const causeKey = traceNodeKey(edge.cause);
+      const isCycle = cycleEdgeKeys.has(eKey);
+      const isShared = (downstreamCounts.get(causeKey) ?? 0) > 1;
+      const summary: WorkspaceTraceEdgeSummary = {
+        key: eKey,
+        cause: edge.cause,
+        task_id: edge.task_id,
+        event_index: edge.event_index,
+        ...(ev?.kind ? { event_kind: ev.kind } : {}),
+        ...(ev?.at ? { event_at: ev.at } : {}),
+        isCycle,
+        isShared,
+      };
+      if (isCycle) cycleEdges.push(summary);
+      return summary;
+    });
+
+    const layerNode: WorkspaceTraceLayerNode = {
+      key,
+      node,
+      depth,
+      isRoot: key === rootKey,
+      outgoingCauses,
+      downstreamCount: downstreamCounts.get(key) ?? 0,
+    };
+    const bucket = layerBuckets.get(depth);
+    if (bucket) bucket.push(layerNode);
+    else layerBuckets.set(depth, [layerNode]);
+  }
+
+  const layers = [...layerBuckets.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([depth, nodes]) => ({ depth, nodes }));
+
+  return {
+    rootKey,
+    layers,
+    cycleEdges,
+    nodeCount: nodeMap.size,
+    edgeCount: trace.edges.length,
+    truncated: Boolean(trace.truncated),
   };
 }
 
@@ -373,5 +1063,245 @@ export function resolveTaskWorkspaceContext(
     ...(matchedEntry?.parent_title ? { parentTitle: matchedEntry.parent_title } : {}),
     ...(matchedEntry?.child_summary && matchedEntry.child_summary.total > 0 ? { childSummary: matchedEntry.child_summary } : {}),
     foldedCount: matchedEntry?.folded_count ?? 0,
+  };
+}
+
+// ── P4-8 Workspace Settings configuration clients ─────────────────────────────
+
+export type WorkspaceTaskPreference = "prefer-existing" | "prefer-new";
+
+export interface WorkspaceProfile {
+  manager: string;
+  workspace_rules?: WorkspaceRules;
+  effective_workspace_rules?: WorkspaceRules;
+  system_defaults?: WorkspaceRules;
+  workspace_naming_version?: string;
+  task_workspace_preference?: WorkspaceTaskPreference;
+}
+
+export interface WorkspaceProfileEdit {
+  workspace_rules?: WorkspaceRulesPatch;
+  task_workspace_preference?: WorkspaceTaskPreference;
+}
+
+export interface WorkspaceAttentionPrefs {
+  manager: string;
+  digest_window_minutes: TodosV2DigestWindowMinutes;
+}
+
+export interface WorkspaceDirectionConfig extends WorkspaceDirectionItem {
+  notes?: string;
+  notes_at?: string;
+}
+
+export async function fetchWorkspaceProfile(
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceProfile> {
+  return api<WorkspaceProfile>(`${PREFIX}/workspace-profiles`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+}
+
+export async function updateWorkspaceProfile(
+  edit: WorkspaceProfileEdit,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceProfile> {
+  return api<WorkspaceProfile>(`${PREFIX}/workspace-profiles`, {
+    method: "PUT",
+    json: edit,
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+}
+
+export async function fetchWorkspaceAttentionPrefs(
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceAttentionPrefs> {
+  return api<WorkspaceAttentionPrefs>(`${PREFIX}/attention-prefs`, {
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    dedupe: false,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+}
+
+export async function saveWorkspaceAttentionPrefs(
+  minutes: TodosV2DigestWindowMinutes,
+  opts: WorkspaceRequestOptions = {},
+): Promise<WorkspaceAttentionPrefs> {
+  return api<WorkspaceAttentionPrefs>(`${PREFIX}/attention-prefs`, {
+    method: "PUT",
+    json: { digest_window_minutes: minutes },
+    headers: managerHeaders(opts.manager),
+    signal: opts.signal,
+    isAuthContextCurrent: authFence(opts.owner),
+  });
+}
+
+/**
+ * DirectionNotes transport backed by `/api/v1/modules/task-workspace/directions*`.
+ * Tracks each direction's latest `notes_at` revision for optimistic concurrency on PUT.
+ */
+export function workspaceDirectionNotesDeps(manager: string, owner?: string): DirectionNotesDeps {
+  const notesAtById = new Map<string, string | null>();
+  return {
+    list: async (): Promise<DirectionNotesEntry[]> => {
+      const res = await api<{ manager?: string; directions?: WorkspaceDirectionConfig[] }>(`${PREFIX}/directions`, {
+        headers: managerHeaders(manager),
+        dedupe: false,
+        isAuthContextCurrent: authFence(owner),
+      });
+      if (res.manager && res.manager !== manager) {
+        throw new Error("Direction list returned another assistant");
+      }
+      const list = Array.isArray(res.directions) ? res.directions : [];
+      notesAtById.clear();
+      return list.map((d) => {
+        notesAtById.set(d.id, d.notes_at ?? null);
+        return {
+          id: d.id,
+          name: d.name,
+          title: d.title,
+          project: d.project,
+          ended: Boolean(d.ended_at),
+          notes: d.notes,
+          notes_at: d.notes_at,
+        };
+      });
+    },
+    save: async (id: string, notes: string): Promise<string> => {
+      const expectedAt = notesAtById.get(id);
+      const res = await api<{ notes?: string; notes_at?: string }>(`${PREFIX}/directions/${enc(id)}/notes`, {
+        method: "PUT",
+        json: expectedAt ? { notes, notes_at: expectedAt } : { notes },
+        headers: managerHeaders(manager),
+        isAuthContextCurrent: authFence(owner),
+      });
+      notesAtById.set(id, res.notes_at ?? null);
+      return res.notes ?? "";
+    },
+  };
+}
+
+function isSafeRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validProviderRow(value: unknown): value is RepositoryProvider {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Partial<RepositoryProvider>;
+  return typeof p.id === "string" && p.id.length > 0
+    && typeof p.name === "string" && p.name.length > 0
+    && typeof p.builtin === "boolean"
+    && Array.isArray(p.hosts) && p.hosts.every((h) => typeof h === "string")
+    && (p.state === "available" || p.state === "off");
+}
+
+/**
+ * Repositories CRUD transport backed by `/api/v1/modules/task-workspace/repositories*`,
+ * adapting the module's flattened preview response and receipt-only delete response to
+ * match `Repositories`'s expected contracts.
+ */
+export function createWorkspaceRepositoriesTransport(): RepositoriesTransport {
+  const repoPrefix = `${PREFIX}/repositories`;
+  return {
+    loadCatalog: async (context: RepositoryRequestContext): Promise<RepositoryCatalog> => {
+      const result = await api<RepositoryCatalog>(repoPrefix, repositoryRequestOptions(context));
+      if (!context.isCurrent() || result?.manager !== context.manager || !isSafeRevision(result.catalog_revision)
+        || !Array.isArray(result.repositories)
+        || !result.repositories.every((r) => validRepositoryBinding(r, true))) {
+        throw new InvalidRepositoryReply("Invalid workspace repository catalog response");
+      }
+      return {
+        ...result,
+        supports_repository_references: result.supports_repository_references ?? true,
+      };
+    },
+    loadProviders: async (context: RepositoryRequestContext): Promise<readonly RepositoryProvider[]> => {
+      let result: { manager?: string; providers?: RepositoryProvider[] };
+      try {
+        result = await api<typeof result>(`${repoPrefix}/providers`, repositoryRequestOptions(context));
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 404 && context.isCurrent()) {
+          return BUILTIN_REPOSITORY_PROVIDERS;
+        }
+        throw failure;
+      }
+      if (!context.isCurrent() || result.manager !== context.manager || !Array.isArray(result.providers)
+        || !result.providers.every(validProviderRow)) {
+        throw new Error("Invalid workspace repository providers response");
+      }
+      return result.providers;
+    },
+    preview: async (context: RepositoryRequestContext, input: RepositorySaveInput, signal?: AbortSignal): Promise<RepositoryPreview> => {
+      const result = await api<{ manager?: string; repository?: RepositoryBinding }>(`${repoPrefix}/preview`, {
+        ...repositoryRequestOptions(context),
+        method: "POST",
+        json: input,
+        timeout: pastHub(8_000),
+        signal,
+      });
+      const repo = result?.repository;
+      if (!context.isCurrent() || result?.manager !== context.manager || !repo
+        || typeof repo.provider !== "string" || typeof repo.instance_url !== "string"
+        || typeof repo.path !== "string" || typeof repo.canonical_url !== "string") {
+        throw new InvalidRepositoryReply("Invalid workspace repository preview");
+      }
+      const identity = {
+        provider: repo.provider,
+        instance_url: repo.instance_url,
+        path: repo.path,
+        canonical_url: repo.canonical_url,
+      };
+      if (input.save_mode === "reference" && (identity.provider !== "reference" || typeof repo.name !== "string" || !repo.name.trim())) {
+        throw new InvalidRepositoryReply("Invalid workspace reference preview");
+      }
+      return {
+        identity,
+        name: repo.name,
+        provider_name: repo.provider_name,
+        agent_check_url: repo.agent_check_url,
+      };
+    },
+    save: async (context: RepositoryRequestContext, input: RepositorySaveInput, id?: string): Promise<RepositoryBinding> => {
+      const path = id ? `${repoPrefix}/${enc(id)}` : repoPrefix;
+      const result = await api<{ manager?: string; repository?: RepositoryBinding }>(path, {
+        ...repositoryRequestOptions(context),
+        method: id ? "PUT" : "POST",
+        json: input,
+        timeout: pastHub(8_000),
+      });
+      const reference = input.save_mode === "reference";
+      if (!context.isCurrent() || result?.manager !== context.manager || !validRepositoryBinding(result.repository, true)
+        || (id && result.repository.id !== id) || (reference && result.repository.provider !== "reference")) {
+        throw new InvalidRepositoryReply("Invalid saved workspace repository");
+      }
+      return result.repository;
+    },
+    unbind: async (context: RepositoryRequestContext, id: string): Promise<{ receipt?: string }> => {
+      const result = await api<{ receipt?: string }>(`${repoPrefix}/${enc(id)}`, {
+        ...repositoryRequestOptions(context),
+        method: "DELETE",
+        timeout: pastHub(8_000),
+      });
+      if (!context.isCurrent()) throw new Error("The editor connection changed");
+      return { receipt: result?.receipt };
+    },
+    restore: async (context: RepositoryRequestContext, id: string, receipt: string): Promise<{ repository?: RepositoryBinding }> => {
+      const result = await api<{ manager?: string; repository?: RepositoryBinding }>(`${repoPrefix}/${enc(id)}/restore`, {
+        ...repositoryRequestOptions(context),
+        method: "POST",
+        json: { receipt },
+        timeout: pastHub(8_000),
+      });
+      if (!context.isCurrent() || result?.manager !== context.manager) {
+        throw new InvalidRepositoryReply("Invalid restored workspace repository");
+      }
+      return { repository: result.repository };
+    },
   };
 }

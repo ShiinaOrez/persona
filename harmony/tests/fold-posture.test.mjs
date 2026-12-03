@@ -301,12 +301,12 @@ test('64vp icon rail, 3-dot header, 3-tab Live Workbench, relay wiring, and bord
 
   // Rebuilt AgentListPage rail mode: 40x40 avatars with status marks & bindTips, zero repo outline in rail mode.
   assert.match(agents, /@Builder railAvatar\(binding: BoundAgentRow\)[\s\S]*\.width\(40\)[\s\S]*\.height\(40\)[\s\S]*\.bindTips\(/);
-  const resultList = agents.slice(agents.indexOf('  @Builder resultList()'), agents.indexOf('  build()'));
+  const resultList = agents.slice(agents.indexOf('  @Builder resultList()'), agents.indexOf('  build()', agents.indexOf('  @Builder resultList()')));
   assert.match(resultList, /if \(this\.rail\) \{[\s\S]*this\.railAvatar\(rowBinding\)[\s\S]*id\('agents\.rail\.list'\)[\s\S]*\} else \{[\s\S]*AgentRepositoryRows\(/);
   // Wide split agentRow uses live motion marks & PhoneStyle.cardBorder.
   const wideRow = agents.slice(agents.indexOf('  @Builder agentRow('), agents.indexOf('  @Builder rowContext('));
   assert.match(wideRow, /NeedsYouPulseDot\(/);
-  assert.match(wideRow, /WorkingArcSpinner\(/);
+  assert.match(wideRow, /SessionWorkingDot\(/);
   assert.match(agents, /PhoneStyle\.cardBorder\(/);
 
   // Duplicate place suppression in AgentDirectoryRowContent & ProjectsPage + worktree dividers & borderless card styling.
@@ -425,7 +425,9 @@ test('wide XiaoYi settings, SettingsDirectory tint, module.json5 window modes, a
 
   assert.match(index, /@Monitor\('environment\.foldStatus',\s*'environment\.foldDisplayMode',\s*'environment\.windowWidthPx',\s*'environment\.windowHeightPx'\)/);
   assert.match(index, /wasTriFold\s*!==\s*isNowTriFold/);
-  assert.match(index, /constraintSize\(\{\s*maxWidth:\s*440\s*\}\)/);
+  const firstRun = readFileSync(new URL('../entry/src/main/ets/components/PhoneFirstRun.ets', import.meta.url), 'utf8');
+  assert.match(index, /if \(!this\.model\.profile\.id\) \{[\s\S]*PhoneFirstRun\(/);
+  assert.match(firstRun, /constraintSize\(\{\s*maxWidth:\s*this\.viewportWidth\s*>=\s*600\s*\?\s*380\s*:\s*360\s*\}\)/);
   assert.match(index, /if \(!this\.wide\(\) \|\| !this\.model\.profile\.id\)[\s\S]*phone_xiaoyi/);
   assert.match(index, /bindSheet\(!this\.model\.profile\.id && this\.phoneSettingsShown/);
 

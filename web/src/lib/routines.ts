@@ -3,6 +3,7 @@
 // its next run is; iOS still writes it in 12-hour time, #7499), what the editor checks, and the body it saves.
 // Pure functions of their arguments (`now` passed in), so they are tested without a DOM.
 import { formatDate, t } from "../i18n";
+import { agentName } from "./agent-kind";
 import { launcherTitle, type Named } from "./provider-names";
 import { splitSkillDraft } from "./skill-mentions";
 
@@ -369,7 +370,10 @@ export function taskExecutionSummary(ex: Pick<TaskExecution, "launcher" | "agent
   const title = launcherTitle(ex.launcher, names);
   const known = names?.find((l) => l.name === ex.launcher);
   const agent = ex.agent || known?.agent_type || known?.agent || (["claude", "codex"].includes(ex.launcher) ? ex.launcher : "");
-  return [title || fallback, agent !== title ? agent : "", ex.model || fallback, ex.effort || fallback].filter(Boolean).join(" · ");
+  // the engine once: not after a launcher title that already names it ("Claude Code · RelayGate" runs claude)
+  const shownTitle = (title || "").toLowerCase();
+  const named = Boolean(agent) && [agent, agentName(agent)].some((w) => w && shownTitle.includes(w.toLowerCase()));
+  return [title || fallback, named ? "" : agent, ex.model || fallback, ex.effort || fallback].filter(Boolean).join(" · ");
 }
 
 /** The effective execution context, or a legacy task's explicit settings; `danger` for "Allow all".
@@ -494,13 +498,15 @@ export function taskInputSettings(d: Task, saved?: Task | null): Record<string, 
   // Presence distinguishes a deliberate rule change from an old client's repeat echo.
   body.cron = d.repeat === "cron" ? (d.cron ?? "").trim() : "";
   body.session_id = d.session_id ?? "";
-  if ((d.push ?? "") !== (saved?.push ?? "")) body.push = d.push ?? "";
+  const push = d.push ?? "";
+  if (saved ? push !== (saved.push ?? "") : d.repeat !== "once" || push !== "") body.push = push;
   if (d.repeat !== "once" && Boolean(d.fresh_each_run) !== Boolean(saved?.fresh_each_run)) body.fresh_each_run = Boolean(d.fresh_each_run);
   return body;
 }
 
 /** The JSON for POST (no `saved`) or PUT. Execution overrides are sparse; empty explicitly restores inheritance.
- *  `push` goes only when changed from `saved`. `session_id` "" makes runs use the task's own conversation; `at` is left out when there is none (Go can't read "").
+ *  On PUT `push` goes only when changed from `saved`; on POST recurring tasks always send `push` (so explicit "" overrides the hub's "asked" default) while one-offs omit "".
+ *  `session_id` "" makes runs use the task's own conversation; `at` is left out when there is none (Go can't read "").
  *  `until` follows untilBody: omit to keep, null to clear. Changed state text includes the revision the editor started with. */
 export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> {
   const prompt = d.prompt.trim();
@@ -627,9 +633,9 @@ export const TEMPLATES: Template[] = [
   },
 ];
 
-/** A blank task: every workday at 09:00. */
+/** A blank task: every workday at 09:00, pushing only when it alerts. */
 export function blankTask(): Task {
-  return { id: "", title: "", prompt: "", repeat: "daily", time: "09:00", weekdays: WORKDAYS, every_minutes: 30, enabled: true };
+  return { id: "", title: "", prompt: "", repeat: "daily", time: "09:00", weekdays: WORKDAYS, every_minutes: 30, enabled: true, push: "asked" };
 }
 
 export function fromTemplate(t: Template): Task {

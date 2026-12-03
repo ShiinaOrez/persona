@@ -252,8 +252,14 @@ export function PlanPill({ todos, live, onClose }: { todos: Todo[]; live?: boole
       <div
         ref={wrap}
         className="inline-flex items-center justify-center"
-        onMouseEnter={() => setMode((m) => (m === "closed" ? "hover" : m))}
-        onMouseLeave={() => setMode((m) => (m === "hover" ? "closed" : m))}
+        onMouseEnter={() => {
+          if (document.documentElement.classList.contains("is-spatial")) return;
+          setMode((m) => (m === "closed" ? "hover" : m));
+        }}
+        onMouseLeave={() => {
+          if (document.documentElement.classList.contains("is-spatial")) return;
+          setMode((m) => (m === "hover" ? "closed" : m));
+        }}
       >
         <button
           ref={pill}

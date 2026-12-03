@@ -28,7 +28,7 @@ export function ReviewBadge({ todo, className }: { todo: Todo; className?: strin
     <span data-testid="review-badge" className={cx("inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11.5px] font-semibold", TONE[badge.tone], className)}>
       <Icon name="target" size={11} stroke={2.2} />
       {badge.label}
-      {count && <span className="font-medium tabular-nums opacity-80">· {count}</span>}
+      {count && <span className="font-medium tabular-nums opacity-80">· {t("todos.acceptance_progress", { count })}</span>}
     </span>
   );
 }

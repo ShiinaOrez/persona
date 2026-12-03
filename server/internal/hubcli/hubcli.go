@@ -105,7 +105,11 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		if len(rest) != 1 {
 			return usageError("hub publish-packages requires one staging directory")
 		}
-		return update.PublishPackages(rest[0], identity.NodeBinaryDir(), build)
+		preflight, err := upgrade.PublishedHubPolicy()
+		if err != nil {
+			return err
+		}
+		return update.PublishPackages(rest[0], identity.NodeBinaryDir(), build, preflight)
 	case "sync-local-node": // deploy.sh can restart a Hub without an edge
 		if len(rest) != 0 {
 			return noArguments(sub)

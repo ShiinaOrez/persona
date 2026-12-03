@@ -3,9 +3,9 @@
 // stable filter options), aligns with `todos_v2` status buckets while excluding pure personal errands,
 // supports Direction / Repository / Stale filtering, degrades gracefully on 404/offline, and opens
 // Core `/tasks/:id` (`TaskDetailView`) on click.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { TasksPageSlotProps } from "../../core/module-host";
-import { getCachedTaskDetail, readTaskDetail, setCachedTaskDetail, taskCompositeKey, type TaskSummary } from "../../features/tasks";
+import { getCachedTaskDetail, taskCompositeKey, type TaskSummary } from "../../features/tasks";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { ago } from "../../lib/format";
@@ -19,13 +19,25 @@ import {
   fetchWorkspaceBoard,
   fetchWorkspaceDirections,
   fetchWorkspaceRepositories,
+  fetchWorkspaceWriteConflicts,
   getCachedWorkspaceSnapshot,
   isWorkspaceManagerOfflineError,
   isWorkspaceModuleUnavailableError,
   parseStaleHours,
   type WorkspaceDirectionItem,
   type WorkspaceRepositoryItem,
+  type WorkspaceWriteConflict,
 } from "./api";
+import {
+  WorkspaceConflictsPanel,
+  WorkspaceDecisionsPanel,
+  WorkspaceMaintenancePanel,
+  WorkspaceMergeTrainPanel,
+  type WorkspaceTaskOption,
+} from "./TaskWorkspaceGovernance";
+import { useTaskTitleHydration } from "./useTaskTitleHydration";
+
+type CockpitView = "board" | "decisions" | "conflicts" | "mergetrain" | "maintenance";
 
 type BucketTone = "attention" | "ai" | "green" | "orange" | "muted";
 
@@ -93,9 +105,13 @@ export function TaskWorkspaceBoard({
   detailPane,
 }: TasksPageSlotProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const currentScope = `${owner}\u0000${manager?.trim() || ""}`;
   const initialSnap = getCachedWorkspaceSnapshot(owner, manager);
 
-  const [board, setBoard] = useState<TodoBoardProjection | null>(() => initialSnap?.board ?? null);
+  const [boardState, setBoardState] = useState<{ scope: string; data: TodoBoardProjection | null }>(() => ({
+    scope: currentScope,
+    data: initialSnap?.board ?? null,
+  }));
   const [directions, setDirections] = useState<WorkspaceDirectionItem[]>(() => initialSnap?.directions ?? []);
   const [repositories, setRepositories] = useState<WorkspaceRepositoryItem[]>(() => initialSnap?.repositories ?? []);
   const [loading, setLoading] = useState(!initialSnap?.board);
@@ -112,23 +128,61 @@ export function TaskWorkspaceBoard({
 
   // Closed buckets collapse by default; user toggles are preserved while on the board.
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ done: true, cancelled: true });
-  const [hydratedTitles, setHydratedTitles] = useState<Record<string, { title: string; updated_at?: string; waitReason?: string; manager?: string }>>({});
-  const hydratedRef = useRef(new Set<string>());
+
+  // Progressive-disclosure cockpit view (defaults to the focused Board view).
+  const [cockpitView, setCockpitView] = useState<CockpitView>("board");
+  const [writeConflicts, setWriteConflicts] = useState<WorkspaceWriteConflict[]>([]);
+  const [conflictsLoading, setConflictsLoading] = useState(false);
+  const [conflictsError, setConflictsError] = useState<unknown>(null);
+  const [conflictsReload, setConflictsReload] = useState(0);
+  const [liveDecisionCount, setLiveDecisionCount] = useState<number | null>(null);
 
   const hasActiveFilters = Boolean(directionFilter || repositoryFilter || staleOnly);
+  const scopeMatches = boardState.scope === currentScope;
+  const board = scopeMatches ? boardState.data : (initialSnap?.board ?? null);
+  const isColdLoading = (loading || !scopeMatches) && !board;
 
   // Reset scope-specific filter selections when owner or target manager changes.
   useEffect(() => {
     const snap = getCachedWorkspaceSnapshot(owner, manager);
-    setBoard(snap?.board ?? null);
+    setBoardState({ scope: currentScope, data: snap?.board ?? null });
     setDirections(snap?.directions ?? []);
     setRepositories(snap?.repositories ?? []);
+    setBoardError(null);
+    setLoading(!snap?.board);
     setDirectionFilter("");
     setRepositoryFilter("");
     setStaleOnly(false);
-    setHydratedTitles({});
-    hydratedRef.current.clear();
-  }, [owner, manager]);
+    setCockpitView("board");
+    setWriteConflicts([]);
+    setConflictsError(null);
+    setLiveDecisionCount(null);
+  }, [owner, manager, currentScope]);
+
+  // Fetch active write-scope conflicts so the toolbar badge reflects live conflicts without opening a drawer.
+  useEffect(() => {
+    const ac = new AbortController();
+    setConflictsLoading(true);
+    setConflictsError(null);
+    fetchWorkspaceWriteConflicts({ manager, signal: ac.signal, owner })
+      .then((res) => {
+        if (ac.signal.aborted || credentialOwner() !== owner) return;
+        setWriteConflicts(res.conflicts);
+        setConflictsLoading(false);
+      })
+      .catch((err) => {
+        if (ac.signal.aborted || credentialOwner() !== owner) return;
+        // 404 when task-workspace is disabled on this Manager is handled by board unavailable state.
+        if (isWorkspaceModuleUnavailableError(err)) {
+          setWriteConflicts([]);
+          setConflictsLoading(false);
+          return;
+        }
+        setConflictsError(err);
+        setConflictsLoading(false);
+      });
+    return () => ac.abort();
+  }, [owner, manager, refreshTick, localRefresh, conflictsReload]);
 
   // Fetch directions & repositories catalogs for complete filter pickers (non-fatal if absent).
   useEffect(() => {
@@ -153,8 +207,9 @@ export function TaskWorkspaceBoard({
   // Fetch the multi-bucket board projection from /api/v1/modules/task-workspace/board.
   useEffect(() => {
     const ac = new AbortController();
+    const snap = getCachedWorkspaceSnapshot(owner, manager);
     setBoardError(null);
-    setLoading((prev) => prev || !board);
+    setLoading((prev) => prev || (!snap?.board && !hasActiveFilters) || !board);
 
     fetchWorkspaceBoard({
       manager,
@@ -167,7 +222,7 @@ export function TaskWorkspaceBoard({
     })
       .then((next) => {
         if (ac.signal.aborted || credentialOwner() !== owner) return;
-        setBoard(next);
+        setBoardState({ scope: currentScope, data: next });
         setBoardError(null);
         setLoading(false);
       })
@@ -179,7 +234,7 @@ export function TaskWorkspaceBoard({
 
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, manager, directionFilter, repositoryFilter, staleOnly, staleHours, refreshTick, localRefresh]);
+  }, [owner, manager, currentScope, directionFilter, repositoryFilter, staleOnly, staleHours, refreshTick, localRefresh]);
 
   const taskById = useMemo(() => {
     const map = new Map<string, TaskSummary>();
@@ -189,44 +244,25 @@ export function TaskWorkspaceBoard({
     return map;
   }, [tasks]);
 
-  // Hydrate titles for visible open entries that were outside Core's first page of /api/v1/tasks.
-  useEffect(() => {
-    if (!board) return;
-    const missing: string[] = [];
+  const visibleHydrateIds = useMemo(() => {
+    if (!board) return [];
+    const ids: string[] = [];
     for (const group of board.status_groups) {
       if (CLOSED_BUCKETS.has(group.key) && collapsed[group.key] !== false) continue;
       for (const entry of group.entries) {
-        if (missing.length >= MAX_COLD_HYDRATE) break;
-        const id = entry.todo_id;
-        if (taskById.has(id) || hydratedRef.current.has(id) || getCachedTaskDetail(manager, id)) continue;
-        missing.push(id);
+        ids.push(entry.todo_id);
       }
-      if (missing.length >= MAX_COLD_HYDRATE) break;
     }
-    if (!missing.length) return;
-    const ac = new AbortController();
-    for (const id of missing) {
-      hydratedRef.current.add(id);
-      readTaskDetail(id, { manager, signal: ac.signal, owner })
-        .then((res) => {
-          if (ac.signal.aborted || credentialOwner() !== owner) return;
-          setCachedTaskDetail(res.task.manager || manager, id, res);
-          setHydratedTitles((prev) => ({
-            ...prev,
-            [id]: {
-              title: res.task.title,
-              updated_at: res.task.updated_at,
-              waitReason: res.task.wait?.reason,
-              manager: res.task.manager,
-            },
-          }));
-        })
-        .catch(() => {
-          // Leave clean fallback label without spamming retries.
-        });
-    }
-    return () => ac.abort();
-  }, [board, collapsed, taskById, manager, owner]);
+    return ids;
+  }, [board, collapsed]);
+
+  const { hydratedById: hydratedTitles, resolveTaskTitle } = useTaskTitleHydration({
+    taskIds: visibleHydrateIds,
+    manager,
+    owner,
+    knownTasks: taskById,
+    maxBatch: MAX_COLD_HYDRATE,
+  });
 
   // Direction & repository lookup maps from the board projection.
   const directionByTask = useMemo(() => {
@@ -285,6 +321,42 @@ export function TaskWorkspaceBoard({
     if (!board) return [];
     return board.status_groups.filter((g) => g.total_count > 0 || g.entries.length > 0);
   }, [board]);
+
+  const workspaceTaskOptions = useMemo<WorkspaceTaskOption[]>(() => {
+    const seen = new Set<string>();
+    const options: WorkspaceTaskOption[] = [];
+    const sourceBoard = unfilteredSnap?.board ?? board;
+    for (const group of sourceBoard?.status_groups ?? []) {
+      for (const entry of group.entries) {
+        if (seen.has(entry.todo_id)) continue;
+        seen.add(entry.todo_id);
+        const title = resolveTaskTitle(entry.todo_id, entry.todo_id);
+        options.push({
+          id: entry.todo_id,
+          title,
+          directionLabel: directionByTask.get(entry.todo_id)?.label,
+          parentTitle: entry.parent_title,
+        });
+      }
+    }
+    for (const item of tasks) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      options.push({
+        id: item.id,
+        title: item.title,
+        directionLabel: directionByTask.get(item.id)?.label,
+      });
+    }
+    return options;
+  }, [unfilteredSnap?.board, board, tasks, resolveTaskTitle, directionByTask]);
+
+  const pendingDecisionCount = liveDecisionCount ?? board?.pending_decisions?.length ?? 0;
+
+  const resolveBoardTaskTitle = useCallback(
+    (id: string) => resolveTaskTitle(id, id),
+    [resolveTaskTitle],
+  );
 
   const handleRefresh = useCallback(() => {
     setLocalRefresh((n) => n + 1);
@@ -413,8 +485,9 @@ export function TaskWorkspaceBoard({
 
   const showBoardPane = !narrow || !selectedId;
   const showDetailPane = !narrow || Boolean(selectedId);
-  const unavailable = isWorkspaceModuleUnavailableError(boardError);
-  const offline = isWorkspaceManagerOfflineError(boardError);
+  const activeError = scopeMatches ? boardError : null;
+  const unavailable = isWorkspaceModuleUnavailableError(activeError);
+  const offline = isWorkspaceManagerOfflineError(activeError);
 
   return (
     <div className="tw-shell @container" data-testid="task-workspace-board">
@@ -449,7 +522,7 @@ export function TaskWorkspaceBoard({
                   testId="tw-switch-basic"
                   onClick={onSwitchToBasic}
                 >
-                  <span className="hidden @[400px]:inline">{t("task-workspace.view_basic")}</span>
+                  <span className="tw-basic-label">{t("task-workspace.view_basic")}</span>
                 </Button>
                 <IconButton icon="retry" label={t("task-workspace.refresh")} onClick={handleRefresh} />
                 {canWrite && onNewTask && !unavailable && (
@@ -463,6 +536,78 @@ export function TaskWorkspaceBoard({
             {composerSlot}
 
             {!unavailable && (
+              <nav className="tw-cockpit-bar" role="tablist" aria-label={t("task-workspace.cockpit_nav_label")} data-testid="tw-cockpit-bar">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cockpitView === "board"}
+                  data-testid="tw-tab-board"
+                  onClick={() => setCockpitView("board")}
+                  className="tw-cockpit-tab"
+                >
+                  <Icon name="grid" size={12} className="shrink-0" />
+                  <span>{t("task-workspace.tab_board")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cockpitView === "decisions"}
+                  data-testid="tw-tab-decisions"
+                  onClick={() => setCockpitView("decisions")}
+                  className="tw-cockpit-tab"
+                >
+                  <Icon name="checklist" size={12} className="shrink-0" />
+                  <span>{t("task-workspace.tab_decisions")}</span>
+                  {pendingDecisionCount > 0 && (
+                    <span className="tw-tab-badge" data-tone="attention" data-testid="tw-tab-decisions-count">
+                      {pendingDecisionCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cockpitView === "conflicts"}
+                  data-testid="tw-tab-conflicts"
+                  onClick={() => setCockpitView("conflicts")}
+                  className="tw-cockpit-tab"
+                >
+                  <Icon name="warning" size={12} className="shrink-0" />
+                  <span>{t("task-workspace.tab_conflicts")}</span>
+                  {writeConflicts.length > 0 && (
+                    <span className="tw-tab-badge" data-tone="orange" data-testid="tw-tab-conflicts-count">
+                      {writeConflicts.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cockpitView === "mergetrain"}
+                  data-testid="tw-tab-mergetrain"
+                  onClick={() => setCockpitView("mergetrain")}
+                  className="tw-cockpit-tab"
+                >
+                  <Icon name="merge" size={12} className="shrink-0" />
+                  <span>{t("task-workspace.tab_mergetrain")}</span>
+                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={cockpitView === "maintenance"}
+                    data-testid="tw-tab-maintenance"
+                    onClick={() => setCockpitView("maintenance")}
+                    className="tw-cockpit-tab"
+                  >
+                    <Icon name="sliders" size={12} className="shrink-0" />
+                    <span>{t("task-workspace.tab_maintenance")}</span>
+                  </button>
+                )}
+              </nav>
+            )}
+
+            {!unavailable && cockpitView === "board" && (
               <div className="tw-filters" role="region" aria-label={t("task-workspace.title")}>
                 <select
                   aria-label={t("task-workspace.filter_direction")}
@@ -531,14 +676,54 @@ export function TaskWorkspaceBoard({
               </div>
             )}
 
-            {staleOnly && staleHoursInvalid && (
+            {cockpitView === "board" && staleOnly && staleHoursInvalid && (
               <p role="alert" className="border-b border-line bg-inset px-4 py-1.5 text-submeta text-red">
                 {t("task-workspace.filter_stale_invalid")}
               </p>
             )}
 
             <div className="tw-scroll">
-              {loading && !board ? (
+              {!unavailable && cockpitView === "decisions" ? (
+                <WorkspaceDecisionsPanel
+                  manager={manager}
+                  owner={owner}
+                  canWrite={canWrite}
+                  refreshTick={refreshTick + localRefresh}
+                  resolveTitle={resolveBoardTaskTitle}
+                  onSelectTask={onSelectTask}
+                  onMutated={handleRefresh}
+                  onCountChange={setLiveDecisionCount}
+                />
+              ) : !unavailable && cockpitView === "conflicts" ? (
+                <WorkspaceConflictsPanel
+                  manager={manager}
+                  owner={owner}
+                  conflicts={writeConflicts}
+                  loading={conflictsLoading}
+                  error={conflictsError}
+                  resolveTitle={resolveBoardTaskTitle}
+                  onSelectTask={onSelectTask}
+                  onRefresh={() => setConflictsReload((n) => n + 1)}
+                />
+              ) : !unavailable && cockpitView === "mergetrain" ? (
+                <WorkspaceMergeTrainPanel
+                  manager={manager}
+                  owner={owner}
+                  refreshTick={refreshTick + localRefresh}
+                  resolveTitle={resolveBoardTaskTitle}
+                  onSelectTask={onSelectTask}
+                />
+              ) : !unavailable && cockpitView === "maintenance" ? (
+                <WorkspaceMaintenancePanel
+                  manager={manager}
+                  owner={owner}
+                  canWrite={canWrite}
+                  taskOptions={workspaceTaskOptions}
+                  directionOptions={directionOptions}
+                  onSelectTask={onSelectTask}
+                  onMutated={handleRefresh}
+                />
+              ) : isColdLoading ? (
                 <div className="flex h-48 items-center justify-center" data-testid="tw-loading">
                   <Loading />
                 </div>
@@ -556,14 +741,14 @@ export function TaskWorkspaceBoard({
                     </Button>
                   </div>
                 </div>
-              ) : boardError && !board ? (
+              ) : activeError && !board ? (
                 <div className="flex flex-col items-center gap-3 px-6 py-12 text-center" role="alert" data-testid="tw-error">
                   <Icon name="alertCircle" size={24} className="text-orange" />
                   <h2 className="text-card-title font-semibold text-ink">
                     {offline ? t("task-workspace.offline_title") : t("task-workspace.load_error_title")}
                   </h2>
                   <p className="max-w-xs text-meta text-ink-2">
-                    {offline ? t("task-workspace.offline_body") : errorText(boardError)}
+                    {offline ? t("task-workspace.offline_body") : errorText(activeError)}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <Button tone="secondary" size="sm" icon="retry" onClick={handleRefresh}>
@@ -595,13 +780,32 @@ export function TaskWorkspaceBoard({
                 </div>
               ) : (
                 <div className="flex flex-col gap-3" data-testid="tw-buckets">
-                  {Boolean(boardError) && (
+                  {writeConflicts.length > 0 && (
+                    <button
+                      type="button"
+                      className="tw-conflict-strip"
+                      data-testid="tw-board-conflict-banner"
+                      onClick={() => setCockpitView("conflicts")}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Icon name="warning" size={13} className="shrink-0 text-orange" />
+                        <span className="truncate font-medium">
+                          {t("task-workspace.conflicts_banner_text", { count: writeConflicts.length })}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-medium text-accent-ink">
+                        {t("task-workspace.conflicts_banner_action")}
+                      </span>
+                    </button>
+                  )}
+
+                  {Boolean(activeError) && (
                     <div
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-inset px-3 py-2 text-submeta text-ink-2"
                       role="status"
                     >
                       <span className="min-w-0 flex-1">
-                        {offline ? t("task-workspace.offline_body") : errorText(boardError)}
+                        {offline ? t("task-workspace.offline_body") : errorText(activeError)}
                       </span>
                       <Button tone="quiet" size="sm" icon="retry" onClick={handleRefresh}>
                         {t("task-workspace.retry")}

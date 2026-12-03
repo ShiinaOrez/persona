@@ -18,6 +18,8 @@ export interface MeetingAudio {
   pause(on: boolean): void;
   /** The share was stopped from the browser's own bar (the microphone goes on). */
   onShareEnded(l: () => void): void;
+  /** One frame of the shared tab or screen as it shows now (a meeting photo); null without a picture shared. */
+  grab?(): Promise<ImageBitmap | null>;
   close(): void;
 }
 
@@ -42,9 +44,12 @@ export async function openMeetingAudio(source: MeetingSource): Promise<MeetingAu
   let paused = false;
   let closed = false;
   const ended: (() => void)[] = [];
-  display?.getVideoTracks()[0]?.addEventListener("ended", () => ended.forEach((l) => l()));
+  const picture = display?.getVideoTracks()[0] ?? null;
+  picture?.addEventListener("ended", () => ended.forEach((l) => l()));
+  let video: HTMLVideoElement | null = null;
   const close = () => {
     closed = true;
+    if (video) video.srcObject = null;
     mic.getTracks().forEach((t) => t.stop());
     display?.getTracks().forEach((t) => t.stop());
     if (context) void context.close().catch(() => {});
@@ -54,6 +59,27 @@ export async function openMeetingAudio(source: MeetingSource): Promise<MeetingAu
     onShareEnded: (l) => void ended.push(l),
     pause: (on) => void (paused = on),
     close,
+    grab: async () => {
+      if (!picture || picture.readyState !== "live") return null;
+      const Capture = (globalThis as unknown as { ImageCapture?: new (t: MediaStreamTrack) => { grabFrame(): Promise<ImageBitmap> } }).ImageCapture;
+      if (Capture) {
+        try {
+          return await new Capture(picture).grabFrame();
+        } catch {
+          // a frame from a video element below
+        }
+      }
+      if (!video) {
+        video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = new MediaStream([picture]);
+      }
+      const v = video;
+      await v.play();
+      if (v.readyState < 2) await new Promise((r) => v.addEventListener("loadeddata", r, { once: true }));
+      return createImageBitmap(v);
+    },
     start: async (frame) => {
       if (closed) return;
       const ctx = new AudioContext();

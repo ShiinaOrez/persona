@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // ErrTodoRepositoryRevision means delivery must be checked against the current repository links.
@@ -66,11 +67,16 @@ type TodoSupervisionRow struct {
 // TodoCriterion is the latest report or check of one done_when entry. At and By
 // are absent for an entry nobody has checked; a report never accepts the task.
 type TodoCriterion struct {
-	Criterion string     `json:"criterion"`
-	State     string     `json:"state"` // pending, met, not_met
-	Evidence  string     `json:"evidence,omitempty"`
-	At        *time.Time `json:"at,omitempty"`
-	By        string     `json:"by,omitempty"` // agent:<machine>/<session>, supervisor:<conversation>, judge
+	EvidenceAt    *time.Time                        `json:"evidence_at,omitempty"`
+	ReturnReason  string                            `json:"return_reason,omitempty"`
+	ReturnPending bool                              `json:"return_pending,omitempty"`
+	Review        *assistantwire.CriterionReview    `json:"review,omitempty"`
+	Artifacts     []assistantwire.CriterionArtifact `json:"artifacts,omitempty"`
+	Criterion     string                            `json:"criterion"`
+	State         string                            `json:"state"` // pending, met, not_met
+	Evidence      string                            `json:"evidence,omitempty"`
+	At            *time.Time                        `json:"at,omitempty"`
+	By            string                            `json:"by,omitempty"` // agent:<machine>/<session>, supervisor:<conversation>, judge
 }
 
 // AlignTodoCriteria keeps the text and order of done_when authoritative. Reordered
@@ -87,6 +93,12 @@ func AlignTodoCriteria(doneWhen []string, criteria []TodoCriterion) []TodoCriter
 		if !ok || c.State != "pending" && c.State != "met" && c.State != "not_met" {
 			c = TodoCriterion{Criterion: text, State: "pending"}
 		}
+		if c.EvidenceAt != nil {
+			at := *c.EvidenceAt
+			c.EvidenceAt = &at
+		}
+		c.Review = nil // a read-only action projection is never persisted as authority
+		c.Artifacts = slices.Clone(c.Artifacts)
 		if c.At != nil {
 			at := *c.At
 			c.At = &at
@@ -339,13 +351,26 @@ func reviewDoneTodo(ctx context.Context, tx pgx.Tx, id, reason string, accepted 
 		return nil, false, err
 	}
 	if expected.OwnerPassAt != nil {
-		var sameAsk bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM settings WHERE key = 'assistant.acceptance'
-			AND value->$1::text->>'asked_at' = $2 AND value->$1::text->>'accepted_at' IS NOT NULL FOR UPDATE)`,
-			id, expected.OwnerPassAt.UTC().Format(time.RFC3339Nano)).Scan(&sameAsk); err != nil {
+		var raw json.RawMessage
+		if err := tx.QueryRow(ctx, `SELECT value->$1::text FROM settings
+			WHERE key = 'assistant.acceptance' FOR UPDATE`, id).Scan(&raw); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, false, ErrTodoStateConflict
+			}
 			return nil, false, err
 		}
-		if !sameAsk {
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil, false, ErrTodoStateConflict
+		}
+		var ask struct {
+			AskedAt    time.Time `json:"asked_at"`
+			AcceptedAt time.Time `json:"accepted_at"`
+		}
+		if err := json.Unmarshal(raw, &ask); err != nil {
+			return nil, false, fmt.Errorf("read owner Pass round: %w", err)
+		}
+		// A round is an instant, independent of its saved offset or fractional formatting.
+		if !ask.AskedAt.Equal(*expected.OwnerPassAt) || ask.AcceptedAt.IsZero() {
 			return nil, false, ErrTodoStateConflict
 		}
 		seen := at.Truncate(time.Microsecond)

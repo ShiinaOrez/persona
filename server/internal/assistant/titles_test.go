@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,7 +80,7 @@ func TestMakeTitle(t *testing.T) {
 	}
 
 	s, f := model("修复 | 搜索框和顶栏重叠")
-	if got, _ := s.makeTitle(ctx, started, first, reply, ""); got != "1102 | 修复 | 搜索框和顶栏重叠" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest(first, reply, "")); got != "1102 | 修复 | 搜索框和顶栏重叠" {
 		t.Fatalf("%q", got)
 	}
 	if c := f.modelCalls(); len(c) != 1 || !strings.Contains(c[0].User, first) || !strings.Contains(c[0].User, reply) {
@@ -87,7 +88,7 @@ func TestMakeTitle(t *testing.T) {
 	}
 
 	s, f = model("Bug fix: search bar", "修复 | 搜索框和顶栏重叠")
-	if got, _ := s.makeTitle(ctx, started, first, reply, ""); got != "1102 | 修复 | 搜索框和顶栏重叠" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest(first, reply, "")); got != "1102 | 修复 | 搜索框和顶栏重叠" {
 		t.Fatalf("retried once: %q", got)
 	}
 	if c := f.modelCalls(); len(c) != 2 || !strings.Contains(c[1].User, "Bug fix: search bar") {
@@ -95,20 +96,20 @@ func TestMakeTitle(t *testing.T) {
 	}
 
 	s, _ = model("修复 | 搜索框在搜索时和顶栏重叠而且键盘弹起后错位")
-	if got, _ := s.makeTitle(ctx, started, first, reply, ""); got != "1102 | 修复 | 搜索框在搜索时和顶栏重叠而且" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest(first, reply, "")); got != "1102 | 修复 | 搜索框在搜索时和顶栏重叠而且" {
 		t.Fatalf("a topic still too long is cut: %q", got)
 	}
 
 	s, _ = model("随便聊聊")
-	if got, _ := s.makeTitle(ctx, started, "<persona-context>\n今天\n</persona-context>\n**帮我** 看看明天的会议安排和要准备的材料", "", ""); got != "1102 | 探索 | 帮我 看看明天的会议安排和要" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest("<persona-context>\n今天\n</persona-context>\n**帮我** 看看明天的会议安排和要准备的材料", "", "")); got != "1102 | 探索 | 帮我 看看明天的会议安排和要" {
 		t.Fatalf("the fallback: %q", got)
 	}
-	if got, _ := s.makeTitle(ctx, started, "<persona-context>\n今天\n</persona-context>\n**帮我** 看看明天的会议安排和要准备的材料", "", ""); got != "1102 | 探索 | 帮我 看看明天的会议安排和要" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest("<persona-context>\n今天\n</persona-context>\n**帮我** 看看明天的会议安排和要准备的材料", "", "")); got != "1102 | 探索 | 帮我 看看明天的会议安排和要" {
 		t.Fatalf("the fallback past a <persona-context>: %q", got)
 	}
 	s, f = model()
 	f.noModel = true
-	if got, _ := s.makeTitle(ctx, started, "", "", ""); got != "1102 | 探索 | 新对话" {
+	if got, _, _ := s.makeTitle(ctx, started, titleInputForTest("", "", "")); got != "1102 | 探索 | 新对话" {
 		t.Fatalf("no model, no message: %q", got)
 	}
 }
@@ -143,7 +144,7 @@ func TestMakeTitleOutlastsASlowCall(t *testing.T) {
 	shortTitleCalls(t, 200*time.Millisecond)
 	started := time.Date(2026, 11, 1, 16, 30, 0, 0, time.UTC)
 	s, f := titleService(t, []string{searchTitle}, fakeAnswer{delay: 2 * time.Second}) // the next answer comes at once
-	got, final := s.makeTitle(context.Background(), started, searchAsk, searchReply, "")
+	got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest(searchAsk, searchReply, ""))
 	if got != "1102 | "+searchTitle || !final {
 		t.Fatalf("a slow call is made again: %q %v", got, final)
 	}
@@ -157,7 +158,7 @@ func TestMakeTitleOutlastsASlowCall(t *testing.T) {
 func TestMakeTitleDropsACutOffReply(t *testing.T) {
 	started := time.Date(2026, 11, 1, 16, 30, 0, 0, time.UTC)
 	s, _ := titleService(t, []string{"修复 | 搜索", searchTitle}, fakeAnswer{stop: "max_tokens"})
-	if got, _ := s.makeTitle(context.Background(), started, searchAsk, searchReply, ""); got != "1102 | "+searchTitle {
+	if got, _, _ := s.makeTitle(context.Background(), started, titleInputForTest(searchAsk, searchReply, "")); got != "1102 | "+searchTitle {
 		t.Fatalf("a cut-off reply is not a title: %q", got)
 	}
 }
@@ -177,14 +178,14 @@ func TestMakeTitleRetriesDontCrowdEachOtherOut(t *testing.T) {
 		{"cut off, then timed out", []string{"修复 | 搜索", "", searchTitle}, []fakeAnswer{{stop: "max_tokens"}, slow}},
 	} {
 		s, f := titleService(t, c.replies, c.answers...)
-		got, final := s.makeTitle(context.Background(), started, searchAsk, searchReply, "")
+		got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest(searchAsk, searchReply, ""))
 		if got != "1102 | "+searchTitle || !final || len(f.modelCalls()) != 3 {
 			t.Errorf("%s: %q %v after %d calls", c.name, got, final, len(f.modelCalls()))
 		}
 	}
 	// An empty answer is a broken format like any other: asked once more, then the fallback.
 	s, f := titleService(t, []string{""})
-	if got, final := s.makeTitle(context.Background(), started, searchAsk, searchReply, ""); got != "1102 | 探索 | 搜索的时候搜索框和顶栏叠在一" || !final || len(f.modelCalls()) != 2 {
+	if got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest(searchAsk, searchReply, "")); got != "1102 | 探索 | 搜索的时候搜索框和顶栏叠在一" || !final || len(f.modelCalls()) != 2 {
 		t.Fatalf("empty answers: %q %v after %d calls", got, final, len(f.modelCalls()))
 	}
 }
@@ -356,7 +357,11 @@ func TestAnExtensionsRenameIsAHint(t *testing.T) {
 func TestStandInTitleFallsBackOnTheHint(t *testing.T) {
 	s, _ := titleService(t, nil)
 	started := time.Date(2026, 11, 1, 16, 30, 0, 0, time.UTC)
-	if got, final := s.makeTitle(context.Background(), started, "", "", "部署进度  \n 示例群"); got != "1102 | 探索 | 部署进度 示例群" || final {
+	if got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest("", "", "部署进度  \n 示例群")); got != "1102 | 探索 | 部署进度 示例群" || final {
 		t.Fatalf("%q final=%v", got, final)
 	}
+}
+
+func titleInputForTest(user, reply, hint string) prompts.SessionTitleInput {
+	return prepareTitleInput([]titleExchange{{user: user, reply: reply}}, hint)
 }

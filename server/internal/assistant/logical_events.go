@@ -177,6 +177,9 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 			p["to_seq"], _ = json.Marshal(to)
 		}
 		p["history"], _ = json.Marshal(c.History)
+		if c.ClearFloorSeq != nil {
+			p["clear_floor_seq"], _ = json.Marshal(c.ClearFloorSeq)
+		}
 	}
 	p["session_id"], _ = json.Marshal(c.SessionID)
 	if _, ok := p["machine_id"]; ok {
@@ -242,7 +245,11 @@ func (s *Service) logicalRebind(ctx context.Context, c *db.LogicalConversation) 
 	if s.followed(c.MachineID, c.SessionID) {
 		_ = s.physicalDevices().Follow(ctx, a.MachineID, a.SessionID, true)
 	}
-	s.logicalEmit(c.MachineID, "session.items", map[string]any{"session_id": c.SessionID, "items": []proto.Item{}, "history": c.History, "from_seq": a.Offset, "to_seq": a.Offset})
+	bridge := map[string]any{"session_id": c.SessionID, "items": []proto.Item{}, "history": c.History, "from_seq": a.Offset, "to_seq": a.Offset}
+	if c.ClearFloorSeq != nil {
+		bridge["clear_floor_seq"] = c.ClearFloorSeq
+	}
+	s.logicalEmit(c.MachineID, "session.items", bridge)
 	if s.devs != nil {
 		if list, known := s.devs.Sessions(c.MachineID); known {
 			s.setSessions(c.MachineID, list)

@@ -375,6 +375,11 @@ export function replaceReturnedEntry(url: string, state: unknown) {
   returnedTo = location.pathname + location.search;
 }
 
+/** Notifies route subscribers after an out-of-band `history.replaceState` (such as consuming `?at=`). */
+export function syncRouteAfterReplace() {
+  routeChanged();
+}
+
 /** Whether the page now at the address was reached by Back / Forward (once: the next call says no). */
 export function takeReturn(): boolean {
   const back = returnedTo !== "" && returnedTo === location.pathname + location.search;

@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getState, reset } from "../lib/store";
 import { sendDraft } from "../lib/drafts";
-import { dropPick, NEW_CONVERSATION, pickExecutionRoute, pickedExecutionRoute, pickEffort, pickLauncher, pickModel, pickedServiceTier, pickServiceTier } from "../lib/assistant-chat";
+import { dropPick, NEW_CONVERSATION, pickExecutionRoute, pickedExecutionRoute, pickEffort, pickLauncher, pickModel, pickedServiceTier, pickServiceTier, pickedStartMachine, pickStartMachine } from "../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../lib/assistant-models";
 import { chooseManager } from "../lib/manager-choice";
 import type { Session } from "../lib/types";
@@ -70,6 +70,7 @@ const headerTitle = () => host.querySelector("header h1, header [data-header-tit
 beforeEach(() => {
   reset();
   dropPick(NEW_CONVERSATION);
+  pickStartMachine(undefined);
   starts.length = 0;
   navigate.mockClear();
   Object.assign(getState(), {
@@ -310,5 +311,26 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
     }
+  });
+
+  it("sends machine_id when starting a new side conversation on a non-default computer and clears the pick after start", async () => {
+    Object.assign(getState(), {
+      assistant: { machine_id: "hub", main: "c1", conversations: [{ machine_id: "hub", session_id: "c1", title: "" }] },
+      machines: [
+        { id: "hub", name: "Hub Mac", online: true },
+        { id: "box", name: "Workstation", online: true },
+      ],
+    });
+    pickStartMachine("box");
+    await act(async () => root.render(<PersonaAssistant fresh onToggleSidebar={() => {}} />));
+    await flush();
+    await send();
+    expect(starts).toHaveLength(1);
+    expect(sentBody()).toMatchObject({ prompt: WORDS, machine_id: "box" });
+
+    await act(async () => starts[0].resolve({ session: { machine_id: "box", session_id: "s-box", title: "", assistant: true } as Session }));
+    await flush();
+    expect(pickedStartMachine()).toBeUndefined();
+    expect(navigate).toHaveBeenCalledWith({ name: "persona", sid: "s-box", mid: "box" });
   });
 });

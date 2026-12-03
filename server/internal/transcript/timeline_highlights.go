@@ -40,7 +40,10 @@ type highlightEvent struct {
 	isSupervisionSource    bool
 	isSupervisionUserLevel bool
 	isDecisionTool         bool
+	isAskUserTool          bool
 	isDecisionUnanswered   bool
+	isDecisionJSON         bool
+	isAskUserOwnerAnswered bool
 	supervisionTool        string
 	taskReviewVerdict      string
 	taskReviewUserCheck    bool
@@ -52,7 +55,6 @@ var highlightDecisionTools = map[string]bool{
 	"AskUserQuestion": true,
 	"ExitPlanMode":    true,
 	"ask_user":        true,
-	"task_plan":       true,
 }
 
 // UserInputPositionsWithHighlights classifies turns from full items with deterministic marks
@@ -340,6 +342,9 @@ func extractToolUseHighlight(ev *highlightEvent, it proto.Item) {
 	ev.supervisionTool = supervisionToolName(it.ToolName)
 	if highlightDecisionTools[canon] || (isPersonaMCPTool(canon) && highlightDecisionTools[base]) {
 		ev.isDecisionTool = true
+		if base == "ask_user" {
+			ev.isAskUserTool = true
+		}
 	}
 	if ev.supervisionTool == "task_review" {
 		var input struct {
@@ -355,41 +360,118 @@ func extractToolUseHighlight(ev *highlightEvent, it proto.Item) {
 
 func extractToolResultHighlight(ev *highlightEvent, it proto.Item) {
 	if it.IsError {
+		ev.isDecisionUnanswered = true
 		return
 	}
 	cleaned := strings.TrimSpace(StripToolResultTimestampHeaders(it.Text))
 	if cleaned == "" {
+		ev.isDecisionUnanswered = true
 		return
 	}
 	if strings.HasPrefix(cleaned, "{") {
 		var obj struct {
-			Visibility string `json:"visibility"`
-			Background bool   `json:"background"`
-			Dismiss    bool   `json:"dismiss"`
-			Reason     string `json:"reason"`
-			Status     string `json:"status"`
-			Cancelled  bool   `json:"cancelled"`
+			Visibility  string `json:"visibility"`
+			Background  bool   `json:"background"`
+			Dismiss     bool   `json:"dismiss"`
+			Reason      string `json:"reason"`
+			Status      string `json:"status"`
+			Cancel      bool   `json:"cancel"`
+			Cancelled   bool   `json:"cancelled"`
+			Pending     bool   `json:"pending"`
+			Remembered  bool   `json:"remembered"`
+			AnsweredBy  string `json:"answered_by"`
+			By          string `json:"by"`
+			AutoStarted bool   `json:"auto_started"`
+			Defaulted   bool   `json:"defaulted"`
+			Action      string `json:"action"`
 		}
 		if json.Unmarshal([]byte(cleaned), &obj) == nil {
+			ev.isDecisionJSON = true
 			ev.supervisionFinishVis = obj.Visibility
 			ev.taskReviewBackground = obj.Background
-			if obj.Cancelled ||
-				(obj.Dismiss && isUnansweredDismissReason(obj.Reason)) ||
-				isUnansweredDismissReason(obj.Status) {
+			if obj.Dismiss || obj.Cancel || obj.Cancelled || obj.Pending || obj.Remembered ||
+				obj.AutoStarted || obj.Defaulted ||
+				strings.TrimSpace(obj.AnsweredBy) != "" || strings.TrimSpace(obj.By) != "" ||
+				isUnansweredDismissReason(obj.Reason) || isUnansweredDismissReason(obj.Status) ||
+				strings.EqualFold(strings.TrimSpace(obj.Action), "cancel") {
 				ev.isDecisionUnanswered = true
 			}
 			return
 		}
 	}
 	lower := strings.ToLower(cleaned)
-	if strings.Contains(lower, "withdrawn") || strings.Contains(lower, "expired without answer") || strings.Contains(lower, "cleared before answer") {
+	if strings.HasPrefix(lower, "the user answered:") {
+		ev.isAskUserOwnerAnswered = true
+		return
+	}
+	if isNonOwnerOrUnansweredDecisionText(lower) {
 		ev.isDecisionUnanswered = true
 	}
 }
 
+// IsOwnerAnsweredDecisionToolResult reports whether a non-error tool_result for an interactive
+// decision-card tool (AskUserQuestion, ExitPlanMode, ask_user) reflects an answer given directly
+// by the owner rather than a supervisor/assistant answer, deadline default, auto-start, or dismissal.
+func IsOwnerAnsweredDecisionToolResult(toolName string, it proto.Item) bool {
+	if it.IsError {
+		return false
+	}
+	var useEv, resEv highlightEvent
+	extractToolUseHighlight(&useEv, proto.Item{Kind: proto.KindToolUse, ToolName: toolName})
+	if !useEv.isDecisionTool {
+		return false
+	}
+	extractToolResultHighlight(&resEv, it)
+	return isOwnerAnsweredDecisionResult(useEv, resEv)
+}
+
+func isOwnerAnsweredDecisionResult(use, res highlightEvent) bool {
+	if res.isDecisionUnanswered {
+		return false
+	}
+	if (use.supervisionTool == "ask_user" || use.isAskUserTool) && !res.isDecisionJSON {
+		return res.isAskUserOwnerAnswered
+	}
+	return true
+}
+
+func isNonOwnerOrUnansweredDecisionText(lower string) bool {
+	for _, needle := range []string{
+		"the designated supervisor answered",
+		"the assistant answered your questions",
+		"answered by the assistant",
+		"answered_by_assistant",
+		"助手按我的规则先替我答了",             // i18n-ignore: matches agents/answer.md assistant-answered header
+		"アシスタントが私のルールに従って先に回答しました", // i18n-ignore: matches agents/answer.md assistant-answered header
+		"taken by default",
+		"nobody answered by the deadline",
+		"answered_by_default",
+		"automatic start",
+		"for dispatch without asking",
+		"withdrawn",
+		"expired without",
+		"cleared before answer",
+		"closed this question without answering",
+		"was cancelled",
+		"was canceled",
+		"did not answer",
+		"did not pick an option",
+		"nobody answered",
+		"did not wait for the answer",
+		"no longer holds this turn",
+		"ended without a supervisor answer",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func isUnansweredDismissReason(reason string) bool {
-	switch reason {
-	case proto.DismissedWithdrawn, proto.DismissedCleared, proto.DismissedExpired, "cancelled":
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case proto.DismissedWithdrawn, proto.DismissedCleared, proto.DismissedExpired, proto.DismissedInChat,
+		"cancelled", "canceled", "dismissed", "pending", "open", "defaulted", "auto_started":
 		return true
 	}
 	return false
@@ -573,7 +655,7 @@ func evaluateTurnHighlights(turn []highlightEvent, origin string, pendingSet, st
 		if !hasRes || res.isError {
 			continue
 		}
-		if use.isDecisionTool && !res.isDecisionUnanswered {
+		if use.isDecisionTool && isOwnerAnsweredDecisionResult(use, res) {
 			hasDecision = true
 		}
 		switch use.supervisionTool {
@@ -581,7 +663,7 @@ func evaluateTurnHighlights(turn []highlightEvent, origin string, pendingSet, st
 			promoted = true
 		case "ask_user":
 			promoted = true
-			if !res.isDecisionUnanswered {
+			if isOwnerAnsweredDecisionResult(use, res) {
 				hasDecision = true
 			}
 		case "supervision_finish":
@@ -595,7 +677,6 @@ func evaluateTurnHighlights(turn []highlightEvent, origin string, pendingSet, st
 			internalAccepted := use.taskReviewVerdict == "accepted" && !use.taskReviewUserCheck && res.taskReviewBackground
 			if !internalAccepted && use.taskReviewVerdict == "needs_user" {
 				promoted = true
-				hasDecision = true
 			}
 		}
 	}

@@ -4,10 +4,13 @@ import (
 	"context"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/manager"
 	"github.com/nwverse/persona/server/internal/testhome"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -20,8 +23,16 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	listenHelpers()
+	if dir := os.Getenv("PERSONA_TEST_MANAGER_DIR"); dir != "" {
+		if err := manager.Run(context.Background(), update.Build{Version: "test"}, dir, os.Stderr); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if os.Getenv("PERSONA_TEST_ASSISTANT") == "1" {
-		if err := assistant.Main(context.Background(), update.Build{Version: "test"}, os.Stdin); err != nil {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := assistant.Main(ctx, update.Build{Version: "test"}, os.Stdin); err != nil {
 			log.Fatal(err)
 		}
 		return

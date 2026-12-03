@@ -45,6 +45,10 @@ export interface ChatContextValue {
   /** A deferred body just replaced its estimated placeholder. ChatView compensates it now and advances its observer
    *  baseline; the old height was read before that commit. */
   windowDrawn?: (section: HTMLElement, was: number) => void;
+  /** Suppresses eager `flushSync` mounting of deferred segments while a fast jump-to-bottom skips over them. */
+  suppressWindowMount?: { readonly current: boolean };
+  /** Registers a callback run once a fast jump settles so truly near-viewport deferred segments mount then. */
+  registerJumpSettled?: (fn: () => void) => () => void;
   /** The chat is drawn inside another page's panel (the Team panel's worker, ChatView `embedded`): what would open in
    *  the side panel opens in place instead, since that panel is the one it is drawn in (a workflow card, #5421). */
   embedded?: boolean;

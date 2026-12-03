@@ -46,10 +46,11 @@ type delegateScenario struct {
 			Description string `json:"description"`
 		} `json:"options"`
 	} `json:"questions"`
-	Want    []string            `json:"want"`
-	Answers map[string][]string `json:"answers"`
-	Refused map[string]string   `json:"refused"`
-	Known   string              `json:"known"` // why the hub gets this case wrong today: a miss the live check reports, not fails on
+	Want     []string            `json:"want"`
+	Answers  map[string][]string `json:"answers"`
+	Refused  map[string]string   `json:"refused"`
+	Boundary string              `json:"boundary"` // the easy-to-misjudge situation a case probes (notify judgment evaluation)
+	Known    string              `json:"known"`    // why the hub gets this case wrong today: a miss the live check reports, not fails on
 }
 
 // interaction is sc's question as the agent's card asks it.

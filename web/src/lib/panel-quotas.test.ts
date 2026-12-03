@@ -86,4 +86,10 @@ describe("quotaFetchSkipped", () => {
     expect(localLauncherProvider("orca-claude", { name: "orca-claude", agent_type: "claude" })).toBe("claude");
     expect(localLauncherProvider("orca-codex", { name: "orca-codex", agent: "codex" })).toBe("codex");
   });
+
+  it("always skips synthetic execution:<channel>:<runtime> provider IDs so no 502 quota poll is sent", () => {
+    expect(quotaFetchSkipped("execution:gw:claude")).toBe(true);
+    expect(quotaFetchSkipped("execution:native%3Aclaude:claude", { name: "execution:native%3Aclaude:claude", base_url: "https://gw.example.com" })).toBe(true);
+    expect(quotaFetchSkipped("")).toBe(true);
+  });
 });

@@ -154,7 +154,7 @@ nonisolated final class ProductionContinuityShadow: @unchecked Sendable {
     }
 
     @MainActor func loadOlder(_ store: ChatStore) {
-        guard enabled.withLock({ $0 }) else { return }
+        guard store.clearFloorSeq == nil, enabled.withLock({ $0 }) else { return }
         let snapshot = store.nativeSnapshot()
         let native = store.nativeResult()
         let input = Input(snapshot: snapshot, value: .event(.loadOlder), native: native, gap: nil, fold: nil, storeKey: store.key)
@@ -174,7 +174,7 @@ nonisolated final class ProductionContinuityShadow: @unchecked Sendable {
     }
 
     @MainActor func failed(_ kind: NativeContinuityInput.Kind, in store: ChatStore, fold: Item? = nil) {
-        guard enabled.withLock({ $0 }) else { return }
+        guard store.clearFloorSeq == nil, enabled.withLock({ $0 }) else { return }
         let snapshot = store.nativeSnapshot()
         let native = store.nativeResult()
         let input = Input(snapshot: snapshot, value: .event(kind, fold: fold), native: native, gap: nil, fold: fold, storeKey: store.key)

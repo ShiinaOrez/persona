@@ -236,11 +236,12 @@ describe("ConversationTopicsBar", () => {
     await act(async () => { todoBadge?.click(); });
     expect(onOpenTodo).toHaveBeenCalledWith("todo-42");
 
-    // Source link carries ?at= and jumps in-place
+    // Source link carries ?at= and jumps in-place without leaving ?at= stuck in window.location.search
     const jump = host.querySelector<HTMLAnchorElement>('[data-testid="topic-jump-t-need"]');
     expect(jump?.getAttribute("href")).toBe("/persona/chat-1?at=item-1");
     await act(async () => { jump?.click(); });
     expect(onJumpToItem).toHaveBeenCalledWith("item-1");
+    expect(window.location.search).not.toContain("at=");
   });
 
   it("shows 'All recorded topics handled' only when fresh and non-persistent, and never shows wrap-up copy on persistent conversations", async () => {

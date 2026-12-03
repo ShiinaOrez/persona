@@ -34,9 +34,14 @@ let rowTop: number;
 let sidebarRight: number;
 const card = () => document.querySelector<HTMLElement>("[data-sidebar-row-hover-card]");
 const preview = () => card()?.querySelector("[data-sidebar-hover-preview]")?.textContent;
+// each line's label is for screen readers only (a dt), each chip's too (2026-12-02: chips, then one line each with its mark)
 function metadata() {
-  const labels = [...(card()?.querySelectorAll("dt") ?? [])];
-  return Object.fromEntries(labels.map((label) => [label.textContent, label.nextElementSibling?.textContent]));
+  const pairs: [string, string][] = [...(card()?.querySelectorAll("dt") ?? [])].map((label) => [label.textContent ?? "", label.nextElementSibling?.textContent ?? ""]);
+  for (const chip of card()?.querySelectorAll("[data-sidebar-hover-chips] > span") ?? []) {
+    const label = chip.querySelector(".sr-only")?.textContent ?? "";
+    pairs.push([label, (chip.textContent ?? "").slice(label.length)]);
+  }
+  return Object.fromEntries(pairs);
 }
 const mockResponse = (data: unknown) => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } });
 
@@ -112,12 +117,13 @@ describe("sidebar row hover details", () => {
     expect(metadata()).toMatchObject({
       [t("sidebar-row-hover.status")]: stateName("working"),
       [t("sidebar-row-hover.tool")]: expect.stringContaining("Design launcher"),
-      [t("sidebar-row-hover.model")]: "opus 5.5",
+      [t("sidebar-row-hover.model")]: "Opus 5.5",
       [t("sidebar-row-hover.active")]: `${t("lib-relative-time.days_ago", { count: 10 })} · 2026-11-15 10:15`,
       [t("sidebar-row-hover.computer")]: "Studio",
       [t("sidebar-row-hover.workspace")]: "/work/design/review",
       [t("sidebar-row-hover.branch")]: "feat/sidebar",
-      [t("sidebar-row-hover.tab")]: "Review tab",
+      // the tab and where the Agent came from share a line
+      [`${t("sidebar-row-hover.tab")} · ${t("sidebar-row-hover.source")}`]: expect.stringMatching(/^Review tab/),
       [t("sidebar-row-hover.todo")]: "Review the design",
     });
     expect(card()?.style.left).toBe("296px");

@@ -1,4 +1,8 @@
 {
+  "categories_owner": "只有所有者可以管理待办分类。",
+  "categories_unavailable": "暂时无法使用待办分类，请稍后重试。",
+  "categories_changed": "分类或这条待办已有变更，请刷新后重试。",
+  "categories_invalid": "请检查分类名称和规则后重试。",
   "close_active_refused": "不能关闭待办 {id}。用户在 Agent「{agent}」里有未完成的要求（{activity}）。",
   "latest_owner_message": "用户在该会话最近的原话：「{message}」",
   "close_active_choices": "可以让 Agent 收尾或停掉监听、后台工作，或用 task_scope 调整完成标准；也可以由用户在 App 直接完成，并显式确认仍要关闭。needs_user 的回答不会解除此守卫。",

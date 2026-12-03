@@ -162,9 +162,9 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 	if id == cfg.BackgroundSupervisor {
 		return nil, errors.New("the background supervisor is built in: a direction is another side conversation")
 	}
-	c, ok := s.session(ctx, cfg.MachineID, id)
-	if !ok || !c.Assistant {
-		return nil, fmt.Errorf("%s is not a Persona conversation on the assistant's machine", id)
+	c, machine, ok := s.leaderCandidateSession(ctx, cfg, id)
+	if !ok {
+		return nil, fmt.Errorf("%s is not a Persona conversation on any computer of this assistant", id)
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
@@ -217,10 +217,15 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 	}
 	d := b.m[id]
 	if d == nil {
-		d = &direction{MachineID: cfg.MachineID, At: now}
+		d = &direction{MachineID: machine, At: now}
 		b.m[id] = d
-	} else if d.EndedAt != nil { // a direction again: since now, keeping its name, project and last progress
-		d.At = now
+	} else {
+		if d.Outside == nil && d.MachineID == "" && machine != "" {
+			d.MachineID = machine
+		}
+		if d.EndedAt != nil { // a direction again: since now, keeping its name, project and last progress
+			d.At = now
+		}
 	}
 	d.By, d.EndedAt = directionByUser, nil
 	if project != "" {

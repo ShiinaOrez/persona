@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -422,10 +423,12 @@ func TestStartDefaultsPolicyOnlyWhereItsRuleMatches(t *testing.T) {
 		t.Fatalf("put: %d %s", code, body)
 	}
 	ctx := context.Background()
+	n := 0
 	start := func(conversation string, readonly bool) map[string]any {
 		t.Helper()
 		before := len(startsOf(f))
-		task := map[string]any{"title": "Fix", "prompt": "fix it", "machine": "box", "cwd": "/code/app", "why": "the repo is on box",
+		n++ // each start is its own task: one title for all of them would be one task planned again (#20861)
+		task := map[string]any{"title": fmt.Sprintf("Fix %d", n), "prompt": "fix it", "machine": "box", "cwd": "/code/app", "why": "the repo is on box",
 			"readonly": readonly, "expect_minutes": 30}
 		if readonly {
 			task["goal"] = "the answer"

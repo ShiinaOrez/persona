@@ -374,16 +374,3 @@ func (s *Service) topicFollowupsTold(ctx context.Context, list []superviseSignal
 		}
 	}
 }
-
-// Leader delivery records the same source fingerprint as the conversation digest.
-func (s *Service) ackTopicFollowupDedup(ctx context.Context, signals []superviseSignal) {
-	var followups []superviseSignal
-	for _, g := range signals {
-		if g.Kind == sigTopicFollowup {
-			followups = append(followups, g)
-		}
-	}
-	if len(followups) > 0 {
-		s.ackSupervisionDedupLocked(ctx, followups)
-	}
-}

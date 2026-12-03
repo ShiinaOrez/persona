@@ -13,14 +13,26 @@ function supportsInput(p) {
 const assistantPids = new Map()
 const liveSent = new Set()
 const requires=Array.isArray(options.requires)?options.requires:[];let warnedRequires=!1;function awaitNewNode(){const mine=run,id=()=>{try{const st=statSync(socketPath);return`${st.ino}:${st.mtimeMs}`}catch{return""}},was=id(),since=Date.now(),look=()=>{if(!(stopped||run!==mine)){if(id()!==was||Date.now()-since>=NEW_NODE_MAX)return open();retryTimer=setTimeout(look,NEW_NODE_EVERY),retryTimer.unref?.()}};clearTimeout(retryTimer),retryTimer=setTimeout(look,NEW_NODE_EVERY),retryTimer.unref?.()}function scheduleConnect(delay){stopped||(clearTimeout(retryTimer),retryTimer=setTimeout(open,delay),retryTimer.unref?.())}function backoff(){if(socketPresent())return retryMs=baseRetry,Math.min(baseRetry,RETRY_PRESENT);const d=retryMs;return retryMs=Math.min(retryMs*2,RETRY_MAX),d}function socketPresent(){try{return existsSync(socketPath)}catch{return!1}}function claimCodex(h){let list;try{list=typeof options.codexClaims=="function"?options.codexClaims():options.codexClaims}catch(err){log(`persona: codexClaims: ${err.message}`)}const text=v=>typeof v=="string"&&v?v:void 0,claims=Array.isArray(list)?list.map(c=>({home:text(c?.home),endpoint:text(c?.endpoint)})).filter(c=>c.home||c.endpoint):[];claims.length>0&&(h.codex_claims=claims)}function hello(){const caps={start:typeof driver.start=="function",send:typeof driver.send=="function",interrupt:typeof driver.interrupt=="function",queue_edit:typeof driver.editQueue=="function",queue_send_now:typeof driver.sendNow=="function",rename:typeof driver.rename=="function",close:typeof driver.close=="function",assistant:options.assistant===!0&&typeof driver.start=="function"&&typeof driver.send=="function"};if (dialing && typeof driver.input === "function") caps.input = true
-  typeof driver.modes=="function"&&(caps.modes=!0),typeof driver.modes=="function"&&options.modelSwitch===!0&&(caps.model=!0),typeof driver.models=="function"&&(caps.models=!0),typeof driver.check=="function"&&(caps.check=!0),typeof driver.rewind=="function"&&(caps.rewind=!0),typeof driver.fork=="function"&&(caps.fork=!0),typeof driver.seen=="function"&&(caps.seen=!0),typeof driver.archive=="function"&&typeof driver.unarchive=="function"&&(caps.archive=!0),typeof driver.listHistory=="function"&&(caps.history=!0),keepsWorkspaces&&(caps.workspaces=!0),options.resume===!0&&caps.start&&(caps.resume=!0),options.keepAlways===!0&&(caps.keep_always=!0),options.readonly===!0&&caps.start&&(caps.readonly=!0),options.sameKind===!0&&caps.start&&(caps.same_kind=!0),options.supervisionPolicy===!0&&caps.assistant&&(caps.supervision_policy=!0),options.inboxPolicy===!0&&caps.assistant&&(caps.inbox_policy=!0),options.guestIsolation===!0&&caps.assistant&&(caps.guest_isolation=!0),options.assistantEnvironment===!0&&caps.assistant&&(caps.assistant_environment=!0);const h={runtime:options.runtime,name:options.name??options.runtime,version:options.version??"",instance,caps};for(const [key,value]of [["companion_source",options.companionSource],["companion_hash",options.companionHash],["companion_version",options.companionVersion]])if(typeof value==="string")h[key]=value;return options.package?.name&&options.package?.hash&&(h.package={name:options.package.name,hash:options.package.hash}),options.agent&&(h.agent=options.agent),options.launcher&&caps.start&&(h.launcher=options.launcher,options.launcherModel&&(h.launcher_model=options.launcherModel)),Array.isArray(launchers)&&caps.start&&(h.launchers=launchers),claimCodex(h),h}function open(){if(stopped)return;let socket;try{socket=connect(socketPath)}catch{scheduleConnect(backoff());return}const state={adopted:false,run};socket.once("error",()=>{}),socket.once("connect",()=>{state.adopted=true;adopt(socket,state)}),socket.once("close",()=>{state.run===run&&!state.adopted&&scheduleConnect(backoff())})}async function adopt(socket,state={}){if(dialing&&(stopped||state.run!==run)){socket.destroy();return}if(peer){const old=peer;peer=readyPeer=void 0,old.close(new Error("replaced by a newer connection from the node"))}const handshake = Promise.withResolvers()
-  async function onRequest(method, params) {
+  typeof driver.modes=="function"&&(caps.modes=!0),typeof driver.modes=="function"&&options.modelSwitch===!0&&(caps.model=!0),typeof driver.models=="function"&&(caps.models=!0),typeof driver.check=="function"&&(caps.check=!0),typeof driver.rewind=="function"&&(caps.rewind=!0),typeof driver.fork=="function"&&(caps.fork=!0),typeof driver.seen=="function"&&(caps.seen=!0),typeof driver.archive=="function"&&typeof driver.unarchive=="function"&&(caps.archive=!0),typeof driver.listHistory=="function"&&(caps.history=!0),typeof driver.updateBinary=="function"&&(caps.binary_update=!0),keepsWorkspaces&&(caps.workspaces=!0),options.resume===!0&&caps.start&&(caps.resume=!0),options.keepAlways===!0&&(caps.keep_always=!0),options.readonly===!0&&caps.start&&(caps.readonly=!0),options.sameKind===!0&&caps.start&&(caps.same_kind=!0),options.supervisionPolicy===!0&&caps.assistant&&(caps.supervision_policy=!0),options.inboxPolicy===!0&&caps.assistant&&(caps.inbox_policy=!0),options.guestIsolation===!0&&caps.assistant&&(caps.guest_isolation=!0),options.assistantEnvironment===!0&&caps.assistant&&(caps.assistant_environment=!0);const h={runtime:options.runtime,name:options.name??options.runtime,version:options.version??"",instance,caps};for(const [key,value]of [["companion_source",options.companionSource],["companion_hash",options.companionHash],["companion_version",options.companionVersion]])if(typeof value==="string")h[key]=value;return options.package?.name&&options.package?.hash&&(h.package={name:options.package.name,hash:options.package.hash}),options.agent&&(h.agent=options.agent),options.launcher&&caps.start&&(h.launcher=options.launcher,options.launcherModel&&(h.launcher_model=options.launcherModel)),Array.isArray(launchers)&&caps.start&&(h.launchers=launchers),claimCodex(h),h}function open(){if(stopped)return;let socket;try{socket=connect(socketPath)}catch{scheduleConnect(backoff());return}const state={adopted:false,run};socket.once("error",()=>{}),socket.once("connect",()=>{state.adopted=true;adopt(socket,state)}),socket.once("close",()=>{state.run===run&&!state.adopted&&scheduleConnect(backoff())})}async function adopt(socket,state={}){if(dialing&&(stopped||state.run!==run)){socket.destroy();return}if(peer){const old=peer;peer=readyPeer=void 0,old.close(new Error("replaced by a newer connection from the node"))}const handshake = Promise.withResolvers()
+  async function onRequest(method, params, signal) {
     // The node registers the launcher before its hello reply reaches this socket.
     if (method === 'session.start' && (params?.input_binding || params?.origin === 'inbox' || params?.guest_policy)) {
-      await handshake.promise
+      if (signal?.aborted) throw signal.reason ?? new RpcError('request cancelled', 'cancelled')
+      if (signal) {
+        let onAbort
+        const aborted = new Promise((_, reject) => {
+          onAbort = () => reject(signal.reason ?? new RpcError('request cancelled', 'cancelled'))
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+        try { await Promise.race([handshake.promise, aborted]) }
+        finally { signal.removeEventListener('abort', onAbort) }
+      } else {
+        await handshake.promise
+      }
+      if (signal?.aborted) throw signal.reason ?? new RpcError('request cancelled', 'cancelled')
       if (p !== peer || p.closed) throw new RpcError('connection closed', 'closed')
     }
-    return request(p, method, params)
+    return request(p, method, params, signal)
   }
   const p=new Peer(socket,{prefix:"d",onRequest,onEvent:(event,params)=>{event==="runtime.hub"&&peer===p&&setHub(params?.connected!==!1)&&(hubChanged(),flushCancels()),event==="runtime.driven"&&peer===p&&typeof params?.session_id=="string"&&params.session_id&&drivenBy(params.session_id)}});unwatchAll(),listed.clear(),peer=p;
   advertisedInputs.clear()
@@ -199,7 +211,7 @@ function usageWindows(report) {
   if (!peer || !nodeFeatures.includes('usage_windows')) return false
   return peer.notify('usage.windows', { provider, name, ...(plan ? { plan } : {}), ...(accountKey ? { account_key: accountKey } : {}), sampled_at: sampledAt, windows: normalized })
 }
-function setHub(connected){return connected===hubConnected?!1:(hubConnected=connected,connected&&hubBacks++,log(`persona: the node's hub ${connected?"is back":"is gone"}`),!0)}function hubChanged(){if(hubConnected)reportAssistantPids();if(typeof options.onHub=="function")try{options.onHub(peer!==void 0&&hubConnected)}catch(err){log(`persona: onHub: ${err.message}`)}}function phoneFirst(sessionId){if(!peer||!hubConnected)return!1;if(answerFirst==="phone")return!0;if(answerFirst==="local")return!1;const at=phoneDriven.get(sessionId);return at!==void 0&&Date.now()-at<PHONE_DRIVEN_FOR?!0:listed.has(sessionId)?typeof driver.hasLocalClient=="function"&&driver.hasLocalClient(sessionId)===!1:!1}function waitingOnUser(sessionId){pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);let released=!1;return()=>{released||(released=!0,pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50))}}function flushCancels(){if(!peer||!hubConnected)return;for(const id of cancellations.keys()){if(!peer.notify("interaction.cancel",{id}))break;cancellations.delete(id)}}function cancelInteraction(id){if(!id)return;for(cancellations.set(id,!0);cancellations.size>200;)cancellations.delete(cancellations.keys().next().value);flushCancels()}async function ask(interaction,{signal,timeoutSeconds}={}){const sessionId=interaction.session_id;pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);try{let lost;const resumable=()=>((!lost||lost.backs!==hubBacks)&&(lost={at:Date.now(),backs:hubBacks}),Date.now()-lost.at<resumeWait);for(;;){if(signal?.aborted)throw signal.reason??new Error("aborted");const p=peer;if(!p){if(!resumable())return{dismiss:!0};await sleep(1e3,signal);continue}try{listed.has(sessionId)||await listNow();const params={interaction};return timeoutSeconds&&(params.timeout_seconds=timeoutSeconds),await p.call("interaction.create",params,{timeoutMs:0,signal})}catch(err){if(signal?.aborted)throw err;if(err instanceof RpcError&&(err.code==="node_gone"||err.code==="closed")&&resumable()){await sleep(1e3,signal);continue}return log(`persona: ask the phone: ${err.message}`),{dismiss:!0}}}}catch(err){throw signal?.aborted&&cancelInteraction(interaction.id),err}finally{pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50)}}async function request(source, method, params) {
+function setHub(connected){return connected===hubConnected?!1:(hubConnected=connected,connected&&hubBacks++,log(`persona: the node's hub ${connected?"is back":"is gone"}`),!0)}function hubChanged(){if(hubConnected)reportAssistantPids();if(typeof options.onHub=="function")try{options.onHub(peer!==void 0&&hubConnected)}catch(err){log(`persona: onHub: ${err.message}`)}}function phoneFirst(sessionId){if(!peer||!hubConnected)return!1;if(answerFirst==="phone")return!0;if(answerFirst==="local")return!1;const at=phoneDriven.get(sessionId);return at!==void 0&&Date.now()-at<PHONE_DRIVEN_FOR?!0:listed.has(sessionId)?typeof driver.hasLocalClient=="function"&&driver.hasLocalClient(sessionId)===!1:!1}function waitingOnUser(sessionId){pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);let released=!1;return()=>{released||(released=!0,pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50))}}function flushCancels(){if(!peer||!hubConnected)return;for(const id of cancellations.keys()){if(!peer.notify("interaction.cancel",{id}))break;cancellations.delete(id)}}function cancelInteraction(id){if(!id)return;for(cancellations.set(id,!0);cancellations.size>200;)cancellations.delete(cancellations.keys().next().value);flushCancels()}async function ask(interaction,{signal,timeoutSeconds}={}){const sessionId=interaction.session_id;pending.set(sessionId,(pending.get(sessionId)??0)+1),schedulePush(50);try{let lost;const resumable=()=>((!lost||lost.backs!==hubBacks)&&(lost={at:Date.now(),backs:hubBacks}),Date.now()-lost.at<resumeWait);for(;;){if(signal?.aborted)throw signal.reason??new Error("aborted");const p=peer;if(!p){if(!resumable())return{dismiss:!0};await sleep(1e3,signal);continue}try{listed.has(sessionId)||await listNow();const params={interaction};return timeoutSeconds&&(params.timeout_seconds=timeoutSeconds),await p.call("interaction.create",params,{timeoutMs:0,signal})}catch(err){if(signal?.aborted)throw err;if(err instanceof RpcError&&(err.code==="node_gone"||err.code==="closed")&&resumable()){await sleep(1e3,signal);continue}return log(`persona: ask the phone: ${err.message}`),{dismiss:!0}}}}catch(err){throw signal?.aborted&&cancelInteraction(interaction.id),err}finally{pending.set(sessionId,Math.max(0,(pending.get(sessionId)??1)-1)),schedulePush(50)}}async function request(source, method, params, signal) {
   let binding
   if (Object.hasOwn(params, 'input_binding')) {
     const { input_binding, ...driverParams } = params
@@ -223,18 +235,47 @@ case"session.send":case"session.send_unseen":{need(driver.send,"send"),drivenBy(
   if (inputBindings.get(id) === binding && inputBindings.delete(id)) bindingRevision++
   schedulePush()
   return { ok: true }
-}case"session.archive":case"session.unarchive":return typeof driver.archive=="function"&&typeof driver.unarchive=="function"||need(void 0,"archive"),await(method==="session.archive"?driver.archive:driver.unarchive)(params),schedulePush(),{ok:!0};case"launchers.check":return need(driver.check,"check")(params);case"launchers.models":return need(driver.models,"models")(params);case"session.modes":{const r=await need(driver.modes,"modes")(params);return schedulePush(),r?.permission_mode?{ok:!0,permission_mode:r.permission_mode}:{ok:!0}}case "session.start": {
+}case"session.archive":case"session.unarchive":return typeof driver.archive=="function"&&typeof driver.unarchive=="function"||need(void 0,"archive"),await(method==="session.archive"?driver.archive:driver.unarchive)(params),schedulePush(),{ok:!0};case"launchers.check":return need(driver.check,"check")(params);case"launchers.models":return need(driver.models,"models")(params);case"runtime.binary_update":return need(driver.updateBinary,"binary_update")(params);case"session.modes":{const r=await need(driver.modes,"modes")(params);return schedulePush(),r?.permission_mode?{ok:!0,permission_mode:r.permission_mode}:{ok:!0}}case "session.start": {
+  let timeoutMs
+  if (Object.hasOwn(params, 'timeout_ms')) {
+    const { timeout_ms, ...driverParams } = params
+    params = driverParams
+    if (typeof timeout_ms === 'number' && Number.isFinite(timeout_ms) && timeout_ms > 0) {
+      timeoutMs = Math.min(2147483647, Math.max(1, Math.floor(timeout_ms)))
+    }
+  }
   const requested = params.session_id
   const bind = supportsInput(source) && typeof requested === 'string' && requested &&
     typeof binding === 'string' && binding.length > 0
   const early = new Set()
+  const startAc = new AbortController()
+  const onParentAbort = () => startAc.abort(signal.reason ?? new RpcError('request cancelled', 'cancelled'))
+  if (signal) {
+    if (signal.aborted) onParentAbort()
+    else signal.addEventListener('abort', onParentAbort, { once: true })
+  }
+  const deadlineAt = timeoutMs ? Date.now() + timeoutMs : 0
+  let timer
+  if (timeoutMs && !startAc.signal.aborted) {
+    timer = setTimeout(() => {
+      startAc.abort(new RpcError('session.start timed out', 'timeout'))
+    }, timeoutMs)
+    timer.unref?.()
+  }
+  const startCtx = {
+    signal: startAc.signal,
+    timeoutMs,
+    deadlineAt,
+    remainingMs: () => deadlineAt ? Math.max(0, deadlineAt - Date.now()) : undefined,
+  }
   try {
+    startAc.signal.throwIfAborted()
     const res = await need(driver.start, "start")(params, id => {
       if (typeof id === 'string' && id) {
         early.add(id)
         drivenBy(id)
       }
-    })
+    }, startCtx)
     const reply = publicSessionResult(res)
     const id = reply?.session?.session_id
     if (id) drivenBy(id)
@@ -248,6 +289,9 @@ case"session.send":case"session.send_unseen":{need(driver.send,"send"),drivenBy(
   } catch (err) {
     for (const id of early) phoneDriven.delete(id)
     throw err
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParentAbort)
   }
 }case"workspace.prepare":return need(keepsWorkspaces&&driver.prepareWorkspace,"workspaces")(params);case"workspace.create":return need(keepsWorkspaces&&driver.createWorkspace,"workspaces")(params);case"workspace.rename":return need(keepsWorkspaces&&driver.createWorkspace,"workspaces"),need(driver.renameWorkspace,"workspace.rename")(params);case"workspace.archive":return need(keepsWorkspaces&&driver.createWorkspace,"workspaces"),need(driver.archiveWorkspace,"workspace.archive")(params)}throw new RpcError(`unknown method ${method}`,"unsupported")}return{start(){return stopped=!1,options.refreshMs!==0&&(refreshTimer=setInterval(()=>schedulePush(),options.refreshMs??3e4),refreshTimer.unref?.()),dialing?(open(),Promise.resolve(void 0)):typeof listen.port=="number"?serve():Promise.resolve(void 0)},accept,address:()=>server?.address()??void 0,stop(){stopped=!0,run++,assistantPids.clear(),readyPeer=inputPeer=void 0,server?.close(),server=void 0,clearTimeout(retryTimer),clearTimeout(pushTimer),pushTimer=void 0,pushDue=1/0,clearInterval(refreshTimer),unwatchAll();for(const s of streams.values())clearTimeout(s.timer);streams.clear(),peer?.close(new Error("runtime stopped")),peer=void 0},sessionsChanged:delayMs=>schedulePush(delayMs),launchersChanged(list){launchers=Array.isArray(list)?list:[],typeof driver.start=="function"&&peer?.notify("runtime.launchers",{launchers})},workspacesChanged(list){workspaces=Array.isArray(list)?list:[],keepsWorkspaces&&peer?.notify("runtime.workspaces",{workspaces})},append,stream,streamEnd,live,compactionSettled,usage,usageWindows,assistantPid,ask,phoneFirst,waitingOnUser,watching:sessionId=>watched.has(sessionId),touched(id){return[...phoneDriven.keys()].slice(-TOUCHED).includes(id)},history:(rows,params,o)=>historyPage(rows,params,o),recent(rows,o={}){const days=o.days??7,max=o.max??80,id=o.id??(r=>r.session_id),at=o.updatedAt??(r=>Date.parse(r.updated_at)||0),pinned=o.pinned??(()=>!1),touched=new Set([...phoneDriven.keys()].slice(-TOUCHED)),since=Date.now()-days*24*60*60*1e3,sorted=[...rows].sort((a,b)=>at(b)-at(a)),always=sorted.filter(r=>pinned(r)||touched.has(id(r))),rest=sorted.filter(r=>!pinned(r)&&!touched.has(id(r))&&at(r)>=since).slice(0,Math.max(0,max-always.length));return[...always,...rest].sort((a,b)=>at(b)-at(a))},get connected(){return peer!==void 0},get ready(){return readyPeer!==void 0},nodeHas:feature=>peer!==void 0&&nodeFeatures.includes(feature),get hubConnected(){return peer!==void 0&&hubConnected},
 async tools({ assistant = false, leaderOnly = false, sessionId, signal } = {}) {

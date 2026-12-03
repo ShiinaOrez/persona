@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +382,32 @@ func TestKBCollectItemsTagsWithoutConnectorItems(t *testing.T) {
 	it, ok := e.Store.Item(kb.KindMeeting, "m1")
 	if !ok || it.TaggedAt.IsZero() || it.Importance != "P1" || it.Relevance != 80 || len(it.Tags) != 1 {
 		t.Fatalf("item %+v after %d call(s)", it, calls)
+	}
+}
+
+func TestSourceSyncKBCommitsPartialProgress(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeHub()
+	a := &archiveFake{}
+	f.answerApp(AppConnectors, assistantwire.ConnectorsChanges, func(raw json.RawMessage) (any, error) {
+		var ask struct{ Cursor string }
+		if err := json.Unmarshal(raw, &ask); err != nil {
+			return nil, err
+		}
+		batches, next, more, err := a.Changes(ctx, ask.Cursor, 20)
+		page := assistantwire.ChangesResult{Batches: batches, Next: next, More: more}
+		if ask.Cursor == "" {
+			page.ReadError = "timeout"
+		}
+		return page, err
+	})
+	s := newKBService(t, f)
+	e := kbEng(t, s)
+	src := busArchive{s: s, id: "mail", dir: e.Store.Dir}
+	if n, err := archiveConnector(ctx, e, "mail", src); n != 1 || err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("partial archive progress=%d error=%v", n, err)
+	}
+	if n, err := archiveConnector(ctx, e, "mail", src); n != 1 || err != nil || !slices.Equal(a.cursors, []string{"", "1"}) {
+		t.Fatalf("archive did not resume at the saved cursor: %d %v, cursors %v", n, err, a.cursors)
 	}
 }

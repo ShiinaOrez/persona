@@ -41,8 +41,24 @@ var errNodeSilent = errors.New("node did not answer")
 
 // toolNodeContext is ctx bounded for a tool's call of method, and whether it was.
 func toolNodeContext(ctx context.Context, method string) (context.Context, context.CancelFunc, bool) {
+	return (*Service)(nil).toolNodeContext(ctx, method)
+}
+
+func (s *Service) toolNodeWaitFor(method string) (time.Duration, bool) {
+	if s != nil && s.toolNodeWait != nil {
+		wait, ok := s.toolNodeWait[method]
+		return wait, ok
+	}
 	wait, ok := toolNodeWait[method]
-	if !ok || !isToolCall(ctx) {
+	return wait, ok
+}
+
+func (s *Service) toolNodeContext(ctx context.Context, method string) (context.Context, context.CancelFunc, bool) {
+	if !isToolCall(ctx) {
+		return ctx, func() {}, false
+	}
+	wait, ok := s.toolNodeWaitFor(method)
+	if !ok {
 		return ctx, func() {}, false
 	}
 	if _, has := ctx.Deadline(); has {
@@ -91,7 +107,8 @@ func roundAge(d time.Duration) string {
 
 // nodeSilent is the error for a bounded node call to device that ran out of its time.
 func (s *Service) nodeSilent(device, method string, err error) error {
-	e := &nodeSilentError{err: err, machine: s.machineName(device), method: method, wait: toolNodeWait[method], lastReport: -1}
+	wait, _ := s.toolNodeWaitFor(method)
+	e := &nodeSilentError{err: err, machine: s.machineName(device), method: method, wait: wait, lastReport: -1}
 	if s.devs != nil {
 		if _, sample, _ := s.devs.MachineResources(device); sample != nil && sample.T > 0 {
 			e.lastReport = max(time.Since(time.Unix(sample.T, 0)), 0)

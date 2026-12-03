@@ -42,6 +42,9 @@ func (m ControlledMigration) Validate() error {
 		m.Transform == nil || m.Assert == nil {
 		return errors.New("controlled migration requires a track, ID, predecessor generation, transform and assertion")
 	}
+	if m.ID == freshInstallReceiptID {
+		return fmt.Errorf("controlled migration ID %q is reserved for fresh installations", m.ID)
+	}
 	return nil
 }
 
@@ -95,7 +98,7 @@ func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration)
 		if !m.Matches(l) {
 			return ErrMigrationPrerequisite
 		}
-		return applyMigration(ctx, tx, upgradePrefix+m.Track.part, migrationFile{upgradePrefix + m.ID, -receipt.Generation}, func() error {
+		return applyMigration(ctx, tx, layout.relation(), upgradePrefix+m.Track.part, migrationFile{upgradePrefix + m.ID, -receipt.Generation}, func() error {
 			sql := MigrationSQL{tx}
 			if err := m.Transform(ctx, sql); err != nil {
 				return fmt.Errorf("transform: %w", err)

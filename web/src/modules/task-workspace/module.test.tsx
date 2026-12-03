@@ -27,11 +27,13 @@ vi.hoisted(() => {
 
 import {
   connectModuleHub,
+  enabledSettingsTabs,
   MODULES_FEATURE,
   registerModule,
   resetModulesForTest,
   type ModuleDescriptor,
 } from "../../core/module-host";
+import { ModuleSettingsPage, forgetModuleSettingsPages } from "../../core/ModuleSettingsPage";
 import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-switch";
 import { clearTaskCache } from "../../features/tasks";
 import { getState, reset, subscribe } from "../../lib/store";
@@ -76,6 +78,7 @@ beforeEach(() => {
   localStorage.clear();
   forgetModuleSwitches();
   resetModulesForTest();
+  forgetModuleSettingsPages();
   clearTaskCache();
   clearWorkspaceCache();
   chunk.mockClear();
@@ -91,6 +94,7 @@ afterEach(() => {
   host.remove();
   reset();
   resetModulesForTest();
+  forgetModuleSettingsPages();
   clearTaskCache();
   clearWorkspaceCache();
   localStorage.clear();
@@ -99,13 +103,40 @@ afterEach(() => {
 });
 
 describe("the task-workspace module", () => {
-  it("declares its id, hub feature flag module.task-workspace, tasksSlots, and i18n namespace", () => {
+  it("declares its id, hub feature flag module.task-workspace, tasksSlots, settingsTabs, and i18n namespace", () => {
     expect(taskWorkspace.id).toBe("task-workspace");
     expect(taskWorkspace.feature).toBe("module.task-workspace");
     expect(taskWorkspace.tasksSlots).toEqual(["tasks.page", "tasks.detail"]);
+    expect(taskWorkspace.settingsTabs?.map((tab) => ({ key: tab.key, group: tab.group, icon: tab.icon }))).toEqual([
+      { key: "task-workspace", group: "assistant", icon: "workflow" },
+    ]);
     expect(taskWorkspace.i18nNamespaces).toEqual(["task-workspace"]);
     expect(taskWorkspace.navItems ?? []).toEqual([]);
     expect(taskWorkspace.routes ?? []).toEqual([]);
+  });
+
+  it("hides the settings tab and loads zero chunks/catalogs/APIs when module.task-workspace is OFF", async () => {
+    const requestedPaths: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string) => {
+        requestedPaths.push(new URL(input, "http://hub.example.com").pathname);
+        return json({});
+      }),
+    );
+
+    registerModule(counted());
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "tasks_contracts_v1"] });
+
+    expect(enabledSettingsTabs().some((tab) => tab.key === "task-workspace")).toBe(false);
+
+    act(() => root.render(<ModuleSettingsPage tab="task-workspace" />));
+    await flush();
+
+    expect(host.textContent).toBe("");
+    expect(chunk).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalled();
+    expect(requestedPaths).toEqual([]);
   });
 
   it("loads zero chunks, zero locale catalogs, and zero workspace API calls when hub omits module.task-workspace", async () => {

@@ -28,6 +28,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.internal.tls.OkHostnameVerifier
 import java.io.IOException
@@ -512,7 +513,7 @@ suspend fun Call.awaitResponse(buffered: Boolean = true): Response = suspendCanc
         }
 
         override fun onResponse(call: Call, response: Response) {
-            val ready = if (!buffered) response else try {
+            val ready = if (!buffered) response.cancelCallOnConcurrentClose(call) else try {
                 val body = response.body
                 if (body == null) response
                 else response.newBuilder().body(body.use { it.bytes() }.toResponseBody(body.contentType())).build()
@@ -524,6 +525,27 @@ suspend fun Call.awaitResponse(buffered: Boolean = true): Response = suspendCanc
             continuation.resume(ready) { _, value, _ -> value.close() }
         }
     })
+}
+
+private fun Response.cancelCallOnConcurrentClose(call: Call): Response {
+    val delegate = body ?: return this
+    return newBuilder().body(object : ResponseBody() {
+        override fun contentType() = delegate.contentType()
+        override fun contentLength() = delegate.contentLength()
+        override fun source() = delegate.source()
+        override fun close() {
+            try {
+                delegate.close()
+            } catch (error: RuntimeException) {
+                // Closing an unbuffered HTTP/1.1 body from another thread while source().read() is parked in Okio's
+                // SocketAsyncTimeout throws IllegalStateException("Unbalanced enter/exit") (or NetworkOnMainThreadException
+                // if close attempts a 100 ms socket drain on Android's main thread) before tearing down the socket;
+                // Call.cancel() closes the raw socket or resets the HTTP/2 stream safely from any thread.
+                call.cancel()
+                throw error
+            }
+        }
+    }).build()
 }
 
 /** Consume a bounded response on OkHttp's thread while the awaiting coroutine still owns Call.cancel. */

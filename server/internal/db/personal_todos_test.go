@@ -53,6 +53,9 @@ func TestPersonalTodoMigration(t *testing.T) {
 	if err := d.pool.QueryRow(ctx, read).Scan(&after); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("legacy row after upgrade = %s, want %s, err = %v", after, before, err)
 	}
+	if err := d.migrateFrom(ctx, buildOf(t, func(v int64) bool { return true }, nil)); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.CreatePersonalTodo(ctx, row); err != nil {
 		t.Fatal(err)
 	}

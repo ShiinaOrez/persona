@@ -996,6 +996,16 @@ var Points = map[string]Point{
 		}
 		return id, nil
 	}},
+	// code_intelligence: a provider the built-in file viewer asks where a name is defined, implemented and used, what it
+	// is and what a file holds (code_intel.status / definition / implementation / references / hover / symbols,
+	// code_intelligence.schema.json; docs/extensions/extensions.md "Code intelligence for the file viewer").
+	"code_intelligence": {Name: "code_intelligence", Namespace: "code_intel", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var a CodeIntelligenceItem
+		if err := strict(raw, &a); err != nil {
+			return "", err
+		}
+		return a.ID.String(), checkCodeIntelligence(a)
+	}},
 	"voice": {Name: "voice", Namespace: "voice", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
 		var v VoiceItem
 		if err := strict(raw, &v); err != nil {

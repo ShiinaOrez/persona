@@ -31,11 +31,59 @@ nonisolated enum AssistantModelChoice {
 
     /// The setup the next message runs on, as the hub decides it (the web's `assistantSetup`). A pick wins; with none,
     /// the conversation's default rule decides between Main chat, `assistant.supervise`, and what a side chat started
-    /// with. Before the picker answers, the running session is all there is.
+    /// with — keeping a running session's own setup when a configured default runs another engine or connection.
+    /// Before the picker answers, the running session is all there is.
     static func effective(session: Session?, response: APIClient.LaunchersResponse?,
                           rule: DefaultRule = .main, superviseResponse: APIClient.LaunchersResponse? = nil) -> Effective {
-        effective(launcher: session?.launcher, model: session?.model, effort: session?.effort,
-                  pick: session?.modelPick, response: response, rule: rule, superviseResponse: superviseResponse)
+        if let session, (session.modelPick?.launcher.isEmpty ?? true), rule != .own {
+            let def: LauncherDefault?
+            switch rule {
+            case .main: def = response?.default
+            case .supervise:
+                def = superviseResponse.map(\.default) ?? (superviseResponse == nil ? response?.default : nil)
+            case .own: def = nil
+            }
+            if let defLauncher = def?.launcher?.emptyAsNil,
+               defaultConflictsWithRunningSession(session: session, defaultLauncher: defLauncher, response: response) {
+                return Effective(
+                    launcher: sessionActualLauncher(session) ?? "claude",
+                    model: session.model?.emptyAsNil,
+                    effort: session.effort?.emptyAsNil,
+                    source: .own
+                )
+            }
+        }
+        return effective(launcher: session?.launcher, model: session?.model, effort: session?.effort,
+                         pick: session?.modelPick, response: response, rule: rule, superviseResponse: superviseResponse)
+    }
+
+    /// The launcher a running Persona session actually uses: its reported launcher, else its runtime instance or
+    /// non-Claude engine (matching Web's `sessionActualLauncher`).
+    static func sessionActualLauncher(_ session: Session) -> String? {
+        if let launcher = session.launcher?.emptyAsNil { return launcher }
+        if session.sourceKind == "runtime", let instance = session.sourceInstanceID?.emptyAsNil { return instance }
+        if session.isCodex { return "codex" }
+        if let kind = engine(sessionEngine(session)), kind != "claude" { return kind }
+        return nil
+    }
+
+    private static func defaultConflictsWithRunningSession(
+        session: Session,
+        defaultLauncher: String,
+        response: APIClient.LaunchersResponse?
+    ) -> Bool {
+        if let actual = sessionActualLauncher(session), actual == defaultLauncher { return false }
+        if let target = response?.launchers.first(where: { $0.name == defaultLauncher }) {
+            return switchNeeded(session: session, target: target)
+        }
+        if let unavailable = response?.unavailable?.first(where: { $0.name == defaultLauncher }) {
+            let targetAgent = providerAgent(unavailable.agent, provider: unavailable.name) ?? unavailable.name
+            return isOtherEngine(sessionAgent: sessionEngine(session), launcherAgent: targetAgent)
+        }
+        if let targetKind = engine(defaultLauncher) {
+            return isOtherEngine(sessionAgent: sessionEngine(session), launcherAgent: targetKind)
+        }
+        return false
     }
 
     /// Core resolution on plain fields, so the rule is unit-tested without building a whole `Session`.
@@ -127,18 +175,28 @@ nonisolated enum AssistantModelChoice {
         return out
     }
 
-    /// The engine the existing conversation actually runs on, including Codex threads identified by their source.
+    /// The engine the existing conversation actually runs on, including Codex threads identified by their source and
+    /// runtime sessions that omit `agent`.
     static func sessionEngine(_ session: Session?) -> String? {
         guard let session else { return nil }
         if session.isCodex { return "codex" }
+        if session.agent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+           session.sourceKind == "runtime" {
+            return session.launcher?.emptyAsNil ?? session.sourceInstanceID?.emptyAsNil
+        }
         return providerAgent(session.agent, provider: session.launcher ?? "")
+    }
+
+    /// The engine a launcher runs, resolving Paseo's generic engine tag to its concrete provider name.
+    static func launcherEngine(_ target: Launcher) -> String? {
+        providerAgent(target.runtimeAgent, provider: target.name)
     }
 
     /// Matches Web's explicit-switch rule: another runtime, another runtime instance, or a different connection
     /// identity needs staging even when both sides happen to run the same engine kind.
     static func switchNeeded(session: Session, target: Launcher) -> Bool {
         if session.launcher == target.name { return false }
-        if agentID(sessionEngine(session)) != agentID(providerAgent(target.runtimeAgent, provider: target.name)) { return true }
+        if agentID(sessionEngine(session)) != agentID(launcherEngine(target)) { return true }
         let extensionPrefix = "persona_ext_"
         if session.launcher?.hasPrefix(extensionPrefix) == true || target.name.hasPrefix(extensionPrefix) { return true }
         let runtimeTarget = !["persona", LegacyNames.product].contains(target.source ?? "")
@@ -155,8 +213,12 @@ nonisolated enum AssistantModelChoice {
         guard !target.name.isEmpty, !target.name.hasPrefix("persona_ext_") else { return false }
         let source = target.source ?? ""
         let native = source.isEmpty || ["zshrc", "path", "builtin", "persona", LegacyNames.product].contains(source)
-        let agent = target.runtimeAgent ?? ""
-        if native { return agent.isEmpty || agent == "claude" || agent == "codex" }
+        let rawAgent = target.runtimeAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if native {
+            if rawAgent.isEmpty { return true }
+            let kind = agentID(rawAgent)
+            return kind == "claude" || kind == "codex"
+        }
         return target.assistant == true && target.supervisionPolicy == true
     }
 
@@ -164,19 +226,44 @@ nonisolated enum AssistantModelChoice {
         raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "paseo" && !provider.isEmpty ? provider : raw
     }
 
-    /// The same runtime aliases Web folds before comparing two engines. Unknown runtime IDs remain distinct values.
-    private static func agentID(_ raw: String?) -> String {
+    /// Server-recognized assistant conversation engine kinds (`server/internal/assistant/launcher_kind.go`).
+    private static let knownEngines: Set<String> = [
+        "claude", "codex", "agy", "pi", "opencode", "omp", "dsh",
+        "grok", "gemini", "qwen", "kimi", "droid", "cursor", "traex",
+    ]
+
+    private static let engineAliases: [String: String] = [
+        "claudecode": "claude",
+        "codexcli": "codex",
+        "antigravity": "agy",
+        "antigravitycli": "agy",
+        "googleantigravity": "agy",
+        "geminicli": "gemini",
+        "cursoragent": "cursor",
+        "piweb": "pi",
+        "trae": "traex",
+        "traecli": "traex",
+        "traeagent": "traex",
+        "ohmypi": "omp",
+        "deepseek": "dsh",
+        "deepseekharness": "dsh",
+        "grokbuild": "grok",
+        "grokchat": "grok",
+        "grokcli": "grok",
+        "kimicli": "kimi",
+    ]
+
+    /// The same runtime aliases Web and the server fold before comparing two engines. Unknown runtime IDs remain
+    /// distinct values.
+    static func agentID(_ raw: String?) -> String {
         let id = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let key = id.filter { !$0.isWhitespace && $0 != "." && $0 != "_" && $0 != "-" }
-        let aliases = [
-            "claudecode": "claude", "codexcli": "codex", "geminicli": "gemini",
-            "cursoragent": "cursor", "piweb": "pi", "traecli": "trae",
-        ]
-        return aliases[key] ?? (id.isEmpty ? "claude" : id)
+        return engineAliases[key] ?? (id.isEmpty ? "claude" : id)
     }
 
-    /// An existing Claude/Codex conversation keeps its engine, matching the hub and web. Unknown runtimes stay
-    /// selectable because refusing them would be a guess; the hub remains authoritative.
+    /// An existing conversation keeps its known engine when switching is unavailable, matching the hub and web
+    /// (`server/internal/assistant/launcher_kind.go`). Unknown runtimes stay selectable so nothing is refused on a
+    /// guess; the hub remains authoritative.
     static func isOtherEngine(sessionAgent: String?, launcherAgent: String?) -> Bool {
         guard let session = engine(sessionAgent), let launcher = engine(launcherAgent, nilIsClaude: true) else { return false }
         return session != launcher
@@ -201,20 +288,37 @@ nonisolated enum AssistantModelChoice {
         return ConfiguredFallback(id: id, sendsDefault: locked != nil)
     }
 
-    /// The user-facing destination in the cross-engine warning, normalized from `codex-cli` / case variants.
+    /// The user-facing destination in the cross-engine warning, normalized across runtime aliases and case variants.
     static func otherEngineName(_ runtimeAgent: String?) -> String {
-        engine(runtimeAgent, nilIsClaude: true) == "codex" ? "Codex" : "Claude Code"
+        let trimmed = runtimeAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let kind = engine(trimmed.isEmpty ? nil : trimmed, nilIsClaude: true) {
+            switch kind {
+            case "claude": return "Claude Code"
+            case "codex": return "Codex"
+            case "agy": return "Antigravity CLI"
+            case "gemini": return "Gemini CLI"
+            case "cursor": return "Cursor"
+            case "omp": return "Oh My Pi"
+            case "traex": return Session.traeCLIName
+            case "opencode": return "opencode"
+            case "pi": return "pi"
+            case "dsh": return "DSH"
+            case "grok": return "Grok"
+            case "qwen": return "Qwen"
+            case "kimi": return "Kimi"
+            case "droid": return "Droid"
+            default: break
+            }
+        }
+        return trimmed.isEmpty ? "Claude Code" : trimmed
     }
 
     private static func engine(_ raw: String?, nilIsClaude: Bool = false) -> String? {
-        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
+        guard let raw else {
             return nilIsClaude ? "claude" : nil
         }
-        switch normalized {
-        case "", "claude", "claude-code", "claudecode": return "claude"
-        case "codex", "codex-cli": return "codex"
-        default: return nil
-        }
+        let id = agentID(raw)
+        return knownEngines.contains(id) ? id : nil
     }
 
     /// The pick a row keeps: nil for the setup already in force (the hub would store a no-op). A Default row sends no
@@ -349,6 +453,7 @@ final class AssistantModelPanelModel {
         defer { loading = false }
         do {
             let r = try await deps.launchers(machine, refresh)
+            canSwitch = deps.canSwitch(key)
             response = r
             offeredLauncherNames = Set(r.launchers.map(\.name))
             unavailableLauncherNames = Set((r.unavailable ?? []).map(\.name))
@@ -391,23 +496,33 @@ final class AssistantModelPanelModel {
 
     /// Keeps `model` (nil: its default) for `launcher`; returns whether the hub took it.
     func choose(launcher: String, model: String?, session: Session?) async -> Bool {
+        canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
                                                      superviseResponse: superviseResponse)
         let launcherInfo = response?.launchers.first { $0.name == launcher }
         let fallback = launcherInfo.flatMap {
             AssistantModelChoice.configuredFallback($0, models: models(launcher), locked: list(launcher)?.locked)
         }
+        if let session, let launcherInfo, AssistantModelChoice.switchNeeded(session: session, target: launcherInfo) {
+            if canSwitch {
+                let sentModel = (fallback?.sendsDefault == true && model?.emptyAsNil == fallback?.id) ? nil : model?.emptyAsNil
+                switchPick = ModelPick(launcher: launcher, model: sentModel, effort: current.effort?.emptyAsNil)
+                switchDestination = launcherInfo.title
+                preparedSwitch = nil
+                switchError = nil
+                switchUncertain = false
+                return false // Confirmation, not a model pick, owns the explicit operation.
+            }
+            if AssistantModelChoice.isOtherEngine(
+                sessionAgent: AssistantModelChoice.sessionEngine(session),
+                launcherAgent: AssistantModelChoice.launcherEngine(launcherInfo)
+            ) {
+                return false // Cross-engine PUT /model would always return 409 launcher_other_kind.
+            }
+        }
         guard let pick = AssistantModelChoice.pick(launcher: launcher, model: model, effort: current.effort, current: current,
                                                    aliases: selectionAliases(launcher), configuredModel: fallback?.id,
                                                    configuredIsDefault: fallback?.sendsDefault == true) else { return true }
-        if let session, canSwitch, let launcherInfo, AssistantModelChoice.switchNeeded(session: session, target: launcherInfo) {
-            switchPick = pick
-            switchDestination = launcherInfo.title
-            preparedSwitch = nil
-            switchError = nil
-            switchUncertain = false
-            return false // Confirmation, not a model pick, owns the explicit operation.
-        }
         busyLauncher = launcher
         defer { busyLauncher = nil }
         return await deps.keep(key, pick)
@@ -639,12 +754,19 @@ struct AssistantModelSheet: View {
         let configured = AssistantModelChoice.configuredFallback(launcher, models: models, locked: locked)
         let selected = AssistantModelChoice.selectedModel(
             effective, launcher: launcher.name, aliases: panel.selectionAliases(launcher.name), configuredModel: configured?.id)
-        let otherEngine = !panel.canSwitch && effective.launcher != launcher.name && AssistantModelChoice.isOtherEngine(
-            sessionAgent: AssistantModelChoice.sessionEngine(session), launcherAgent: launcher.runtimeAgent)
+        let targetAgent = AssistantModelChoice.launcherEngine(launcher)
+        let otherEngine = !panel.canSwitch
+            && session?.launcher != launcher.name
+            && AssistantModelChoice.isOtherEngine(
+                sessionAgent: AssistantModelChoice.sessionEngine(session),
+                launcherAgent: targetAgent
+            )
         Section {
             if otherEngine {
-                let to = AssistantModelChoice.otherEngineName(launcher.runtimeAgent)
-                Label(String(localized: "Switching from \(session?.agentLabel ?? "Claude Code") to \(to) needs a new conversation"),
+                let from = session?.agentLabelHint?.emptyAsNil
+                    ?? AssistantModelChoice.otherEngineName(AssistantModelChoice.sessionEngine(session))
+                let to = AssistantModelChoice.otherEngineName(targetAgent)
+                Label(String(localized: "Switching from \(from) to \(to) needs a new conversation"),
                       systemImage: Theme.Icon.locked)
                     .font(Theme.Font.secondary).foregroundStyle(.secondary)
                     .accessibilityIdentifier("assistantModel.otherEngine.\(launcher.name)")

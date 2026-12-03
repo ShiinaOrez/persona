@@ -52,7 +52,7 @@ export function ApprovalQuestion({ ix, busy, onClose, onSubmitQuestion, onSucces
   return (
     <div data-approval-question className="mt-2 rounded-control bg-inset p-2 shadow-hairline">
       <textarea
-        autoFocus
+        autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
         rows={3}
         value={question}
         disabled={busy || sending}

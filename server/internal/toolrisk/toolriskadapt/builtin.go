@@ -123,6 +123,7 @@ var builtinTools = map[string]toolrisk.Class{
 	// entries/
 	"decision_record": localWrite,
 	"decisions_query": readOnly,
+	"rulebook_read":   readOnly,
 
 	// files/
 	"file_transfer": localWrite, // overwrite replaces files on the owner's own computer, as an Agent's Write does (no card)
@@ -205,6 +206,13 @@ var builtinTools = map[string]toolrisk.Class{
 	"orca_bot_read": readOnly,
 	"orca_bot_send": localWrite, // to an agent on the owner's own computer, as agent_send
 
+	// personal-todos/
+	"personal_todo_complete": localWrite,
+	"personal_todo_create":   localWrite,
+	"personal_todo_delegate": localWrite,
+	"personal_todo_list":     readOnly,
+	"personal_todo_update":   localWrite,
+
 	// phone/
 	"phone_write_queue_cancel": localWrite,
 	"phone_write_queue_list":   readOnly,
@@ -230,6 +238,7 @@ var builtinTools = map[string]toolrisk.Class{
 	"list_followups":     readOnly,
 	"schedule_followup":  localWrite,
 	"schedule_routine":   localWrite, // a run_if command is approved on its own card (schedule_check.go) before it is stored
+	"schedule_run_quiet": localWrite,
 	"schedule_state_set": localWrite,
 
 	// skills/
@@ -249,6 +258,35 @@ var builtinTools = map[string]toolrisk.Class{
 
 	// supervisor/
 	"report_to_supervisor": localWrite,
+
+	// task/
+	"task_complete":     localWrite,
+	"task_create":       localWrite,
+	"task_decisions":    localWrite,
+	"task_delete":       irreversible, // as todo_delete
+	"task_external_run": localWrite,
+	"task_gates":        localWrite,
+	"task_get":          readOnly,
+	"task_links":        localWrite,
+	"task_reopen":       localWrite,
+	"task_update":       localWrite,
+
+	// task-workspace/
+	"workspace_attention_prefs": localWrite, // reads, or changes a setting on the owner's own confirmation card
+	"workspace_decision_groups": readOnly,
+	"workspace_decisions_batch": localWrite, // submits answers the owner chose
+	"workspace_directions":      localWrite, // reads, or changes a direction's notes on the owner's own confirmation card
+	"workspace_hierarchy_get":   readOnly,
+	"workspace_hierarchy_set":   localWrite,
+	"workspace_merge":           localWrite,
+	"workspace_merge_train":     readOnly,
+	"workspace_profiles":        localWrite, // reads, or changes the naming rules on the owner's own confirmation card
+	"workspace_reorganize":      localWrite,
+	"workspace_repositories":    localWrite, // reads, or saves a repository on the owner's own confirmation card
+	"workspace_retitle":         localWrite,
+	"workspace_split":           localWrite,
+	"workspace_task_trace":      readOnly,
+	"workspace_write_conflicts": readOnly,
 
 	// todo/
 	"concern_report":            localWrite,

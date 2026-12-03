@@ -62,12 +62,32 @@ func (n *Node) runtimeStart(ctx context.Context, p runtimeStartParams) (*proto.S
 	return s, instead, err, true
 }
 
+// runtimeStartTimeoutMS returns the remaining context deadline in milliseconds (>= 1)
+// so a runtime can bound pre-spawn waits and abort in-flight session creation before
+// the caller gives up.
+func runtimeStartTimeoutMS(ctx context.Context) int64 {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	ms := time.Until(deadline).Milliseconds()
+	if ms < 1 {
+		return 1
+	}
+	return ms
+}
+
 // runtimeStartOn starts a session in runtime h (session.start): the directory, the first message, the launcher picked
 // and what the form chose with it (model, permission mode, effort), the kind of agent a launcher it does not have
 // starts (agent_type, caps.same_kind), the session to continue. Fields are sent only when set: a runtime that knows
 // none of them still starts its own way. Its answer is the session and what it was asked for and does not run with
 // (instead: a runtime that runs only its own launchers says it), nil when it runs as asked.
 func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStartParams) (*proto.Session, *proto.StartInstead, error) {
+	if h.agent() == agyAgent && n.runtimeHost != nil && n.runtimeHost.agyDraining(h.instance()) {
+		err := refusal(proto.CodeAgyUpgrading, "Antigravity is upgrading and waiting to restart.", map[string]any{"retryable": true})
+		n.logf("runtime %s session.start failed (reason=%s)", h.id(), creationFailureReason(err))
+		return nil, nil, err
+	}
 	if p.PermissionMode == "plan" {
 		// Only a runtime that promises read-only starts (caps.readonly) gets one: without that promise its provider
 		// may ignore the mode, or fall back to a writable one.
@@ -78,8 +98,10 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 			return nil, nil, readonlyStartUnsupported()
 		}
 	}
-	if p.AgentType != "" && !sameKind(h) {
-		p.AgentType = "" // only a runtime that runs a launcher it lacks by its kind is told the kind
+	if p.AgentType != "" && !sameKind(h) && h.id() != t3codeRuntimeID {
+		// only a runtime that runs a launcher it lacks by its kind is told the kind, and T3 Code's bridge, which picks
+		// its provider by it
+		p.AgentType = ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
@@ -161,10 +183,14 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if p.SessionID != "" && p.Prompt != "" {
 		n.ttft.arm(p.SessionID, sentAt, "")
 	}
+	if ms := runtimeStartTimeoutMS(ctx); ms > 0 {
+		params["timeout_ms"] = ms
+	}
 	if err := h.peer.Call(ctx, "session.start", params, &res); err != nil {
 		if p.SessionID != "" && p.Prompt != "" && !maybeDelivered(err) {
 			n.ttft.disarm(p.SessionID, sentAt)
 		}
+		n.logf("runtime %s session.start failed (reason=%s)", h.id(), creationFailureReason(err))
 		return nil, nil, err
 	}
 	var s proto.Session

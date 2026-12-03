@@ -142,6 +142,29 @@ const strip = () => document.querySelector<HTMLElement>("[data-pick-strip]");
 const sent = (method: string) => calls.filter((c) => c.method === method && c.url.includes("/assistant/conversations/c1/model")).map((c) => c.body ?? null);
 
 describe("a Persona chat's pill on a hub that keeps picks", () => {
+  it("keeps an Inbox conversation's model and effort when its launcher is absent from the Assistant picker", async () => {
+    Object.assign(getState().assistant!, { main: "main", launcher: "agy" });
+    const original = fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/launchers?purpose=assistant")) return Promise.resolve(json({
+        launchers: [{ name: "agy", agent: "agy", assistant: true }],
+        default: { provider: "agy" },
+      }));
+      if (url.includes("/agy/models")) return Promise.resolve(json({ agent: "agy", models: [
+        { id: "gemini-4-carbon", name: "Gemini 4 Carbon", default: true, efforts: ["high"] },
+      ] }));
+      if (url.includes("/traex/models")) return Promise.resolve(json({ agent: "traex", models: [] }));
+      return original(input, init);
+    });
+    await show(chat({ origin: "inbox", archived: true, agent: "traex", launcher: "traex", model: "DeepSeek-V4.1-Flash", effort: "xhigh" }));
+    expect(pill().querySelector("[data-agent-mark]")?.getAttribute("data-agent-mark")).toBe("trae");
+    expect(pill().textContent).toContain("DeepSeek-V4.1-Flash");
+    expect(pill().querySelector("[data-pill-effort]")?.textContent).toBe("XHigh");
+    await open();
+    expect(panel.props!.state.current).toEqual({ provider: "traex", model: "DeepSeek-V4.1-Flash", effort: "xhigh" });
+  });
+
   it("shows what the main chat runs, opens the panel with its providers and says it follows the default", async () => {
     await show(chat());
     expect(pill().textContent).toContain("Opus 5.5");
@@ -154,6 +177,22 @@ describe("a Persona chat's pill on a hub that keeps picks", () => {
     expect(panel.props!.state.current).toEqual({ provider: "claude", model: "opus", effort: "high" });
     expect(strip()!.getAttribute("data-pick-strip")).toBe("default");
     expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
+  });
+
+  it("a default that names no model: the strip names the model Claude Code's default entry runs, as the pill; a pick of the entry says it follows", async () => {
+    defaultSetup = { provider: "claude", model: "", effort: "high" };
+    await show(chat({ model: undefined }));
+    await open();
+    expect(panel.props!.state.current).toMatchObject({ provider: "claude", model: "default" });
+    // the entry reads as New Agent's Default row
+    expect(panel.props!.providers[0].models![0]).toMatchObject({ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", providerDefault: true });
+    expect(pill().textContent).toContain("Opus 5.5");
+    expect(strip()!.textContent).toBe(t("chat-modelpill.header_default", { setup: "Claude Code · Opus 5.5" }));
+    act(() => root.render(<></>));
+    await flush();
+    await show(chat({ model_pick: { launcher: "claude" } }));
+    await open();
+    expect(strip()!.querySelector("span")!.textContent).toBe(t("chat-modelpill.header_picked", { setup: `Claude Code · ${t("lib-new-agent-panel.follow_launcher")}` }));
   });
 
   it("keeps a pick for the conversation (PUT), drawn at once, and follows the default again (DELETE)", async () => {
@@ -827,4 +866,20 @@ it("shows the actual AGY engine and Gemini model on main chat under default Clau
   });
   await flush();
   expect(agyCalls.slice(beforeReload).some((url) => url.includes("/launchers/agy/models") && url.includes("host=agy"))).toBe(true);
+});
+
+it("never fetches /launchers/execution:... models or quota when a session holds a spec-only model_pick", async () => {
+  await show(chat({
+    model_pick: { launcher: "", runtime: "claude", channel: "gw", model: "claude-sonnet-5-5" },
+  }));
+  expect(pill().textContent?.toLowerCase()).toContain("sonnet 5.5");
+  expect(pill().textContent).not.toContain("execution:");
+  await open();
+  expect(calls.some((c) => c.url.includes("/launchers/execution"))).toBe(false);
+  await act(async () => {
+    panel.props!.onReload?.("execution:gw:claude");
+    panel.props!.onForget?.("execution:gw:claude", "custom/model");
+  });
+  await flush();
+  expect(calls.some((c) => c.url.includes("/launchers/execution"))).toBe(false);
 });

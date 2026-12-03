@@ -33,6 +33,8 @@ class ContinuitySync(val reducer: ContinuityReducer) {
     val behind: Boolean get() = heard > asked
     private var loadingOlder = false
     private var opening: Item? = null
+    /** An older page or a fold's range is on its way: its items land below the first item held now. */
+    val reachingBack: Boolean get() = loadingOlder || opening != null
     private var rangePages = 0
     private val work = mutableListOf<Item>()
 

@@ -93,18 +93,6 @@ function isResumedHello(msg: Record<string, unknown>): boolean {
   return msg.resumed === true;
 }
 
-function replaceAtQuery(itemId: string) {
-  if (typeof window === "undefined") return;
-  try {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("at") === itemId) return;
-    url.searchParams.set("at", itemId);
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  } catch {
-    // Ignore history restrictions in non-standard environments.
-  }
-}
-
 export default function ConversationTopicsBar({
   sid,
   mid,
@@ -373,12 +361,10 @@ export default function ConversationTopicsBar({
     if (!itemId) return;
     e.preventDefault();
     if (isSameConversationSourcePath(topic.source_path, sid)) {
-      replaceAtQuery(itemId);
       onJumpToItem(itemId);
     } else if (topic.source_path) {
       navigate(topic.source_path);
     } else {
-      replaceAtQuery(itemId);
       onJumpToItem(itemId);
     }
     if (isPhone) setOpen(false);

@@ -483,14 +483,22 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 		return "", fmt.Errorf("interaction %s expired", ix.ID)
 	}
 	if approval {
-		return s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
+		out, err := s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
+		if err == nil && self != "" {
+			s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
+		}
+		return out, err
 	}
 	rawAnswers, err := interactionAnswerRaw(ix, a.Answers, a.AnswerItems)
 	if err != nil {
 		return "", err
 	}
 	if ix.Kind == proto.IxScreen {
-		return s.answerScreenCard(ctx, self, ix, rawAnswers, a.Allow, a.Reason)
+		out, err := s.answerScreenCard(ctx, self, ix, rawAnswers, a.Allow, a.Reason)
+		if err == nil && self != "" {
+			s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
+		}
+		return out, err
 	}
 	answers, err := interactionAnswers(ix, rawAnswers)
 	if err != nil {
@@ -508,6 +516,9 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 	}
 	if !res.OK {
 		return "", interactionEnded(ix.ID, res.Status)
+	}
+	if self != "" {
+		s.noteAgentSendInteractionAnswered(self, am.ID, c.SessionID, c, time.Now())
 	}
 	if res.Status == proto.AnswerQueued {
 		return "The answer is queued and will be delivered when the Agent can receive it.", nil
@@ -568,7 +579,7 @@ func interactionAnswerRaw(ix proto.Interaction, legacy, structured json.RawMessa
 		}
 		if ix.Kind != proto.IxScreen {
 			for _, q := range ix.Questions {
-				if q.Question != *item.Question {
+				if q.Question != *item.Question || len(q.Options) == 0 {
 					continue
 				}
 				for j, option := range item.Options {
@@ -780,8 +791,8 @@ func interactionEnded(id, status string) error {
 
 // interactionAnswers checks a question's answers against the questions themselves: every question answered, by the
 // wording it was asked, with options it offers (an option written out with its description counts as its label,
-// optionLabel). A multi-select takes several labels and becomes the app's own form, "A, B". Free text is refused: the
-// user answers that in the app, or through agent_send.
+// optionLabel). A multi-select takes several labels and becomes the app's own form, "A, B". A question without
+// offered options takes exactly one nonempty text answer, preserved as written.
 func interactionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]string, error) {
 	var raw map[string]json.RawMessage
 	if len(args) == 0 || json.Unmarshal(args, &raw) != nil {
@@ -801,6 +812,21 @@ func interactionAnswers(ix proto.Interaction, args json.RawMessage) (map[string]
 		v, ok := raw[q.Question]
 		if !ok {
 			return nil, fmt.Errorf("every question needs an answer, %q has none (options: %s)", q.Question, optionLabels(q))
+		}
+		if len(q.Options) == 0 {
+			var text string
+			if json.Unmarshal(v, &text) != nil {
+				var texts []string
+				if json.Unmarshal(v, &texts) != nil || len(texts) != 1 {
+					return nil, fmt.Errorf("%q takes exactly one text answer", q.Question)
+				}
+				text = texts[0]
+			}
+			if strings.TrimSpace(text) == "" {
+				return nil, fmt.Errorf("%q needs a nonempty text answer", q.Question)
+			}
+			answers[q.Question] = text
+			continue
 		}
 		var one string
 		var many []string

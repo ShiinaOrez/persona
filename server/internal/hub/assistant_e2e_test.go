@@ -26,13 +26,7 @@ func TestAssistantOverTheBus(t *testing.T) {
 	h, srv, _ := newBusHub(t)
 	store := managerDB(t, h) // the assistant's state: its settings and tables
 	ctx := context.Background()
-	keys := []string{"assistant", "assistant.tasks", "assistant.routines", "assistant.followups", "assistant.runs",
-		"assistant.titles", "assistant.archived", "assistant.relay"}
-	clear := func() {
-		for _, k := range keys {
-			_ = store.PutSetting(context.Background(), k, nil)
-		}
-	}
+	clear := func() { clearAssistantSettings(store) }
 	clear()
 	t.Cleanup(clear)
 	old := taskSettleDelay
@@ -266,6 +260,24 @@ func TestAssistantProcessIsSupervised(t *testing.T) {
 	}
 	_ = started[0].Process.Kill()
 	eventually(t, 30*time.Second, "started again and connected", func() bool { return child(2) })
+	if out := managerRestartRequest(t, srv, h.cfg.Token, busAssistant, http.StatusOK); out["ok"] != true || out["manager"] != busAssistant || out["mode"] != "child" {
+		t.Fatalf("child restart receipt = %v", out)
+	}
+	eventually(t, 30*time.Second, "the requested replacement connected", func() bool { return child(3) })
+	mu.Lock()
+	stoppedCleanly := started[1].ProcessState.Success()
+	mu.Unlock()
+	if !stoppedCleanly {
+		t.Fatal("the child did not exit cleanly after the restart request")
+	}
+	if err := h.pauseDevelopmentWriters(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if out := managerRestartRequest(t, srv, h.cfg.Token, busAssistant, http.StatusConflict); out["code"] != "manager_quiesced" {
+		t.Fatalf("paused child restart = %v", out)
+	}
+	h.resumeDevelopmentWriters()
+	eventually(t, 30*time.Second, "the child resumed after the backup", func() bool { return child(4) })
 }
 
 // The hub's child stops when the hub is gone (its stdin closes), so a hub that died leaves no assistant behind.

@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -50,13 +52,43 @@ func TestTruncateForTestClearsSessionWork(t *testing.T) {
 	}
 }
 
+func TestSessionWorkRateLimitMetadataJSON(t *testing.T) {
+	work := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: "Retry scheduled"}
+	legacy, err := json.Marshal(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored sessionWorkJSON
+	if err := json.Unmarshal(legacy, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored.WorkState, work) || stored.RateLimitRetries != 0 || stored.RateLimitLauncher != "" {
+		t.Fatalf("legacy work restored as %+v", stored)
+	}
+
+	stored.RateLimitRetries, stored.RateLimitLauncher = 2, "coding"
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored sessionWorkJSON
+	if err := json.Unmarshal(encoded, &restored); err != nil || !reflect.DeepEqual(restored, stored) {
+		t.Fatalf("retry work restored as %+v: %v", restored, err)
+	}
+	var oldReader proto.WorkState
+	if err := json.Unmarshal(encoded, &oldReader); err != nil || !reflect.DeepEqual(oldReader, work) {
+		t.Fatalf("older reader restored work as %+v: %v", oldReader, err)
+	}
+}
+
 func TestSessionWorkRestoresOldModelRetry(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	_, _ = d.pool.Exec(ctx, `TRUNCATE session_work, session_work_events`)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	wake := now.Add(time.Minute)
 	w := SessionWork{MachineID: "box", SessionID: "retry", TurnAt: now.Add(-40 * 24 * time.Hour), WakeAt: &wake,
-		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient}, UpdatedAt: now}
+		Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient}, UpdatedAt: now,
+		RateLimitRetries: 2, RateLimitLauncher: "coding"}
 	if err := d.PutSessionWork(ctx, w); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +96,8 @@ func TestSessionWorkRestoresOldModelRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := d.SessionWorks(ctx, now.Add(-48*time.Hour))
-	if err != nil || len(got) != 1 || got[0].WakeAt == nil {
+	if err != nil || len(got) != 1 || got[0].WakeAt == nil ||
+		got[0].RateLimitRetries != 2 || got[0].RateLimitLauncher != "coding" {
 		t.Fatalf("old pending model retry lost: %+v, %v", got, err)
 	}
 }

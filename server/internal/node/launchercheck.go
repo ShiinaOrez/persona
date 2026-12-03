@@ -104,7 +104,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		}
 	}
 	if h != nil {
-		if result, handled := n.runtimeLauncherCheck(ctx, h, name, dir, prompt, model); handled {
+		if result, handled := n.runtimeLauncherCheck(ctx, h, name, dir, prompt, model, o.refreshQuota); handled {
 			h.mu.Lock()
 			runtime := h.hello.Runtime
 			h.mu.Unlock()

@@ -109,6 +109,11 @@ func finalAssistantReplyID(round []proto.Item, after time.Time) string {
 	return ""
 }
 
+// IsSupervisionRoundInput reports whether items[i] opens a supervision round.
+func IsSupervisionRoundInput(items []proto.Item, i int) bool {
+	return supervisionRoundInput(items, i)
+}
+
 func supervisionRoundInput(items []proto.Item, i int) bool {
 	it := items[i]
 	if it.Role != "user" || it.ToolUseID != "" {

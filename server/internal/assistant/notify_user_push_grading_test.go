@@ -7,27 +7,59 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// When the hub's ln mode held a notify_user notice for the briefing, the tool answer tells the model it did not reach
-// the phone, so the model never believes the user was alerted.
-func TestNotifyUserHeldNoticeTellsModelItWentToBriefing(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.notifyResult = NotifyResult{OK: true, Held: true, Reason: "ln_p1_held"}
-	s := newTestService(t, f)
+// When push grading or an attention mode held a notify_user notice, the tool answer tells the model honestly that the
+// user was not alerted and the notice will neither be re-pushed nor automatically added to the briefing.
+func TestNotifyUserHeldNoticeTellsModelHonestly(t *testing.T) {
+	for _, tc := range []struct {
+		locale         string
+		mustContain    []string
+		mustNotContain []string
+	}{
+		{
+			locale:         "zh-Hans",
+			mustContain:    []string{"拦下", "不会补发", "也不会自动进简报"},
+			mustNotContain: []string{"已转成简报", "会出现在「等你处理」和简报里"},
+		},
+		{
+			locale:         "en",
+			mustContain:    []string{"Held by push grading or attention mode", "not be re-pushed", "not automatically included in the briefing"},
+			mustNotContain: []string{"Moved to the briefing", "appears in “Needs you” and the briefing"},
+		},
+		{
+			locale:         "ja",
+			mustContain:    []string{"保留されました", "再送信", "ブリーフィングへの自動掲載もされません"},
+			mustNotContain: []string{"ブリーフィングに回しました", "ブリーフィングに表示され"},
+		},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.ownModels = true
+			f.hello.Locale = tc.locale
+			f.notifyResult = NotifyResult{OK: true, Held: true, Reason: "ln_p1_held"}
+			s := newTestService(t, f)
 
-	out, err := runTool(s, "routine-conv", "notify_user", map[string]any{
-		"title": "Scheduled run finished", "body": "The nightly report is ready.",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "已转成简报") {
-		t.Fatalf("answer = %q, want it to say the notice went to the briefing", out)
-	}
-	// The tool leaves the level empty for the hub; the hub (in real ln mode) levels a non-main conversation's notice
-	// P1 and records the intercept that produced this held answer.
-	if len(f.pushes) != 1 || f.pushes[0].Level != "" {
-		t.Fatalf("pushed = %+v, want the one notify_user push with its level left empty", f.pushes)
+			out, err := runTool(s, "routine-conv", "notify_user", map[string]any{
+				"title": "Scheduled run finished", "body": "The nightly report is ready.",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.mustContain {
+				if !strings.Contains(out, want) {
+					t.Errorf("locale %s: answer = %q, want substring %q", tc.locale, out, want)
+				}
+			}
+			for _, banned := range tc.mustNotContain {
+				if strings.Contains(out, banned) {
+					t.Errorf("locale %s: answer = %q still contains misleading copy %q", tc.locale, out, banned)
+				}
+			}
+			// The tool leaves the level empty for the hub; the hub (in real ln mode) levels a non-main conversation's notice
+			// P1 and records the intercept that produced this held answer.
+			if len(f.pushes) != 1 || f.pushes[0].Level != "" {
+				t.Fatalf("pushed = %+v, want the one notify_user push with its level left empty", f.pushes)
+			}
+		})
 	}
 }
 

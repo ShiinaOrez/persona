@@ -240,7 +240,7 @@ private val ChatRow.isWake get() = (type == "notice" || type == WakeRow) && item
 
 internal sealed interface Block {
     data class Row(val row: ChatRow) : Block
-    data class Turn(val turn: ChatTurn) : Block
+    data class Turn(val turn: ChatTurn, val nextOpening: LineItem?) : Block
 }
 
 private class RawTurn(val id: String) {
@@ -275,9 +275,9 @@ private class RawTurn(val id: String) {
 internal fun buildBlocks(rows: List<ChatRow>): List<Block> {
     val blocks = mutableListOf<Block>()
     var current: RawTurn? = null
-    fun close() {
+    fun close(nextOpening: LineItem? = null) {
         val raw = current ?: return
-        blocks += Block.Turn(raw.finish())
+        blocks += Block.Turn(raw.finish(), nextOpening)
         current = null
     }
     // A background task woke the idle agent: the turn before it was over, and the last words of that turn stay its
@@ -285,21 +285,21 @@ internal fun buildBlocks(rows: List<ChatRow>): List<Block> {
     // in the turn before it, each woken turn's last words took the answer's place and the real answer folded into the
     // work). After a recap it follows the recap.
     fun wake(row: ChatRow) {
-        close()
+        close(row.item)
         current = RawTurn(row.id).also { it.wakes += row.item!!; it.process += row; it.ordered += row }
     }
     for (row in rows) {
         when (row.type) {
             "user" -> {
                 if (row.item?.item?.queued != true || current == null) {
-                    close()
+                    close(row.item)
                     current = RawTurn(row.id)
                 }
                 current!!.users += row
                 current!!.ordered += row
             }
             "recap" -> {
-                close()
+                close(row.item)
                 blocks += Block.Row(row)
             }
             WakeRow -> wake(row)
@@ -351,6 +351,20 @@ private fun segments(ordered: List<ChatRow>): List<Segment> {
 }
 
 private val ChatRow.isCompaction get() = type == "notice" && item?.compaction != null
+
+private fun ChatRow.hasItemAfter(stop: LineItem, nextOpening: LineItem?): Boolean {
+    // Tool results stay attached to their call even when another turn has started.
+    fun followsStop(item: LineItem) = itemOrder.compare(item, stop) > 0 &&
+        (nextOpening == null || itemOrder.compare(item, nextOpening) < 0)
+    return item?.let(::followsStop) ?: steps.any { step ->
+        when (step) {
+            is WorkItem.Tool -> followsStop(step.call.use) || step.call.results.any(::followsStop)
+            is WorkItem.Folded -> followsStop(step.item)
+            is WorkItem.Thought -> followsStop(step.item)
+            is WorkItem.Narration -> followsStop(step.item)
+        }
+    }
+}
 
 private fun photos(rows: List<ChatRow>): List<LineItem> = rows.filter {
     it.type == "image" && it.isUserInput && it.item?.item?.image != null
@@ -459,13 +473,10 @@ internal class LineBuilder(val liveId: String?, val waitingId: String? = null, v
 
     fun lines(block: Block): List<ChatLine> = when (block) {
         is Block.Row -> listOf(ChatLine.Row(block.row))
-        is Block.Turn -> turnLines(block.turn)
+        is Block.Turn -> turnLines(block.turn, block.nextOpening)
     }
 
-    private fun work(id: String, steps: List<WorkItem>, live: Boolean, start: Instant?, end: Instant?) =
-        ChatLine.Work(id, steps, live, start, end, workOpen(id, options))
-
-    fun turnLines(turn: ChatTurn): List<ChatLine> = buildList {
+    private fun turnLines(turn: ChatTurn, nextOpening: LineItem?): List<ChatLine> = buildList {
         var ordered = turn.ordered
         // Work a background task woke the agent for opens with that notice, where a message would be (a subagent's
         // report that woke it is drawn under its call, so that one opens with the work).
@@ -489,24 +500,39 @@ internal class LineBuilder(val liveId: String?, val waitingId: String? = null, v
             if (photos.isNotEmpty()) add(ChatLine.UserImages(photos))
             seg.user?.let { add(ChatLine.Row(it)) }
             val last = seg.rows.indexOfLast { it.type == "reply" && !it.item?.text.isNullOrBlank() }
+            val id = "w-" + (seg.user?.id ?: opening ?: seg.rows.firstOrNull()?.exchangeId ?: turn.id)
+            val open = workOpen(id, options)
+            val laterWork = open && last >= 0 && seg.rows.subList(last + 1, seg.rows.size).any {
+                when (it.type) {
+                    "tools" -> true
+                    "notice" -> !it.isCompaction
+                    "thinking" -> !it.item?.text.isNullOrBlank()
+                    else -> false
+                }
+            }
+            val stop = if (laterWork && !live && isLastSegment) {
+                turn.trailing.lastOrNull { it.item?.task == null && isInterruptNoticeText(it.item?.text) }?.item
+            } else null
+            val interrupted = stop != null && seg.rows.none { it.hasItemAfter(stop, nextOpening) }
+            // An open timeline keeps narration at its original step when later work followed it.
+            val tail = if (laterWork && (live || interrupted)) -1 else last
             // A compaction after the answer (idle, a /compact of its own) is a divider after it, not a step hidden in
             // the turn's work line.
             val after = if (last < 0) emptySet() else
                 seg.rows.indices.filter { it > last && seg.rows[it].isCompaction }.toSet()
-            val rows = seg.rows.filterIndexed { i, _ -> i != last && i !in after }
+            val rows = seg.rows.filterIndexed { i, _ -> i != tail && i !in after }
             val steps = workItems(rows)
-            val id = "w-" + (seg.user?.id ?: opening ?: seg.rows.firstOrNull()?.exchangeId ?: turn.id)
             if (!live && steps.isNotEmpty() && steps.all { it is WorkItem.Thought && it.item.compaction != null }) {
                 // Only compactions: dividers across the chat, no work line to open.
                 addAll(rows.filter { it.isCompaction }.map { ChatLine.Row(it) })
             } else if (steps.isNotEmpty() || live) {
-                add(work(id, steps, live, seg.user?.start ?: (if (k == 0) wokeAt else null) ?:
-                    seg.rows.firstOrNull()?.start ?: turn.start, seg.rows.lastOrNull()?.end))
+                add(ChatLine.Work(id, steps, live, seg.user?.start ?: (if (k == 0) wokeAt else null) ?:
+                    seg.rows.firstOrNull()?.start ?: turn.start, seg.rows.lastOrNull()?.end, open))
             }
             // Between the work and the answer: what the work looked at.
             ViewedImages.of(steps).takeIf { it.isNotEmpty() }?.let { add(ChatLine.Viewed("vi-" + id.removePrefix("w-"), it)) }
-            // Only the latest text stays outside the summary, in one stable slot throughout the turn.
-            seg.rows.getOrNull(last)?.let { add(ChatLine.Row(it, contentKey = "$id/latest-text")) }
+            // Final text and the collapsed preview share the same slot.
+            seg.rows.getOrNull(tail)?.let { add(ChatLine.Row(it, contentKey = "$id/latest-text")) }
             // Then what it sent to Lark (a BotMux session), after the turn's last words (web SegmentView).
             val botmux = botmuxReplies(steps)
             if (botmux.isNotEmpty()) add(ChatLine.BotmuxReplies("bm-" + id.removePrefix("w-"), botmux))

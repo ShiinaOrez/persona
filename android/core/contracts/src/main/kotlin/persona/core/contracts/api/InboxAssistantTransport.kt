@@ -27,6 +27,12 @@ interface InboxAssistantTransport {
      * "0" names no list. A transport or hub without deltas answers the whole list with no cursor.
      */
     suspend fun inbox(since: String): JsonObject = inbox()
+    /**
+     * The managers the merged list asks (`GET /api/v1/managers`), in its order: the default, then those online by id;
+     * null when unknown. A `managers` push that leaves them as they were (a "Needs you" count moved) leaves the cursor
+     * naming the held list valid (#21189).
+     */
+    suspend fun inboxManagers(): List<String>? = null
     /** One item by its hub id, including a done item the list no longer carries; 404 means it does not exist. */
     suspend fun item(itemId: String): JsonObject = throw UnsupportedOperationException("Inbox item lookup unavailable")
     suspend fun larkConversations(cursor: String? = null): JsonObject = throw UnsupportedOperationException("Conversation metadata unavailable")

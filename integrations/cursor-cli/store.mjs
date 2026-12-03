@@ -6,6 +6,16 @@ import { RpcError, page, snippet } from '../runtime-sdk/index.js'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const idPrefix = 'cursor-cli-'
+
+export function cursorSessionId(nativeId) {
+  return typeof nativeId === 'string' && uuid.test(nativeId) ? idPrefix + nativeId : undefined
+}
+
+export function nativeCursorSessionId(sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId.startsWith(idPrefix)) return undefined
+  const nativeId = sessionId.slice(idPrefix.length)
+  return uuid.test(nativeId) ? nativeId : undefined
+}
 const maxTranscriptBytes = 16 * 1024 * 1024
 const titleBytes = 32 * 1024
 
@@ -75,6 +85,27 @@ function textParts(record) {
   return content.filter(part => part?.type === 'text' && typeof part.text === 'string' && part.text.trim())
 }
 
+function isoTime(value) {
+  const ms = typeof value === 'string' ? Date.parse(value)
+    : typeof value === 'number' ? (value < 1e11 ? value * 1000 : value) : NaN
+  const time = new Date(ms)
+  return ms > 0 && Number.isFinite(time.getTime()) ? time.toISOString() : undefined
+}
+
+// Cursor adds a timestamp and a user_query envelope to interactive prompts.
+// Keep those transport details out of the visible message and its title.
+export function cursorPrompt(text) {
+  const wrapped = /^(?:<timestamp>([^<\r\n]+)<\/timestamp>\s*)?<user_query>(?:\r?\n)?([\s\S]*?)(?:\r?\n)?<\/user_query>\s*$/u.exec(text)
+  if (!wrapped) return { text }
+  const [, stamp, body] = wrapped
+  const zone = stamp && /^(.*?) \(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)$/u.exec(stamp)
+  if (!zone) return { text: body, ts: isoTime(stamp) }
+  const [, date, sign = '+', hours = '0', minutes = '00'] = zone
+  const ts = Number(hours) < 24 && Number(minutes) < 60
+    ? isoTime(`${date} GMT${sign}${hours.padStart(2, '0')}${minutes}`) : undefined
+  return { text: body, ts }
+}
+
 async function transcriptTitle(path) {
   const file = await openFile(path)
   if (!file) return null
@@ -87,7 +118,7 @@ async function transcriptTitle(path) {
       const record = parseLine(line)
       if (record?.role !== 'user') continue
       const first = textParts(record)[0]?.text
-      if (first) return snippet(first.replace(/^\s*<user_query>\s*|\s*<\/user_query>\s*$/g, ''))
+      if (first) return snippet(cursorPrompt(first).text)
     }
   } finally {
     await file.close()
@@ -131,17 +162,17 @@ async function snapshot(entry, previous) {
       toSeq++
       if (record?.role !== 'user' && record?.role !== 'assistant') continue
       for (const [i, part] of textParts(record).entries()) {
-        const item = { id: `${toSeq}#${i}`, seq: toSeq, role: record.role, kind: 'text', text: part.text }
-        const ts = record.timestamp ?? record.ts
-        if (typeof ts === 'string' && Number.isFinite(Date.parse(ts))) item.ts = new Date(ts).toISOString()
-        items.push(item)
+        const prompt = record.role === 'user' ? cursorPrompt(part.text) : { text: part.text }
+        const ts = isoTime(record.timestamp) ?? isoTime(record.ts) ?? prompt.ts
+        items.push({ id: `${toSeq}#${i}`, seq: toSeq, role: record.role, kind: 'text', text: prompt.text, ...(ts && { ts }) })
       }
     }
     const digest = hash(bytes)
     const first = bytes.subarray(0, bytes.indexOf(10) + 1)
     // Inode plus the first record identifies a generation after a restart.
     // Within this process the prefix comparison also catches in-place rewrites.
-    const identity = hash(Buffer.from(`${entry.id}:${stat.dev}:${stat.ino}:${hash(first)}`))
+    // A new projection generation makes cached pages reload the normalized prompts and timestamps.
+    const identity = hash(Buffer.from(`prompt-v2:${entry.id}:${stat.dev}:${stat.ino}:${hash(first)}`))
     const history = samePrefix ? previous.history
       : `cursor-${identity.slice(0, 24)}${previous ? `-${digest.slice(0, 12)}` : ''}`
     return { rev: revision(stat), history, toSeq, items, length: bytes.length, digest }

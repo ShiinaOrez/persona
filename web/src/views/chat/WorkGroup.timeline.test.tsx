@@ -53,9 +53,9 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
-function draw(s: Segment, isLive: boolean, style: "agents" | "assistant" = "agents") {
+function draw(s: Segment, isLive: boolean, style: "agents" | "assistant" = "agents", streaming?: string) {
   const ctx: ChatContextValue = { tasks: emptyTaskIndex(), subagents: [], scope: "x:", lineStyle: style };
-  act(() => root.render(<ChatContext.Provider value={ctx}><SegmentView key={segmentIdentity(s)} seg={s} live={isLive} mid="m" sid="s" expandFold={async () => {}} /></ChatContext.Provider>));
+  act(() => root.render(<ChatContext.Provider value={ctx}><SegmentView key={segmentIdentity(s)} seg={s} live={isLive} mid="m" sid="s" streaming={streaming} expandFold={async () => {}} /></ChatContext.Provider>));
 }
 const groupsShown = () => [...host.querySelectorAll<HTMLElement>("[data-work-group]")];
 const head = (g: HTMLElement) => g.querySelector<HTMLButtonElement>(":scope > button")!;
@@ -67,6 +67,8 @@ const tap = (b: HTMLElement) => act(() => b.click());
 const loaded = () => act(async () => { await vi.dynamicImportSettled(); });
 const rows = () => [...host.querySelectorAll("[data-action-row]")].map((r) => r.textContent ?? "");
 const thoughtRows = () => [...host.querySelectorAll<HTMLElement>('[data-thinking="words"] > div')];
+const slot = () => host.querySelector("[data-latest-text]");
+const occurrences = (text: string) => (host.textContent ?? "").split(text).length - 1;
 
 describe.each(["agents", "assistant"] as const)("%s: the timeline", (style) => {
   it("a finished turn is one folded line; opened, its narration and inner summaries, each open with every row", async () => {
@@ -143,24 +145,27 @@ describe.each(["agents", "assistant"] as const)("%s: the timeline", (style) => {
     expect(rows().join(" ")).toContain("echo 13");
   });
 
-  it("shows current narration once, then restores it between its tools when newer words arrive (#10246)", async () => {
+  it("moves the collapsed preview into the open timeline and keeps it there as newer words arrive", async () => {
     const prefix = [tool(1), words(3, "Current narration B."), tool(4)];
     draw(seg(prefix), true, style);
     expect(head(outer()).getAttribute("aria-expanded")).toBe("false");
+    expect(slot()?.textContent).toContain("Current narration B.");
     tap(head(outer()));
     await loaded();
-    const occurrences = (text: string) => (host.textContent ?? "").split(text).length - 1;
+    expect(slot()).toBeNull();
     expect(occurrences("Current narration B.")).toBe(1);
-    expect(outer().textContent).not.toContain("Current narration B.");
-    expect(rows().join(" ")).toContain("echo 4");
-    // A newly streamed segment replaces B in the slot: B is now inspectable in chronology.
-    const ctx: ChatContextValue = { tasks: emptyTaskIndex(), subagents: [], scope: "x:", lineStyle: style };
-    act(() => root.render(<ChatContext.Provider value={ctx}><SegmentView key={segmentIdentity(seg(prefix))} seg={seg(prefix)} live mid="m" sid="s" streaming="New narration D." expandFold={async () => {}} /></ChatContext.Provider>));
-    expect(occurrences("Current narration B.")).toBe(1);
-    expect(occurrences("New narration D.")).toBe(1);
+    const narration = () => [...outer().querySelectorAll("[data-answer]")].find((el) => el.textContent === "Current narration B.");
+    const previous = narration();
+    expect(previous).toBeDefined();
+    tap(head(inner()[0]));
     const detail = outer().querySelector("[data-work-detail]")!.textContent!;
     expect(detail.indexOf("echo 1")).toBeLessThan(detail.indexOf("Current narration B."));
     expect(detail.indexOf("Current narration B.")).toBeLessThan(detail.indexOf("echo 4"));
+    draw(seg(prefix), true, style, "New narration D.");
+    expect(narration()).toBe(previous);
+    expect(occurrences("Current narration B.")).toBe(1);
+    expect(occurrences("New narration D.")).toBe(1);
+    expect(slot()?.textContent).toContain("New narration D.");
     draw(seg([...prefix, words(6, "New narration D.")]), true, style);
     expect(occurrences("New narration D.")).toBe(1);
     draw(seg([...prefix, words(6, "New narration D."), words(7, "Final answer.")]), false, style);
@@ -174,6 +179,21 @@ describe.each(["agents", "assistant"] as const)("%s: the timeline", (style) => {
     draw(seg([...prefix, words(6, "New narration D."), words(7, "Final answer.")]), false, style);
     expect(occurrences("Final answer.")).toBe(1);
     expect(occurrences("Current narration B.")).toBe(1);
+  });
+
+  it("an interrupted history turn moves its latest narration on every toggle without duplicating it", async () => {
+    const stopped = { ...seg([tool(1), words(3, "Stopped narration."), tool(4)]), cut: true };
+    draw(stopped, false, style);
+    expect(slot()?.textContent).toContain("Stopped narration.");
+    tap(head(outer()));
+    await loaded();
+    expect(slot()).toBeNull();
+    expect(occurrences("Stopped narration.")).toBe(1);
+    const detail = outer().querySelector("[data-work-detail]")!.textContent!;
+    expect(detail).toMatch(/echo 1.*Stopped narration\..*echo 4/s);
+    tap(head(outer()));
+    expect(slot()?.textContent).toContain("Stopped narration.");
+    expect(occurrences("Stopped narration.")).toBe(1);
   });
 
   it("the live Thinking line is drawn once, in the innermost live group", () => {

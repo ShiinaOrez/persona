@@ -76,13 +76,14 @@ describe("registering the list", () => {
     expect(pt?.i18nNamespaces).toEqual(["personal-todos"]);
   });
 
-  it("includes task-workspace gated on module.task-workspace with tasksSlots", () => {
+  it("includes task-workspace gated on module.task-workspace with tasksSlots and settingsTabs", () => {
     resetModulesForTest();
     registerModules();
     const tw = registeredModules().find((d) => d.id === "task-workspace");
     expect(tw).toBeDefined();
     expect(tw?.feature).toBe("module.task-workspace");
     expect(tw?.tasksSlots).toEqual(["tasks.page", "tasks.detail"]);
+    expect(tw?.settingsTabs?.map((s) => s.key)).toEqual(["task-workspace"]);
     expect(tw?.i18nNamespaces).toEqual(["task-workspace"]);
   });
 

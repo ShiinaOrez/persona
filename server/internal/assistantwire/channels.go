@@ -537,10 +537,15 @@ type InteractionEnded struct {
 }
 
 // SessionItems is session.items's params.
+// For EventInlineViewPage, History, SettledCount, and HasNewer carry page-level turn-boundary context
+// computed by the hub from the full unfiltered node page before extracting candidate assistant cards.
 type SessionItems struct {
-	MachineID string       `json:"machine_id"`
-	SessionID string       `json:"session_id"`
-	Items     []proto.Item `json:"items"`
+	MachineID    string       `json:"machine_id"`
+	SessionID    string       `json:"session_id"`
+	Items        []proto.Item `json:"items"`
+	History      string       `json:"history,omitempty"`
+	SettledCount int          `json:"settled_count,omitempty"`
+	HasNewer     bool         `json:"has_newer,omitempty"`
 }
 
 // SessionDelta is session.delta's params: the text the conversation is writing now.

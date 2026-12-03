@@ -6,7 +6,7 @@ import { api, ApiError, errorText, setToken } from "./api";
 import { clearDesktopBadge } from "./attention-signals";
 import { clearFeedCache } from "./feed-cache";
 import { forgetForwards } from "./forward-memory";
-import { forgetHandOffs } from "./handoff-memory";
+import { forgetHandOffs } from "./handoff-memory-storage";
 import { keepUnrevoked } from "./auth";
 import { BASE } from "./base";
 import { storeCredentials, storedCredentials } from "./compatibility";

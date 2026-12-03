@@ -272,7 +272,8 @@ it("edits name, purposes, launchers, and tiers interactively via shared pickers 
   await flush();
   const newTier = [...dialog().querySelectorAll<HTMLElement>('[data-testid^="profile-tier-edit-"]')].at(-1)!;
   setVal(newTier.querySelector<HTMLInputElement>(`input[aria-label="${t("settings-modelprofiles.tier_name")}"]`)!, "fast");
-  setVal(newTier.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-modelprofiles.tier_launcher")}"]`)!, "other");
+  // four-dimension picker: the launcher is chosen as engine × channel chips; "Other launcher" is a channel of Claude Code
+  act(() => [...newTier.querySelectorAll<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option]')].find((b) => /other/i.test(b.textContent ?? ""))!.click());
   await flush();
   expect(newTier.querySelector("select[data-permission-mode-select]")).toBeNull();
   await flush();
@@ -1201,12 +1202,6 @@ it("edits ordered candidates with add, reorder, remove and shows headroom/stats 
  }));
  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
  const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
- const setSelect = (el: HTMLSelectElement, value: string) => {
-  act(() => {
-   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(el, value);
-   el.dispatchEvent(new Event("change", { bubbles: true }));
-  });
- };
  const btn = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
  try {
   await act(async () => { root.render(<ModelProfiles providers={providers} purposes={[]} onChanged={() => {}} />); });
@@ -1235,7 +1230,7 @@ it("edits ordered candidates with add, reorder, remove and shows headroom/stats 
   await flush();
   const cand1 = tierCard.querySelector<HTMLElement>('[data-testid="tier-candidate-1"]')!;
   expect(cand1.querySelector('[data-testid="tier-candidate-status-1"]')?.textContent).toContain(t("settings-modelprofiles.candidate_no_data"));
-  setSelect(cand1.querySelector<HTMLSelectElement>(`select[aria-label="${t("settings-modelprofiles.tier_launcher")}"]`)!, "example-b");
+  act(() => [...cand1.querySelectorAll<HTMLButtonElement>('[data-panel-axis="channel"] [data-panel-axis-option]')].find((b) => /example.?b/i.test(b.textContent ?? ""))!.click());
   await flush();
   await act(async () => cand1.querySelector<HTMLButtonElement>(`button[aria-label="${t("settings-modelprofiles.candidate_move_up_aria", { index: 2 })}"]`)!.click());
   await flush();

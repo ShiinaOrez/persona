@@ -51,11 +51,12 @@ type Hub struct {
 	// tests: replaces os.Hostname
 	hostname func() (string, error)
 
-	cfg      *Config
-	version  string
-	build    update.Build    // channel, build number, where updates come from (docs/operations/hub-update.md)
-	upd      *updater        // updating itself to the publisher's release (selfupdate.go)
-	recovery recoveryService // read-only whole-install Recovery inventory (recovery_routes.go)
+	cfg        *Config
+	readOnlyMu sync.RWMutex // leaf lock guarding runtime toggles of cfg.Security.AllowReadOnlySessions
+	version    string
+	build      update.Build    // channel, build number, where updates come from (docs/operations/hub-update.md)
+	upd        *updater        // updating itself to the publisher's release (selfupdate.go)
+	recovery   recoveryService // read-only whole-install Recovery inventory (recovery_routes.go)
 	// quiesce and assistantProc pause the hub's own writers for a Web
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
@@ -344,7 +345,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	var replayCutover func()
 	if controlled != nil {
 		var err error
-		replayCutover, err = h.upd.executeControlled(*controlled)
+		replayCutover, err = h.upd.executeControlled(stop, *controlled)
 		if err != nil {
 			return err
 		}
@@ -416,6 +417,9 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	go h.terminalKeepalive(ctx)
 	go h.fullKeepalive(ctx)
 	go h.live.run(ctx)
+	// A deploy's one-shot SIGHUP can land while this slot is still accepting the
+	// resident. Ask again, throttled, while that process is still the previous executable.
+	startResidentHandoverWatch(ctx, h.version, h.build.Number, h.logf)
 	h.sayMovedSections()
 	h.sayRetiredKeys()
 	// The assistant, its own process on the bus (assistant_process.go); it carries the machines, so the hub's stop

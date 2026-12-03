@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Direction leads supervise the tasks they plan; main supervises its own work (#13362). Explicit transfers
@@ -91,10 +93,7 @@ func (s *Service) planTaskSupervisor(ctx context.Context, conversation string, t
 	if supervisor == "" {
 		return "", nil
 	}
-	machine := cfg.MachineID
-	if supervisor == cfg.Main {
-		machine = cfg.mainRouteMachine()
-	}
+	machine := s.directionMachine(ctx, cfg, supervisor)
 	if !s.runtimeWithoutSupervisionPolicy(ctx, machine, supervisor) {
 		return supervisor, nil
 	}
@@ -162,7 +161,7 @@ func (s *Service) backfillPlanSupervisors(ctx context.Context) {
 		if lead == "" || t.PlanID == "" && old == lead && len(t.Agents) == 0 {
 			continue // a direction to-do with no Agent yet stays unmarked; no-plan Agent work still needs its source
 		}
-		if s.runtimeWithoutSupervisionPolicy(ctx, cfg.MachineID, lead) {
+		if s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, lead), lead) {
 			s.logf("task %s: backfill supervision: lead %s cannot receive supervision; left with %s", t.ID, short(lead), short(old))
 			continue
 		}
@@ -315,7 +314,7 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 			return cfg.Main
 		}
 		// The explicit capable-runtime topology is the one side-chat exception to universal main supervision.
-		if sup != cfg.Main && sup == t.Origin && !s.isLeader(ctx, sup) && s.runtimeWithSupervisionPolicy(ctx, cfg.MachineID, sup) {
+		if sup != cfg.Main && sup == t.Origin && !s.isLeader(ctx, sup) && s.runtimeWithSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, sup), sup) {
 			return sup
 		}
 	}
@@ -363,17 +362,17 @@ func (s *Service) digestConversation(ctx context.Context, cfg Settings, g superv
 			return cfg.Main
 		}
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision.assigned() && to == t.Supervision.Supervisor && to != cfg.Main && s.runtimeWithoutSupervisionPolicy(ctx, cfg.MachineID, to) {
+	if t, ok := s.todoNow(g.Todo); ok && t.Supervision.assigned() && to == t.Supervision.Supervisor && to != cfg.Main && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, to), to) {
 		return "" // retain the assigned lead's work until it can receive policy; never route it to main
 	}
 	runtimeOrigin := false
 	if t, ok := s.todoNow(g.Todo); ok {
-		runtimeOrigin = s.runtimeWithoutSupervisionPolicy(ctx, cfg.MachineID, t.Origin)
+		runtimeOrigin = s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, t.Origin), t.Origin)
 	}
 	if to == cfg.Main && !runtimeOrigin {
 		return to
 	}
-	if to != cfg.Main && !s.runtimeWithoutSupervisionPolicy(ctx, cfg.MachineID, to) {
+	if to != cfg.Main && !s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, to), to) {
 		return to
 	}
 	if g.Kind == sigFailed || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.todoV2Wake() {
@@ -503,9 +502,57 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		}}, nil
 }
 
+// leaderCandidateSession finds a non-guest, non-deleted assistant conversation id on any computer owned by this
+// manager, checking cfg.MachineID first for fast-path parity.
+func (s *Service) leaderCandidateSession(ctx context.Context, cfg Settings, id string) (proto.Session, string, bool) {
+	check := func(machine string) (proto.Session, bool) {
+		if machine == "" {
+			return proto.Session{}, false
+		}
+		c, ok := s.session(ctx, machine, id)
+		if !ok || !c.Assistant || c.IsDeleted() {
+			return proto.Session{}, false
+		}
+		if c.Origin == OriginMeeting || isMeetingRoomCwd(c.Cwd) || s.isGuest(ctx, machine, id) {
+			return proto.Session{}, false
+		}
+		c.MachineID = cmp.Or(c.MachineID, machine)
+		return c, true
+	}
+	if c, ok := check(cfg.MachineID); ok {
+		return c, cfg.MachineID, true
+	}
+	seen := map[string]bool{s.canonical(cfg.MachineID): true}
+	var others []string
+	if s.devs != nil {
+		for _, m := range s.fleetMachines() {
+			if m.ID != "" {
+				others = append(others, m.ID)
+			}
+		}
+	} else {
+		for _, d := range s.devices(ctx) {
+			if d.ID != "" {
+				others = append(others, d.ID)
+			}
+		}
+	}
+	for _, mid := range others {
+		key := s.canonical(mid)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if c, ok := check(mid); ok {
+			return c, mid, true
+		}
+	}
+	return proto.Session{}, "", false
+}
+
 // leaderList is in as assistant.leaders would keep it with settings cfg: trimmed, without blanks or repeats, each a
-// Persona conversation on the assistant's machine other than the main one and the background supervisor, at most
-// leadersMost.
+// non-guest Persona conversation on any computer owned by this manager other than the main one and the background
+// supervisor, at most leadersMost.
 func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]string, error) {
 	list := []string{}
 	for _, id := range in {
@@ -523,8 +570,8 @@ func (s *Service) leaderList(ctx context.Context, cfg Settings, in []string) ([]
 			list = append(list, id) // a created conversationless direction survives whole-list edits
 			continue
 		}
-		if c, ok := s.session(ctx, cfg.MachineID, id); !ok || !c.Assistant {
-			return nil, fmt.Errorf("%s is not a Persona conversation on the assistant's machine (conversations_list has their ids)", id)
+		if _, _, ok := s.leaderCandidateSession(ctx, cfg, id); !ok {
+			return nil, fmt.Errorf("%s is not a Persona conversation on any computer of this assistant (conversations_list has their ids)", id)
 		}
 		list = append(list, id)
 	}

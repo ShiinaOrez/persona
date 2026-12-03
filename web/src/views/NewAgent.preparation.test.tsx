@@ -145,7 +145,7 @@ beforeEach(async () => {
     });
     if (url.endsWith("/sessions")) return json({ session: { machine_id: call.body!.machine_id, session_id: "synthetic-started", title: "Synthetic started", status: "idle" } });
     if (url.includes("/files?")) return json({ path: call.file?.type === "image/gif" ? "/uploads/recording.gif" : "/uploads/submitted.txt" });
-    if (url.endsWith("/workspaces")) return json({ workspaces: catalogRows });
+    if (new URL(url, "http://fixture").pathname.endsWith("/workspaces")) return json({ workspaces: catalogRows });
     return json({});
   }));
   host = document.createElement("div"); document.body.append(host);
@@ -605,6 +605,9 @@ describe("New Agent with an omp launcher (#11964)", () => {
   async function openPanel(name = launcher) {
     await act(async () => pill().click());
     await act(async () => vi.dynamicImportSettled());
+    await flush();
+    // four-dimension picker: New Agent opens on model + effort; these checks are of the engine & channel view
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[data-panel-view="models"] [data-panel-view-toggle]')?.click());
     await flush();
     const header = document.querySelector<HTMLButtonElement>(`[data-panel-launcher="${name}"][aria-expanded=false]`);
     if (header) await act(async () => header.click());

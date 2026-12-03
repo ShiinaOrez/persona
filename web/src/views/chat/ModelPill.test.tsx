@@ -707,7 +707,7 @@ describe("an Agent's pill", () => {
   it("is a label where nothing switches (offline), and nothing at all without a model", async () => {
     await show(agent({ status: "offline", state: "offline" }));
     expect(pill()).toBeNull();
-    expect(host.querySelector('[data-model-pill="label"]')!.textContent).toContain("opus 5.5");
+    expect(host.querySelector('[data-model-pill="label"]')!.textContent).toContain("Opus 5.5");
     expect(calls.map((c) => c.url)).toEqual([expect.stringContaining("/launchers?")]); // a label needs only the launcher's title
     await show(agent({ status: "offline", state: "offline", model: undefined }));
     expect(host.innerHTML).toBe("");

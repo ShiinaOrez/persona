@@ -1,4 +1,4 @@
-Answer a routed card as supervisor/internal reviewer, including routed internal assistant cards; never your own or a non-routed assistant card. Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items; never send legacy answers too. Each item's exact question takes options: one offered label for single-choice, several for multi-select, or one terminal label/number. Permissions/plans use allow and reason. Your answer becomes a task decision. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for task cards).{{template "shared/mcp_language" .}}
+Answer a routed card as supervisor/internal reviewer (including routed internal assistant cards; never your own or a non-routed assistant card). Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items (not with legacy answers). Each exact question takes options: one offered label (single-choice), several (multi-select), one terminal label/number, or one free-text answer if optionless. Permissions/plans use allow and reason. Answers become task decisions. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for tasks).{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -11,11 +11,11 @@ Answer a routed card as supervisor/internal reviewer, including routed internal 
     },
     "session_id": {
       "type": "string",
-      "description": "session id or first 8 characters"
+      "description": "session id or 8-char prefix"
     },
     "interaction_id": {
       "type": "string",
-      "description": "waiting interaction id from agents_list"
+      "description": "waiting id from agents_list"
     },
     "answer_items": {
       "type": "array",
@@ -35,15 +35,15 @@ Answer a routed card as supervisor/internal reviewer, including routed internal 
     },
     "answers": {
       "type": "object",
-      "description": "legacy question→label(s); never with answer_items"
+      "description": "legacy question→label(s) or free text; never with answer_items"
     },
     "allow": {
       "type": "boolean",
-      "description": "permission/plan: true allows/approves, false denies"
+      "description": "permission/plan: true allows, false denies"
     },
     "reason": {
       "type": "string",
-      "description": "why; kept with the task decision"
+      "description": "why; saved as task decision"
     }
   }
 }

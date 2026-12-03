@@ -12,13 +12,8 @@
     <string name="chat_tray_review">Review</string>
     <string name="chat_tray_send">Send</string>
     <string name="chat_tray_drafts">Sent on your behalf · Only after you tap</string>
-    <string name="chat_tray_quiet">Supervision and schedules · Quiet unless needed</string>
     <string name="chat_tray_plan_review">Review the plan before starting</string>
     <string name="chat_tray_background">Background records</string>
-    <string name="chat_tray_next_run">Next run: %1$s</string>
-    <string name="chat_tray_interval">Every %1$d min</string>
-    <string name="chat_tray_daily">Daily</string>
-    <string name="chat_tray_once">Once</string>
     <string name="chat_tray_no_progress">No tasks in progress</string>
     <string name="chat_tray_agent_detail">%1$s · %2$s</string>
     <string name="chat_tray_working">Working</string>

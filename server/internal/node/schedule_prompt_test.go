@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -109,8 +110,10 @@ func TestScheduledPromptDeliveryThroughNode(t *testing.T) {
 	create := func(field, prompt string) string {
 		t.Helper()
 		var res struct{ Task assistant.Task }
+		// Recurring tasks default to quiet push=asked (#21152); request every-run pushes so a follow-up scheduled from
+		// this conversation continues in the same conversation instead of isolating out of a quiet task.
 		request(http.MethodPost, "/api/v1/assistant/tasks", map[string]any{
-			"title": "Review", "repeat": "daily", "time": "09:00", "enabled": true, "cwd": cwd, field: prompt,
+			"title": "Review", "repeat": "daily", "time": "09:00", "enabled": true, "cwd": cwd, "push": "", field: prompt,
 		}, &res)
 		if res.Task.ID == "" || res.Task.Prompt != prompt || res.Task.PromptSelections != (field == "structured_prompt") {
 			t.Fatalf("saved task lost prompt provenance: %+v", res.Task)
@@ -547,6 +550,36 @@ func TestScheduledInboxSourceRefusesSelectedFilesWithoutChangingTask(t *testing.
 	}
 }
 
+type schedulePromptSettingsStore struct {
+	assistant.Store
+	mu       sync.Mutex
+	settings map[string]json.RawMessage
+}
+
+func (s *schedulePromptSettingsStore) Setting(_ context.Context, key string, out any) (bool, error) {
+	s.mu.Lock()
+	raw, ok := s.settings[key]
+	s.mu.Unlock()
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(raw, out)
+}
+
+func (s *schedulePromptSettingsStore) PutSetting(_ context.Context, key string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.settings == nil {
+		s.settings = map[string]json.RawMessage{}
+	}
+	s.settings[key] = raw
+	s.mu.Unlock()
+	return nil
+}
+
 func TestScheduledRuntimeSourceRejectsFileSelection(t *testing.T) {
 	n, hub := runtimeNode(t)
 	n.machineID = "runtime-fixture"
@@ -560,7 +593,15 @@ func TestScheduledRuntimeSourceRejectsFileSelection(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	service := assistant.New(assistant.Options{Hub: schedulePromptHub{node: n}})
+	st := &schedulePromptSettingsStore{}
+	if err := st.PutSetting(t.Context(), "execution.discovered_opt_in", map[string]any{
+		"version":     1,
+		"initialized": true,
+		"enabled":     []map[string]any{{"machine": n.machineID, "launcher": "dsh", "enabled": true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := assistant.New(assistant.Options{Hub: schedulePromptHub{node: n}, Store: func() assistant.Store { return st }})
 	source, err := service.Start(t.Context(), assistant.StartParams{Launcher: "dsh", MachineID: n.machineID,
 		Cwd: cwd, Text: "Review the notes later", Untitled: true})
 	if err != nil || source.SessionID != id {

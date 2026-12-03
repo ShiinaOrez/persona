@@ -358,7 +358,8 @@ final class ReplyTranslationEntry {
         return ReplyTranslationText.copiedBilingual(blocks, suffix: suffix) { state($0) }
     }
 
-    func setMode(_ next: ReplyTranslationMode) {
+    /// Switches how this reply's translation shows (bilingual or in place): display only, nothing to do with audio.
+    func setDisplayMode(_ next: ReplyTranslationMode) {
         guard next != mode else { return }
         mode = next
     }

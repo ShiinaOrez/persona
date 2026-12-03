@@ -373,8 +373,29 @@ func (c storedChannel) view(caps map[string]proto.RuntimeCapability) proto.Chann
 // providerModels are the channel's models as a launcher lists them: by canonical id, and, where the upstream takes
 // the effort as a suffix, each effort's wire id too, so a runtime that reads only ids keeps finding them.
 func (c storedChannel) providerModels() []proto.ProviderModel {
+	return c.providerModelsFor("")
+}
+
+// providerModelsFor filters c's models to those whose declared edges speak protocol (or that declare no edges, meaning
+// every endpoint of c serves them), picking the best matching edge when expanding model_suffix effort variants.
+func (c storedChannel) providerModelsFor(protocol proto.WireProtocol) []proto.ProviderModel {
 	var out []proto.ProviderModel
 	for _, m := range c.Models {
+		var matched proto.ChannelEdge
+		if protocol != "" && len(m.Edges) > 0 {
+			found := false
+			for _, e := range m.Edges {
+				if e.Protocol != protocol {
+					continue
+				}
+				if !found || e.Tier.Rank() < matched.Tier.Rank() {
+					matched, found = e, true
+				}
+			}
+			if !found {
+				continue
+			}
+		}
 		pm := proto.ProviderModel{ID: m.Canonical, Name: m.Name, ContextWindow: m.ContextWindow,
 			MaxOutputTokens: m.MaxOutputTokens}
 		if m.EffortWire != nil && m.EffortWire.Via == proto.EffortNone {
@@ -387,7 +408,7 @@ func (c storedChannel) providerModels() []proto.ProviderModel {
 			}
 		}
 		out = append(out, pm)
-		if w, ok := suffixWire(m, proto.ChannelEdge{}); ok {
+		if w, ok := suffixWire(m, matched); ok {
 			for _, e := range m.Efforts {
 				out = append(out, proto.ProviderModel{ID: w.WireModel(m.Canonical, e), ContextWindow: m.ContextWindow,
 					MaxOutputTokens: m.MaxOutputTokens, NoEffort: true})
@@ -407,7 +428,7 @@ func (c storedChannel) alias(r channelRun) storedLauncher {
 		ScopeMachines: slices.Clone(c.ScopeMachines), Created: c.Created, Updated: c.Updated, channelAlias: c.Name}
 	l.ManagedLauncher = proto.ManagedLauncher{Agent: agent, API: r.API, Name: r.Name, BaseURL: r.baseURL,
 		Model: r.Model, Effort: r.Effort, Auth: c.Auth, Proxy: c.Proxy, NoProxy: c.NoProxy, Delivery: c.Delivery,
-		Channel: c.Name, Models: c.providerModels(), SmallModel: r.SmallModel, CompactWindow: r.CompactWindow,
+		Channel: c.Name, Models: c.providerModelsFor(r.protocol), SmallModel: r.SmallModel, CompactWindow: r.CompactWindow,
 		Args: slices.Clone(r.Args)}
 	if r.API != "" {
 		l.Kind = "api"
@@ -1153,4 +1174,39 @@ func (s *Service) channelPoolModel(ctx context.Context, launcher, model string) 
 		}
 	}
 	return model
+}
+
+// channelAliasTitle is what a picker that lists launchers one row each (the iPhone's native picker, the web's provider
+// rows) calls one of a channel's aliases: "<runtime> · <channel>", so every row says which engine runs on which channel
+// without its launcher ID ("<channel>-<runtime>"); a direct API is the channel's own name. The channel's display name
+// is used, else its name. Only the shown name changes: selection, presets and defaults keep the alias's ID.
+func channelAliasTitle(l storedLauncher) string {
+	channel := strings.TrimSpace(l.DisplayName)
+	if channel == "" {
+		channel = l.channelAlias
+	}
+	if l.Kind == "api" {
+		return channel
+	}
+	return channelRuntimeTitle(l.AgentType()) + " · " + channel
+}
+
+// channelRuntimeTitle is a runtime's product name, as the apps' built-in titles name it; an unknown runtime keeps its
+// own name.
+func channelRuntimeTitle(runtime string) string {
+	switch runtime {
+	case "claude":
+		return "Claude Code"
+	case "codex":
+		return "Codex"
+	case "agy":
+		return "Antigravity CLI"
+	case "omp":
+		return "Oh My Pi"
+	case "cursor":
+		return "Cursor"
+	case "gemini":
+		return "Gemini CLI"
+	}
+	return runtime
 }

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCalibratedEstimateUsesTheMostSpecificSupportedMedian(t *testing.T) {
@@ -64,19 +66,21 @@ func TestCalibratedEstimateUsesTheMostSpecificSupportedMedian(t *testing.T) {
 
 func startCalibrationFixture(t *testing.T, s *Service, title string, override any) (Todo, TaskBrief, string) {
 	t.Helper()
-	args := map[string]any{"title": title, "expect_minutes": override}
-	var distinct []TaskDistinctFrom
-	s.todos.mu.RLock()
-	for _, existing := range s.todos.todos {
-		if existing.DoneAt == nil && !existing.Cancelled() {
-			distinct = append(distinct, TaskDistinctFrom{TodoID: existing.ID, Reason: "separate calibration fixture task"})
+	// Each fixture is its own request from the owner, a minute after the last one, so it needs no distinct_from: fixtures
+	// planned from one message were pieces of one request, and under #20861 an open one stood for the next, a declared
+	// separation from a running Agent needing the separation model's word.
+	if f, ok := s.hub.(*fakeHub); ok {
+		f.mu.Lock()
+		at := time.Date(2026, 11, 3, 9, 30, 0, 0, time.UTC)
+		if n := len(f.items); n > 0 {
+			at = f.items[n-1].TS.Add(time.Minute)
 		}
+		n := len(f.items) + 1
+		f.items = append(slices.Clone(f.items), proto.Item{ID: fmt.Sprintf("m%d", n), Seq: n, TS: at, Role: "user", Kind: proto.KindText,
+			Text: "please do the " + title})
+		f.mu.Unlock()
 	}
-	s.todos.mu.RUnlock()
-	if len(distinct) > 0 {
-		slices.SortFunc(distinct, func(a, b TaskDistinctFrom) int { return strings.Compare(a.TodoID, b.TodoID) })
-		args["distinct_from"] = distinct
-	}
+	args := map[string]any{"title": title, "expect_minutes": override}
 	answer, isErr := tool(t, s, "task_plan", briefTask(args))
 	if isErr {
 		t.Fatalf("task_plan: %s", answer)
@@ -234,8 +238,10 @@ func TestTaskEstimateCalibrationAfterProcessRestart(t *testing.T) {
 		ctx := t.Context()
 		var completed []string
 		var pending Todo
-		for _, duration := range []int{8, 10, 12, 14, 120} {
-			todo, brief, _ := startCalibrationFixture(t, s, "Comparable fixture task", nil)
+		for i, duration := range []int{8, 10, 12, 14, 120} {
+			// Comparable is the cohort (kind, role, tier, machine, repository), not the title: each fixture has a title
+			// of its own, since the same title just after an earlier one closed would be that task again (#20861).
+			todo, brief, _ := startCalibrationFixture(t, s, fmt.Sprintf("Comparable fixture task %d", i+1), nil)
 			if brief.EstimateSourceNow != briefEstimateSystemDefault {
 				t.Fatalf("learned too early from %+v", brief.EstimateEvidenceNow)
 			}

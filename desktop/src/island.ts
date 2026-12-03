@@ -2,8 +2,11 @@ import { join } from "node:path";
 import { BrowserWindow, ipcMain, net, protocol, screen } from "electron";
 import { notificationRoute } from "./contract.cjs";
 import { ISLAND_SCHEME, ISLAND_URL, islandFile } from "./island-page.js";
-import { EMPTY_ISLAND, ISLAND_WINDOW, islandDisplay, islandRect, islandSides, islandState, islandView } from "./island-model.js";
-import type { IslandState, IslandStatus } from "./island-model.js";
+import { EMPTY_ISLAND, ISLAND_WINDOW, islandDisplay, islandLiveRows, islandRect, islandSides, islandState, islandView } from "./island-model.js";
+import type { IslandLive, IslandLiveAction, IslandLiveRow, IslandLiveWords, IslandState, IslandStatus } from "./island-model.js";
+import type { DesktopLive, DesktopRing } from "../../spec/desktop-bridge.js";
+
+const LIVE_ACTIONS: readonly IslandLiveAction[] = ["answer", "decline", "mute", "unmute", "hang-up", "pause-recording", "resume-recording", "stop-recording", "open"];
 
 /** How long the pointer may be away before the open list closes: crossing the pill's edge does not close it. */
 const CLOSE_AFTER_MS = 250;
@@ -32,8 +35,37 @@ export class NotchIsland {
   private open = false;
   private closing: ReturnType<typeof setTimeout> | undefined;
   private readonly placeNow = () => this.render();
+  /** Calls and meetings (#21418): the page's call and recording, the latest call ringing, the buttons' words. */
+  private live: IslandLive = {};
+  private liveWords: IslandLiveWords | undefined;
 
-  constructor(private readonly openRoute: (route: string) => void) {}
+  /** `onLive`: a live row's button or words were clicked; a ring's carries the ringing call's id. */
+  constructor(private readonly openRoute: (route: string) => void, private readonly onLive: (action: IslandLiveAction, ringId?: string) => void = () => {}) {}
+
+  /** The page's call and recording (live.ts), as the tray has them. */
+  setLive(live: DesktopLive): void {
+    const { call, recording } = live;
+    this.live = { ...(call ? { call } : {}), ...(recording ? { recording } : {}), ...(this.live.ring ? { ring: this.live.ring } : {}) };
+    this.render();
+  }
+
+  /** The calls ringing now (ring.ts): the latest shows, and the island opens by itself while one rings. */
+  setRings(rings: readonly DesktopRing[]): void {
+    const ring = rings.at(-1);
+    const { call, recording } = this.live;
+    this.live = { ...(call ? { call } : {}), ...(recording ? { recording } : {}), ...(ring ? { ring } : {}) };
+    this.render();
+  }
+
+  /** The live buttons' words (the system's language, as the tray's). */
+  setLiveWords(words: IslandLiveWords): void {
+    this.liveWords = words;
+    this.render();
+  }
+
+  private liveRows(): IslandLiveRow[] {
+    return this.liveWords ? islandLiveRows(this.live, this.liveWords) : [];
+  }
 
   get supported(): boolean { return process.platform === "darwin"; }
 
@@ -110,7 +142,7 @@ export class NotchIsland {
     screen.removeListener("display-metrics-changed", this.placeNow);
     screen.removeListener("display-added", this.placeNow);
     screen.removeListener("display-removed", this.placeNow);
-    for (const name of ["island:hover", "island:open"]) ipcMain.removeAllListeners(name);
+    for (const name of ["island:hover", "island:open", "island:live"]) ipcMain.removeAllListeners(name);
     if (this.closing) clearTimeout(this.closing);
     this.closing = undefined;
     this.open = false;
@@ -125,18 +157,33 @@ export class NotchIsland {
 
   /** The page's two operations: the pointer over it or away, and a row clicked. Only this window's page is heard. */
   private listen(w: BrowserWindow): void {
-    for (const name of ["island:hover", "island:open"]) ipcMain.removeAllListeners(name);
+    for (const name of ["island:hover", "island:open", "island:live"]) ipcMain.removeAllListeners(name);
     const own = (event: Electron.IpcMainEvent) => !w.isDestroyed() && event.sender === w.webContents && event.senderFrame === event.sender.mainFrame;
     ipcMain.on("island:hover", (event, inside: unknown) => {
       if (!own(event)) return;
       if (this.closing) clearTimeout(this.closing);
       this.closing = undefined;
       if (inside === true) {
-        if (!this.open && this.state.rows.length) { this.open = true; this.render(); }
+        if (!this.open && (this.state.rows.length || this.liveRows().length)) { this.open = true; this.render(); }
         return;
       }
       this.closing = setTimeout(() => { this.closing = undefined; if (this.open) { this.open = false; this.render(); } }, CLOSE_AFTER_MS);
       this.closing.unref?.();
+    });
+    ipcMain.on("island:live", (event, value: unknown) => {
+      const action = LIVE_ACTIONS.find(a => a === value);
+      if (!own(event) || !action) return;
+      const rows = this.liveRows();
+      if (action === "answer" || action === "decline") {
+        if (this.live.ring) this.onLive(action, this.live.ring.id);
+        return;
+      }
+      if (action !== "open" && !rows.some(r => r.buttons.some(b => b.action === action))) return; // not offered now
+      if (this.closing) clearTimeout(this.closing);
+      this.closing = undefined;
+      this.open = false;
+      this.render();
+      this.onLive(action);
     });
     ipcMain.on("island:open", (event, value: unknown) => {
       if (!own(event) || typeof value !== "string") return;
@@ -154,8 +201,13 @@ export class NotchIsland {
     return islandDisplay(screen.getAllDisplays(), screen.getPrimaryDisplay());
   }
 
+  /** Open while the pointer is over it, and while a call rings (it shows the call without being asked). */
+  private opened(): boolean {
+    return this.open || Boolean(this.live.ring && this.liveWords);
+  }
+
   private rect() {
-    return islandRect(this.display(), this.open, this.state.rows.length);
+    return islandRect(this.display(), this.opened(), this.state.rows.length + this.liveRows().length);
   }
 
   /** Places the window for the current state, sends the page what to draw, and hides it while there is nothing. */
@@ -163,14 +215,15 @@ export class NotchIsland {
     const w = this.window;
     if (!w || w.isDestroyed()) return;
     const [left] = islandSides(this.state);
-    if (!left) {
+    const live = this.liveRows();
+    if (!left && !live.length) {
       this.open = false;
       w.hide();
       return;
     }
-    if (this.open && !this.state.rows.length) this.open = false;
+    if (this.open && !this.state.rows.length && !live.length) this.open = false;
     w.setBounds(this.rect());
-    w.webContents.send("island:view", islandView(this.state, this.display(), this.open));
+    w.webContents.send("island:view", islandView(this.state, this.display(), this.opened(), live));
     if (!w.isVisible()) w.showInactive();
   }
 }

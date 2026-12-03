@@ -13,8 +13,8 @@ export interface MacContourDriver {
 }
 
 export const SIDEBAR_RAIL_WIDTH = 56;
-export const SIDEBAR_EXPAND_MS = 280;
-export const SIDEBAR_COLLAPSE_MS = 240;
+export const SIDEBAR_EXPAND_MS = 240;
+export const SIDEBAR_COLLAPSE_MS = 220;
 const SIDEBAR_EASE = bezier("cubic-bezier(0.22, 1, 0.36, 1)");
 const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
 

@@ -100,11 +100,13 @@ func ParseForm(raw json.RawMessage) Form {
 
 // Plugin is one run of the extension: its settings and key (fixed for the run: the hub restarts it on a change).
 type Plugin struct {
-	form   Form
-	cred   credentials
-	lang   i18n.Lang
-	logger *log.Logger
-	client *http.Client
+	form    Form
+	cred    credentials
+	lang    i18n.Lang
+	logger  *log.Logger
+	client  *http.Client
+	asrBase string
+	ttsURL  string
 	// active are the contributions on this run (initialize's active); nil: all of them.
 	active map[string][]string
 	board  board
@@ -118,7 +120,8 @@ func New(form Form, key string, lang i18n.Lang, logger *log.Logger) *Plugin {
 	if logger == nil {
 		logger = log.New(os.Stderr, "", 0)
 	}
-	return &Plugin{form: form, cred: form.cred(key), lang: lang.Or(i18n.Default), logger: logger, client: &http.Client{}}
+	return &Plugin{form: form, cred: form.cred(key), lang: lang.Or(i18n.Default), logger: logger, client: &http.Client{},
+		asrBase: asrBase, ttsURL: ttsURL}
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }

@@ -189,6 +189,20 @@ func (s *Service) resolveTaskInputs(ctx context.Context, rows []repository.TaskR
 			entry := saved.Repositories[i]
 			source = repository.SourceSnapshot{Identity: entry.Identity, ProviderName: entry.ProviderName}
 		}
+		if source.Identity.Provider == repository.Generic {
+			for j := range in.Links {
+				link := &in.Links[j]
+				if link.URL != "" || link.Kind == "" || link.Number == "" {
+					continue
+				}
+				if i := slices.IndexFunc(stored, func(l repository.TaskLink) bool {
+					return l.Kind == link.Kind && l.Number == link.Number
+				}); i >= 0 {
+					link.Resolved = &repository.ResolvedLink{Source: source, Link: stored[i]}
+				}
+			}
+			continue
+		}
 		if !repository.IsExtensionProvider(source.Identity.Provider) {
 			continue
 		}

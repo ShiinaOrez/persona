@@ -21,7 +21,7 @@ export type RouteDimension = "runtime" | "channel" | "model" | "effort";
 function Field({ label, value, options, onChange, disabled, testId, fallbackLabel, unsetLabel = t("execution.automatic") }: {
   label: string;
   value: string;
-  options: { id: string; label: string }[];
+  options: { id: string; label: string; disabled?: boolean; reason?: string }[];
   onChange: (value: string) => void;
   disabled?: boolean;
   testId: string;
@@ -37,7 +37,7 @@ function Field({ label, value, options, onChange, disabled, testId, fallbackLabe
       <select id={id} data-testid={testId} aria-label={label} className={routeInputClass} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         <option value="">{unsetLabel}</option>
         {shown.map((o) => (
-          <option key={o.id} value={o.id}>{o.label}</option>
+          <option key={o.id} value={o.id} disabled={o.disabled} title={o.reason}>{o.reason ? `${o.label} — ${o.reason}` : o.label}</option>
         ))}
       </select>
     </label>
@@ -57,13 +57,22 @@ export function RouteFields({ catalog, machine, spec, onChange, dimensions = DEF
 }) {
   const set = (patch: ExecutionSpec) => onChange(narrowSpec(catalog, machine, spec, patch));
   const runtimes = runtimeOptions(catalog).map((r) => ({ id: r, label: runtimeLabel(r) }));
-  const channels = channelOptions(catalog, machine, spec.runtime).map((c) => ({ id: c.name, label: channelLabel(catalog, c.name) }));
+  // four-dimension picker: a channel the engine doesn't run on, an effort the model doesn't take, stays listed greyed with why
+  const runnable = new Set(channelOptions(catalog, machine, spec.runtime).map((c) => c.name));
+  const channels = channelOptions(catalog, machine, undefined).map((c) => runnable.has(c.name)
+    ? { id: c.name, label: channelLabel(catalog, c.name) }
+    : { id: c.name, label: channelLabel(catalog, c.name), disabled: true, reason: t("ui-modelpanel.axis_channel_not_runtime", { runtimes: (c.runtimes ?? []).map(runtimeLabel).join(" / ") }) });
   const models = modelOptions(catalog, spec.channel).map((m) => ({ id: m.canonical, label: modelLabel(catalog, m.canonical) }));
   const channel = catalog?.channels.find((c) => c.name === spec.channel);
   const passthrough = channelAllowsModelID(channel);
   const model = spec.model === "default" && !models.some((m) => m.id === "default") ? "" : spec.model ?? "";
   const modelInputId = useId();
-  const efforts = effortOptions(catalog, spec.channel, spec.model, spec.runtime).map((e) => ({ id: e, label: effortTitle(e) }));
+  const taken = effortOptions(catalog, spec.channel, spec.model, spec.runtime);
+  const engineEfforts = catalog?.runtimes.find((r) => r.runtime === spec.runtime)?.efforts ?? [];
+  const efforts = [
+    ...taken.map((e) => ({ id: e, label: effortTitle(e) })),
+    ...(spec.model ? engineEfforts.filter((e) => !taken.includes(e)).map((e) => ({ id: e, label: effortTitle(e), disabled: true, reason: t("ui-modelpanel.axis_effort_not_model") })) : []),
+  ];
   return (
     <div data-route-fields="" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {dimensions.map((d) =>

@@ -1020,48 +1020,35 @@ class AssistantTraysShotsTest {
         assertEquals(Resolution(approve = true, mode = "acceptEdits"), trayApproval(planRequest, blocked))
     }
 
-    @Test fun trayScheduleTimeFormatsWireIsoInPageLocale() {
-        val zone = java.time.ZoneId.of("Asia/Shanghai")
-        val now = Instant.parse("2026-11-20T04:00:00Z")
-        val sameDay = "2026-11-20T17:30:00+08:00"
-        val otherDay = "2026-11-23T09:00:00+08:00"
-        for (locale in listOf(java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.JAPANESE)) {
-            assertEquals(
-                LocalizedFormats.format(Instant.parse("2026-11-20T09:30:00Z"), LocalizedFormats.TIME, locale, zone),
-                formatTrayScheduleTime(sameDay, locale, zone, now),
-            )
-            assertEquals(
-                LocalizedFormats.format(Instant.parse("2026-11-23T01:00:00Z"), LocalizedFormats.MONTH_DAY_TIME, locale, zone),
-                formatTrayScheduleTime(otherDay, locale, zone, now),
-            )
-        }
-        assertEquals("not-a-timestamp", formatTrayScheduleTime("not-a-timestamp", java.util.Locale.ENGLISH, zone, now))
-    }
-
-    @Test fun runningTrayAndScheduleSheetFormatNextRunInLightDarkAndLargestText() {
+    @Test fun runningTrayOmitsQuietSchedulesAndShowsEmptyStateAcrossStyles() {
         val nextRunIso = "2026-11-23T09:00:00+08:00"
         val fixture = Fixture().apply {
             requests.value = emptyList(); drafts.value = emptyList()
             returnedTodos = emptyList(); tasks.reloadTodos()
             sessionRows.value = listOf(Session(main.machineId, main.sessionId, title = "Persona", assistant = true, state = "idle", status = "idle"))
         }
+        var tasksReads = 0
         val customManagement = object : AssistantManagement by fixture.management {
-            override suspend fun tasks() = listOf(ScheduledTask("morning", "Morning briefing", prompt = "Summarize overnight updates.",
-                repeats = ScheduledTask.DAILY, enabled = true, nextRun = nextRunIso, lastStatus = "ok"))
+            override suspend fun tasks(): List<ScheduledTask> {
+                tasksReads++
+                return listOf(
+                    ScheduledTask("morning", "Morning briefing", prompt = "Summarize overnight updates.",
+                        repeats = ScheduledTask.DAILY, enabled = true, nextRun = nextRunIso, lastStatus = "ok"),
+                    ScheduledTask("patrol", "Routine supervision", prompt = "Inspect quiet patrol items.",
+                        repeats = ScheduledTask.INTERVAL, everyMinutes = 30, enabled = true, lastStatus = "ok"),
+                )
+            }
         }
+        var style by mutableStateOf(AppStyle.Glass)
         var dark by mutableStateOf(false)
-        var large by mutableStateOf(false)
         rule.mainClock.autoAdvance = false
         rule.setContent {
-            val scale = if (large) 2f else 1f
             val configuration = Configuration(LocalConfiguration.current).apply {
-                fontScale = scale
                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                     if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
             }
-            val density = androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)
-            CompositionLocalProvider(LocalConfiguration provides configuration, androidx.compose.ui.platform.LocalDensity provides density) {
-                PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
+            CompositionLocalProvider(LocalConfiguration provides configuration) {
+                PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
                     Column(Modifier.fillMaxSize().background(PersonaTheme.palette.background).testTag("assistant-page-shot")) {
                         ChatScreen(main, fixture.chats, fixture.sender, fixture.interactions, fixture.sessions, {},
                             chrome = ChatChromeBindings(tasks = fixture.tasks, assistantManagement = customManagement, inboxTrays = fixture.inbox,
@@ -1073,17 +1060,26 @@ class AssistantTraysShotsTest {
         }
         settle()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("assistant-tray-bar").fetchSemanticsNodes().isNotEmpty() }
-        val expected = "Next run: " + formatTrayScheduleTime(nextRunIso, java.util.Locale.ENGLISH)
+        // In progress entry remains visible with zero badge count even when quiet schedules exist on the hub.
+        rule.onNodeWithTag("assistant-entry-running").assertIsDisplayed()
+        rule.onAllNodes(hasText("2") and hasAnyAncestor(hasTestTag("assistant-entry-running")), useUnmergedTree = true)
+            .assertCountEquals(0)
         rule.onNodeWithTag("assistant-entry-running").performClick(); settle()
-        for (big in listOf(false, true)) for (d in listOf(false, true)) {
-            dark = d; large = big; settle()
-            rule.onNodeWithText(expected).assertIsDisplayed()
-            rule.onNode(hasText(nextRunIso, substring = true)).assertDoesNotExist()
-            shot("schedule-tray-${if (d) "dark" else "light"}-${if (big) "large" else "default"}")
+        for (s in AppStyle.entries) for (d in listOf(false, true)) {
+            style = s; dark = d; settle()
+            rule.onNodeWithTag("assistant-tray-running").assertIsDisplayed()
+            rule.onNodeWithText("0 items", useUnmergedTree = true).assertIsDisplayed()
+            rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
+            rule.onNode(hasText("Supervision and schedules", substring = true)).assertDoesNotExist()
+            rule.onNodeWithText("Morning briefing").assertDoesNotExist()
+            rule.onNodeWithText("Routine supervision").assertDoesNotExist()
+            rule.onNode(hasText("Next run:", substring = true)).assertDoesNotExist()
         }
-        large = false; dark = false; settle()
-        rule.onNodeWithText("Morning briefing").performClick(); settle()
-        rule.onAllNodesWithText(expected).onFirst().assertIsDisplayed()
-        rule.onNode(hasText(nextRunIso, substring = true)).assertDoesNotExist()
+        // Overview mode shows the same clean empty state without listing schedules.
+        rule.onNodeWithText("Overview", useUnmergedTree = true).performClick(); settle()
+        rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("Morning briefing").assertDoesNotExist()
+        rule.onNodeWithText("Routine supervision").assertDoesNotExist()
+        assertEquals("Opening the In progress tray must not fetch scheduled tasks", 0, tasksReads)
     }
 }

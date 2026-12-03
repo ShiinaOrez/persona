@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearFeedCache, FEED_CACHE_MAX_BYTES, feedCacheScope, readFeedCache, readMemoryPage, writeFeedCache, type FeedCache } from "../../lib/feed-cache";
+import { displayLines, loadedFrom, type FeedItem } from "../../lib/feed";
+import { chatLines } from "../../lib/turns";
 import { getState, markConversationDeleted, type listenSession, type ItemsEvent } from "../../lib/store";
 import { chooseManager, resetManagerChoice } from "../../lib/manager-choice";
 import type { Item, ItemsPage } from "../../lib/types";
@@ -71,6 +73,42 @@ afterEach(() => {
 });
 
 describe("main conversation first-screen cache", () => {
+  it("keeps the folded latest page when a legacy same-history replay spans several live frames", async () => {
+    const fold: Item = { id: "work", seq: 11, kind: "fold", role: "assistant", fold: { items: 9, tools: 2, thoughts: 0, through_seq: 19 } };
+    const current = [item("question", 10, "Question", "user"), fold, item("answer", 20)];
+    writeFeedCache(scope, saved({ items: current }));
+    render();
+    await answer({ items: current, history: "v1", has_more: true, to_seq: 20 });
+
+    push({ from_seq: 0, to_seq: 5, history: "v1", items: [item("old", 1, "Old question", "user")] });
+    push({ from_seq: 5, to_seq: 12, history: "v1", items: [item("earlier", 7), item("step", 12)] });
+    push({ from_seq: 12, to_seq: 21, history: "v1", items: [item("another-step", 14), item("new", 21, "New question", "user")] });
+    expect(ids()).toEqual(["question", "work", "answer", "new"]);
+    expect(shown.hasMore).toBe(true);
+
+    push({ from_seq: 21, to_seq: 22, history: "v1", items: [item("next", 22, "Next update", "system")] });
+    expect(ids()).toEqual(["question", "work", "answer", "new", "next"]);
+    act(() => { void shown.loadEarlier(); });
+    expect(calls[0].path).toContain("before_seq=10");
+    await answer({ items: [item("earlier", 7)], history: "v1", has_more: false });
+    expect(ids()).toEqual(["earlier", "question", "work", "answer", "new", "next"]);
+    expect(shown.hasMore).toBe(false);
+  });
+
+  it("lets a same-history prefix replay fill missing items before a more recent push", async () => {
+    const current = [item("question", 10, "Question", "user"), item("answer", 20)];
+    writeFeedCache(scope, saved({ items: current }));
+    render();
+    await answer({ items: current, history: "v1", has_more: true, to_seq: 20 });
+
+    push({ from_seq: 25, to_seq: 26, history: "v1", items: [item("out-of-order", 26)] });
+    push({ from_seq: 0, to_seq: 27, history: "v1", items: [
+      item("old", 1), item("missing", 21), item("new", 27, "New question", "user"),
+    ] });
+
+    expect(ids()).toEqual(["question", "answer", "missing", "out-of-order", "new"]);
+  });
+
   it("renders cached items synchronously while the latest page is pending", () => {
     writeFeedCache(scope, saved());
     render();
@@ -413,6 +451,146 @@ describe("main conversation first-screen cache", () => {
     push({ items: [item("replacement", 1)], history: "v2", from_seq: 0, to_seq: 1, has_more: false });
     await fail();
     expect(ids()).toEqual(["replacement"]);
+    expect(shown.history).toBe("v2");
+  });
+
+  it("drops pre-window multi-frame from_seq: 0 replay with a new history during replacement and ignores later early chunks", async () => {
+    const yesterday = "2026-05-01T08:00:00Z";
+    const todayStart = "2026-05-02T10:00:00Z";
+    const todayEnd = "2026-05-02T10:05:00Z";
+    const initialV1 = [
+      { ...item("v1-q", 4900, "Prior question", "user"), ts: todayStart },
+      { ...item("v1-a", 5000, "Prior answer"), ts: todayEnd },
+    ];
+    writeFeedCache(scope, saved({ items: initialV1, hasMore: true, history: "v1" }));
+    render();
+    await answer({ items: initialV1, history: "v1", has_more: true, to_seq: 5000 });
+
+    // Multi-frame from_seq: 0 replay carrying the new history arrives while GET /items?turns=2 is in flight.
+    push({
+      history: "v2", from_seq: 0, to_seq: 100,
+      items: [
+        { ...item("old-1", 1, "Yesterday prompt", "user"), ts: yesterday },
+        { ...item("old-100", 100, "Yesterday reply"), ts: "2026-05-01T08:05:00Z" },
+      ],
+    });
+    expect(calls).toHaveLength(1);
+    expect(ids()).toEqual(["v1-q", "v1-a"]);
+    push({
+      history: "v2", from_seq: 100, to_seq: 200,
+      items: [
+        { ...item("old-101", 101, "Yesterday prompt 2", "user"), ts: "2026-05-01T09:00:00Z" },
+        { ...item("old-200", 200, "Yesterday reply 2"), ts: "2026-05-01T09:05:00Z" },
+      ],
+    });
+
+    const fold: Item = {
+      id: "work-4901", seq: 4901, role: "assistant", kind: "fold", ts: "2026-05-02T10:01:00Z",
+      fold: { items: 98, tools: 4, thoughts: 1, through_seq: 4999 },
+    };
+    await answer({
+      history: "v2", has_more: true, to_seq: 5000,
+      items: [
+        { ...item("q-4900", 4900, "Today prompt", "user"), ts: todayStart },
+        fold,
+        { ...item("a-5000", 5000, "Today answer"), ts: todayEnd },
+      ],
+    });
+
+    expect(ids()).toEqual(["q-4900", "work-4901", "a-5000"]);
+    expect(shown.history).toBe("v2");
+    expect(shown.hasMore).toBe(true);
+    const from = loadedFrom(shown.items);
+    expect(from).toBe(Date.parse(todayStart));
+    const feed: FeedItem[] = [
+      { id: "old-task", conversation: "main", at: "2026-05-01T12:00:00Z", kind: "task", ref: "todo-old" },
+      { id: "today-task", conversation: "main", at: "2026-05-02T10:03:00Z", kind: "task", ref: "todo-today" },
+    ];
+    const displayedFeedIDs = displayLines(chatLines(shown.items), feed, from)
+      .filter((line) => line.kind === "feed")
+      .map((line) => line.item.id);
+    expect(displayedFeedIDs).toEqual(["today-task"]);
+
+    // Subsequent early and straddling replay chunks must not prepend into the partial window or break folds.
+    push({ history: "v2", from_seq: 200, to_seq: 300, items: [{ ...item("old-201", 201, "Old"), ts: yesterday }] });
+    push({ history: "v2", from_seq: 400, to_seq: 500, items: [{ ...item("old-401", 401, "Old"), ts: yesterday }] });
+    push({
+      history: "v2", from_seq: 4800, to_seq: 4950,
+      items: [
+        { ...item("old-4801", 4801, "Pre-window"), ts: yesterday },
+        { ...item("folded-4910", 4910, "Folded step"), kind: "tool_use", tool_name: "Read", ts: "2026-05-02T10:02:00Z" },
+      ],
+    });
+    push({
+      history: "v2", from_seq: 4950, to_seq: 5000,
+      items: [{ ...item("a-5000", 5000, "Today answer"), ts: todayEnd }],
+    });
+
+    expect(ids()).toEqual(["q-4900", "work-4901", "a-5000"]);
+    expect(loadedFrom(shown.items)).toBe(Date.parse(todayStart));
+    expect(shown.hasMore).toBe(true);
+
+    // Genuine live tail pushes and manual loadEarlier continue to work normally.
+    push({ history: "v2", from_seq: 5000, to_seq: 5001, items: [{ ...item("live-5001", 5001, "Follow-up", "user"), ts: "2026-05-02T10:06:00Z" }] });
+    expect(ids()).toEqual(["q-4900", "work-4901", "a-5000", "live-5001"]);
+
+    act(() => { void shown.loadEarlier(); });
+    expect(calls[0].path).toContain("before_seq=4900");
+    await answer({ items: [{ ...item("older-4850", 4850, "Earlier turn", "user"), ts: "2026-05-02T09:00:00Z" }], history: "v2", has_more: true });
+    expect(ids()).toEqual(["older-4850", "q-4900", "work-4901", "a-5000", "live-5001"]);
+  });
+
+  it("preserves a genuine live tail push buffered alongside pre-window from_seq: 0 replay chunks during replacement", async () => {
+    writeFeedCache(scope, saved({ hasMore: true, history: "v1" }));
+    render();
+    await answer({ items: saved().items, history: "v1", has_more: true, to_seq: 11 });
+
+    push({ history: "v2", from_seq: 0, to_seq: 100, items: [item("old-1", 1, "Yesterday", "user")] });
+    push({ history: "v2", from_seq: 5000, to_seq: 5001, items: [item("live-5001", 5001, "Live tail", "user")] });
+    push({ history: "v2", from_seq: 100, to_seq: 200, items: [item("old-101", 101, "Yesterday 2", "user")] });
+
+    await answer({
+      history: "v2", has_more: true, to_seq: 5000,
+      items: [item("q-4900", 4900, "Newest prompt", "user"), item("a-5000", 5000, "Newest answer")],
+    });
+
+    expect(ids()).toEqual(["q-4900", "a-5000", "live-5001"]);
+    push({ history: "v2", from_seq: 200, to_seq: 300, items: [item("old-201", 201, "Yesterday 3")] });
+    expect(ids()).toEqual(["q-4900", "a-5000", "live-5001"]);
+  });
+
+  it("ignores gapped early replay continuation frames while has_more is true", async () => {
+    const today = "2026-05-02T10:00:00Z";
+    const page = [
+      { ...item("q-4900", 4900, "Today", "user"), ts: today },
+      { ...item("a-5000", 5000, "Answer"), ts: "2026-05-02T10:01:00Z" },
+    ];
+    writeFeedCache(scope, saved({ items: page, hasMore: true, history: "v1" }));
+    render();
+    await answer({ items: page, history: "v1", has_more: true, to_seq: 5000 });
+
+    push({
+      history: "v1", from_seq: 100, to_seq: 200,
+      items: [{ ...item("old-101", 101, "Yesterday", "user"), ts: "2026-05-01T08:00:00Z" }],
+    });
+    expect(ids()).toEqual(["q-4900", "a-5000"]);
+    expect(loadedFrom(shown.items)).toBe(Date.parse(today));
+  });
+
+  it("reloads instead of committing a partial from_seq: 0 frame carrying has_more: true on a history change", async () => {
+    writeFeedCache(scope, saved({ hasMore: true, history: "v1" }));
+    render();
+    await answer({ items: saved().items, history: "v1", has_more: true, to_seq: 11 });
+
+    push({ history: "v2", from_seq: 0, to_seq: 2, has_more: true, items: [item("early-1", 1, "Old", "user")] });
+    expect(ids()).toEqual(["question", "answer"]);
+    expect(calls).toHaveLength(1);
+
+    await answer({
+      history: "v2", has_more: true, to_seq: 51,
+      items: [item("q-50", 50, "Latest", "user"), item("a-51", 51, "Reply")],
+    });
+    expect(ids()).toEqual(["q-50", "a-51"]);
     expect(shown.history).toBe("v2");
   });
 

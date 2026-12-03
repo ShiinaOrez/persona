@@ -14,7 +14,9 @@ import { project } from "./sync/project";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
-  g.matchMedia = (q: string) => ({ matches: /pointer: *fine|hover: *hover/.test(q), addEventListener() {}, removeEventListener() {} });
+  g.matchMedia = (q: string) => ({ matches: /pointer: *fine|hover: *hover|prefers-reduced-motion/.test(q), addEventListener() {}, removeEventListener() {} });
+  g.CSS = { escape: (value: string) => value };
+  Element.prototype.scrollIntoView = () => {};
   g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   g.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
 });
@@ -43,6 +45,7 @@ vi.mock("../assistant/Tasks", () => ({
 const store = await import("../../lib/store");
 const { setToken } = await import("../../lib/api");
 const { clearFeedCache, feedCacheScope, writeFeedCache, writeMemoryPage } = await import("../../lib/feed-cache");
+const { jumpWhenOpen } = await import("../../lib/forward");
 const { t } = await import("../../i18n");
 const { ChatView } = await import("./ChatView");
 const { resetStalePullsForTests } = await import("./useTranscript");
@@ -68,6 +71,7 @@ let root: Root;
 let hub: SyncHub;
 
 beforeEach(() => {
+  history.replaceState(null, "", "/");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
   vi.setSystemTime(new Date("2026-01-02T03:05:00Z"));
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -175,8 +179,8 @@ describe("reading a cached tail while the newest page arrives", () => {
   const updatedReply = { ...reply, text: "You get a monthly credit. Here are the details." };
   const rows = (el: Element) => [...el.querySelectorAll("[data-line]")].map((line) => line.firstElementChild!);
 
-  async function openCachedTail(assistant: boolean) {
-    await connectHub([olderQuestion, olderReply, question, updatedReply]);
+  async function openCachedTail(assistant: boolean, { earlier = [], newer = [], landAt }: { earlier?: Item[]; newer?: Item[]; landAt?: string } = {}) {
+    await connectHub([...earlier, olderQuestion, olderReply, question, updatedReply, ...newer]);
     const scope = feedCacheScope()!;
     const cached = { machineID: MID, sessionID: SID, items: [question, reply], hasMore: true, history: "h1" };
     if (assistant) expect(writeFeedCache(scope, cached)).toBe(true);
@@ -208,7 +212,7 @@ describe("reading a cached tail while the newest page arrives", () => {
     });
 
     root = createRoot(host);
-    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant={assistant} mainCache={assistant ? { scope } : undefined} inPage />));
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant={assistant} mainCache={assistant ? { scope } : undefined} landAt={landAt} inPage />));
     const scroller = host.querySelector<HTMLElement>("[data-chat-scroll]")!;
     expect(shown().map((m) => m.text)).toEqual([question.text, reply.text]);
     return { scroller, earlierReads };
@@ -245,13 +249,114 @@ describe("reading a cached tail while the newest page arrives", () => {
     expect(earlierReads()).toEqual([]);
   });
 
-  it("lands on a kept handoff row when the overlapping page brings it in", async () => {
-    history.replaceState({ chatPlace: { end: false, line: `seg:${olderQuestion.id}`, offset: -450 } }, "");
+  const keep = (item = olderQuestion) => history.replaceState({ chatPlace: { end: false, line: `seg:${item.id}`, offset: -450 } }, "");
+  const button = (key: string) => [...host.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === t(key));
+  const returnButton = () => button("chat-chatview.return_to_reading_position");
+
+  it("stays at the latest when HTTP brings in the saved row, then lands on it only if asked", async () => {
+    keep();
+    const { scroller, earlierReads } = await openCachedTail(true);
+    expect(returnButton()).toBeDefined();
+    expect(history.state?.chatPlace).toBeUndefined();
+    await act(async () => hub.release("/items"));
+    await settle(4100);
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+    expect(earlierReads()).toEqual([]);
+
+    act(() => returnButton()!.click());
+    await settle(1100);
+    expect(returnButton()).toBeUndefined();
+    expect(rows(scroller)[0].getBoundingClientRect().top).toBe(-450);
+  });
+
+  it.each([false, true])("pages earlier when the saved line is outside the newest page (automatic: %s)", async (automatic) => {
+    if (automatic) localStorage.setItem("persona.main-chat-return-position", "restore");
+    const oldest = { ...olderQuestion, id: "oldest#0", seq: 6, text: "Oldest question" };
+    const oldestReply = { ...olderReply, id: "oldest-answer#0", seq: 7 };
+    keep(oldest);
+    const { scroller, earlierReads } = await openCachedTail(true, { earlier: [oldest, oldestReply] });
+
+    if (!automatic) act(() => returnButton()!.click());
+    expect(returnButton()).toBeUndefined();
+    await act(async () => hub.release("/items"));
+    await settle();
+    await settle();
+    expect(earlierReads()).toHaveLength(1);
+    expect(rows(scroller)[0].textContent).toContain(oldest.text);
+    expect(rows(scroller)[0].getBoundingClientRect().top).toBe(-450);
+  });
+
+  it.each(["dismiss button", "scrolling further up"])("dismisses the reading position via %s", async (action) => {
+    keep();
     const { scroller } = await openCachedTail(true);
+    if (action === "dismiss button") {
+      act(() => button("chat-chatview.dismiss_reading_position")!.click());
+      expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+    } else {
+      const scrollUp = (distance: number) => act(() => {
+        scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -distance, bubbles: true }));
+        scroller.scrollTop -= distance;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      scrollUp(60);
+      expect(returnButton()).toBeDefined();
+      scrollUp(160);
+    }
+    expect(returnButton()).toBeUndefined();
+    await act(async () => hub.release("/items"));
+    await settle();
+    expect(returnButton()).toBeUndefined();
+  });
+
+  it.each([
+    { mode: "latest", forward: false }, { mode: "restore", forward: false }, { mode: "restore", forward: true },
+  ])("leaves explicit message links in control in $mode mode (forward: $forward)", async ({ mode, forward }) => {
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    localStorage.setItem("persona.main-chat-return-position", mode);
+    keep();
+    if (forward) jumpWhenOpen(MID, SID, question.id);
+    const { scroller } = await openCachedTail(true, { landAt: forward ? undefined : question.id });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    await settle();
+    expect(scrollIntoView.mock.contexts.map((element) => (element as HTMLElement).dataset.items)).toContain(question.id);
+    await act(async () => hub.release("/items"));
+    await settle();
+
+    expect(returnButton()).toBeUndefined();
+    expect(rows(scroller)[0].getBoundingClientRect().top).not.toBe(-450);
+  });
+
+  it("automatically lands on a kept handoff row when the overlapping page brings it in in restore mode", async () => {
+    localStorage.setItem("persona.main-chat-return-position", "restore");
+    keep();
+    const { scroller } = await openCachedTail(true);
+    expect(returnButton()).toBeUndefined();
     await act(async () => hub.release("/items"));
     await settle();
 
     expect(rows(scroller)[0].textContent).toContain(olderQuestion.text);
     expect(rows(scroller)[0].getBoundingClientRect().top).toBe(-450);
+  });
+
+  it("keeps the automatic restore target when the cached row is replaced by a disjoint newest page", async () => {
+    localStorage.setItem("persona.main-chat-return-position", "restore");
+    keep(question);
+    const newer: Item[] = [
+      { ...question, seq: 20, id: "new-q#0", text: "A new question" },
+      { ...reply, seq: 21, id: "new-a#0", text: "A new reply" },
+      { ...question, seq: 22, id: "latest-q#0", text: "The latest question" },
+      { ...reply, seq: 23, id: "latest-a#0", text: "The latest reply" },
+    ];
+    const { scroller, earlierReads } = await openCachedTail(true, { newer });
+    const target = () => scroller.querySelector('[data-line="seg:q#0"]')?.firstElementChild;
+    expect(target()?.getBoundingClientRect().top).toBe(-450);
+    await act(async () => hub.release("/items"));
+    await settle();
+    await settle();
+
+    expect(earlierReads()).toHaveLength(1);
+    expect(target()?.getBoundingClientRect().top).toBe(-450);
+    expect(returnButton()).toBeUndefined();
   });
 });

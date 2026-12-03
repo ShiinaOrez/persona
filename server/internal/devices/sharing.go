@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -674,9 +675,21 @@ func (d *Devices) observeCreationCall(p devicewire.NodeCall, prepared, out json.
 	}
 	_ = json.Unmarshal(prepared, &request)
 	reply := "receipt_missing"
+	reason := ""
 	switch {
 	case callErr != nil:
 		reply = "start_failed"
+		var re *rpc.Error
+		code := ""
+		if errors.As(callErr, &re) {
+			code = re.Code
+		}
+		reason = devicewire.ClassifyCreationFailureCode(
+			code,
+			errors.Is(callErr, context.DeadlineExceeded),
+			errors.Is(callErr, context.Canceled),
+			errors.Is(callErr, rpc.ErrClosed) || errors.Is(callErr, rpc.ErrDropped),
+		)
 	case response.CreationID != "" || response.Incarnation != "":
 		reply = "receipt_mismatch"
 		if request.CreationID != "" && request.Incarnation != "" && request.CreationID == response.CreationID && request.Incarnation == response.Incarnation {
@@ -685,7 +698,7 @@ func (d *Devices) observeCreationCall(p devicewire.NodeCall, prepared, out json.
 	case request.CreationID == "" && request.Incarnation == "":
 		reply = "receipt_not_requested"
 	}
-	devicewire.ShareCreationLog(d.logf, response.Session.ID, "node_reply", reply)
+	devicewire.ShareCreationLogWithReason(d.logf, response.Session.ID, "node_reply", reply, reason)
 }
 func (d *Devices) finishShareCall(ctx context.Context, p devicewire.NodeCall, id string, out json.RawMessage, callErr error) {
 	if id == "" || d.shareDB() == nil {

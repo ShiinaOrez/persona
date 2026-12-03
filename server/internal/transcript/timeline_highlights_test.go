@@ -190,3 +190,134 @@ func TestInputPreviewsWithHighlightsSupportsNonUserTurns(t *testing.T) {
 		t.Fatalf("highlighted previews:\ngot:  %+v\nwant: %+v", hi, want)
 	}
 }
+
+func TestTranscriptTimelineHighlightsOwnerOnlyDecisions(t *testing.T) {
+	cases := []struct {
+		name     string
+		toolName string
+		result   proto.Item
+		want     bool
+	}{
+		{
+			name:     "ask_user_owner_plain_text",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The user answered:\n- Scope → Phase 1\n"},
+			want:     true,
+		},
+		{
+			name:     "ask_user_owner_prefixed_server",
+			toolName: "mcp__persona_hub__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The user answered:\n- Scope → Phase 1\n"},
+			want:     true,
+		},
+		{
+			name:     "ask_user_owner_json",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"answers":{"Scope":"Phase 1"}}`},
+			want:     true,
+		},
+		{
+			name:     "ask_user_supervisor_plain_text",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The designated supervisor answered as the assistant:\n- Scope → Phase 1\n"},
+			want:     false,
+		},
+		{
+			name:     "ask_user_assistant_json",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"answers":{"Scope":"Phase 1"},"answered_by":"assistant"}`},
+			want:     false,
+		},
+		{
+			name:     "ask_user_defaulted_plain_text",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "Nobody answered by the deadline (10:00). You said this can be undone, so your recommended options were taken by default."},
+			want:     false,
+		},
+		{
+			name:     "ask_user_defaulted_json",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"answers":{"Scope":"Phase 1"},"answered_by":"default"}`},
+			want:     false,
+		},
+		{
+			name:     "ask_user_wait_false",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The question is on the user's phone as a card (interaction ix_1), and this call did not wait for the answer."},
+			want:     false,
+		},
+		{
+			name:     "ask_user_released",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "While this question waited for the user, a message came in, so the question no longer holds this turn."},
+			want:     false,
+		},
+		{
+			name:     "ask_user_user_spoke",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The user did not pick an option: they wrote a new message in this conversation instead."},
+			want:     false,
+		},
+		{
+			name:     "ask_user_moved_to_todo",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "Nobody answered within the wait, so the question is now to-do todo_1."},
+			want:     false,
+		},
+		{
+			name:     "ask_user_dismissed",
+			toolName: "mcp__persona__ask_user",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The user did not answer (dismissed or timed out)."},
+			want:     false,
+		},
+		{
+			name:     "task_plan_auto_start_never_decision",
+			toolName: "mcp__persona__task_plan",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "Queued 1 task(s) for dispatch without asking (plan plan_1)."},
+			want:     false,
+		},
+		{
+			name:     "AskUserQuestion_owner",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `User has answered your questions: "Mode"="Fast"`},
+			want:     true,
+		},
+		{
+			name:     "AskUserQuestion_assistant_en",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "The assistant answered your questions for me under my rules (reason: standing rule)."},
+			want:     false,
+		},
+		{
+			name:     "AskUserQuestion_assistant_zh",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "关于你上面的问题，助手按我的规则先替我答了（理由：规则），我之后可能改答："}, // i18n-ignore: matches agents/answer.md assistant-answered header
+			want:     false,
+		},
+		{
+			name:     "AskUserQuestion_assistant_ja",
+			toolName: "AskUserQuestion",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: "上の質問には、アシスタントが私のルールに従って先に回答しました（理由：ルール）。"}, // i18n-ignore: matches agents/answer.md assistant-answered header
+			want:     false,
+		},
+		{
+			name:     "ExitPlanMode_owner",
+			toolName: "ExitPlanMode",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"approve":true}`},
+			want:     true,
+		},
+		{
+			name:     "ExitPlanMode_cancelled",
+			toolName: "ExitPlanMode",
+			result:   proto.Item{Kind: proto.KindToolResult, Text: `{"cancel":true}`},
+			want:     false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsOwnerAnsweredDecisionToolResult(tc.toolName, tc.result); got != tc.want {
+				t.Fatalf("IsOwnerAnsweredDecisionToolResult(%q, %q) = %t, want %t", tc.toolName, tc.result.Text, got, tc.want)
+			}
+		})
+	}
+}

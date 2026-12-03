@@ -7,6 +7,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import type { PanelPreset, PanelProvider, PanelState } from "../../lib/model-panel";
 
 vi.hoisted(() => {
@@ -195,6 +196,15 @@ describe("the model panel for a new Agent", () => {
     act(() => button("恢复推荐").click());
     await flush();
     expect(onApplyCurrent).toHaveBeenLastCalledWith({ effort: "" });
+  });
+
+  it("the default view's Auto line names the model a Default row runs, not the row's label", async () => {
+    const follow: PanelProvider = { ...claude, models: [{ id: "default", name: t("lib-new-agent-panel.follow_launcher"), description: "Opus 5.5", runs: "Opus 5.5", efforts: EFFORTS, providerDefault: true }, ...claude.models!.slice(1)] };
+    act(() => root.render(<ModelPanel anchor={anchor} onClose={vi.fn()} providers={[follow]} state={state} scope="agent" onPick={vi.fn(async () => true)} initialView="models" />));
+    await flush();
+    const auto = document.body.querySelector<HTMLElement>("[data-panel-auto-route]")!;
+    expect(auto.textContent).toContain("Opus 5.5");
+    expect(auto.textContent).not.toContain(t("lib-new-agent-panel.follow_launcher"));
   });
 
   it("Configure models goes to the caller when it takes it over", async () => {

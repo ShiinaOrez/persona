@@ -26,7 +26,7 @@ export function ForwardBar({ forward, lines = 2, onRemove }: { forward: Forward;
 export function Bar({ heading, title, route, remove, group, children }: { heading: string; title: string; route?: string; remove?: { label: string; run: () => void }; group?: number; children: React.ReactNode }) {
   return (
     <div
-      className="flex min-w-0 items-start gap-2 rounded-[10px] bg-inset py-1.5 pr-1 pl-2 shadow-hairline"
+      className="flex min-w-0 items-start gap-2 rounded-control bg-inset py-1.5 pr-1 pl-2 shadow-hairline"
       title={title}
       aria-label={[heading, route].filter(Boolean).join(" · ")}
       role="group"

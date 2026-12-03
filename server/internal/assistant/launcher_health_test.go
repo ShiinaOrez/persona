@@ -220,7 +220,7 @@ func unavailableAt(t *testing.T, s *Service, path, lang string) map[string]unava
 // New Agent lists a launcher whose latest check failed as unavailable, with why, instead of leaving it out (#14535): the
 // failure's class on that computer and the record's line, in the request's language, under code launcher_unhealthy; it
 // stays out of the launchers (and so of the presets). It goes back to the launchers when a check passes. The configured
-// default stays listed with its record, never in both; the main chat's list is unchanged.
+// default stays listed with its record, never in both; the main chat also lists failed launchers as unavailable.
 func TestNewAgentListsAFailedLauncherAsUnavailable(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	pointDefaultAt(t, s, f, "other")
@@ -255,8 +255,8 @@ func TestNewAgentListsAFailedLauncherAsUnavailable(t *testing.T) {
 	if got := unavailableAt(t, s, "/api/v1/machines/l4/launchers?purpose=agent.new", "en"); got["work"].Code != unavailableUnhealthy {
 		t.Fatalf("purpose=agent.new does not list work as unavailable: %+v", got)
 	}
-	if got := unavailableAt(t, s, "/api/v1/machines/l4/launchers?purpose=assistant", "en"); got["work"].Code == unavailableUnhealthy || got["agy"].Code == unavailableUnhealthy {
-		t.Fatalf("the main chat's list changed: %+v", got)
+	if got := unavailableAt(t, s, "/api/v1/machines/l4/launchers?purpose=assistant", "en"); got["work"].Code != unavailableUnhealthy {
+		t.Fatalf("the main chat omitted the failed compatible launcher: %+v", got)
 	}
 	if got := unavailableAt(t, s, "/api/v1/machines/server/launchers", "en"); len(got) != 0 {
 		t.Fatalf("a computer whose launchers all work lists some as unavailable: %+v", got)
@@ -595,7 +595,8 @@ func TestLauncherHealthMovesPlannedTasks(t *testing.T) {
 	}
 }
 
-// A refusal on the detour happens before bind can fill in the chosen machine.
+// A refusal on the detour happens before any session starts, so the placement
+// records the attempted detour target as failed with no confirmed choice.
 func TestAgentStartRecordsRefusedHealthDetour(t *testing.T) {
 	s, f := launcherHealthHub(t)
 	ctx := context.Background()
@@ -611,7 +612,10 @@ func TestAgentStartRecordsRefusedHealthDetour(t *testing.T) {
 		t.Fatalf("expected admission refusal on the detour, got %v, starts %v", err, f.starts)
 	}
 	p := onlyStoredPlacement(t, s.store().(settingsPrefixStore))
-	checkPlacementGolden(t, &p, "v1 enforce l4 -> box (assistant-tasks.admission_load) | l4 launcher_unhealthy no_resources | server launcher_unhealthy no_resources | box assistant-tasks.admission_load health=0")
+	checkPlacementGolden(t, &p, "v1 enforce l4 ->  (assistant-tasks.admission_load) | l4 launcher_unhealthy no_resources | server launcher_unhealthy no_resources | box assistant-tasks.admission_load health=0")
+	if p.Status != placementStatusFailed || p.Target != "box" || p.Choice != "" || p.SessionID != "" || p.Error == "" {
+		t.Fatalf("refused health detour placement = %+v, want failed targeting box with empty choice/session", p)
+	}
 }
 
 func TestAgentStartDetourRecomputesLauncherPermission(t *testing.T) {
@@ -931,5 +935,27 @@ func TestMainChatPickerHidesWhatFailed(t *testing.T) {
 	postJSON(t, s, "/api/v1/launchers/health/check?machine=l4&launcher=work")
 	if names := launcherNamesAt(t, s, main); !slices.Contains(names, "work") {
 		t.Fatalf("the main chat's menu still hides the fixed launcher: %v", names)
+	}
+}
+
+func TestAssistantPickerListsExhaustedLauncherWithReset(t *testing.T) {
+	s, f := launcherHealthHub(t)
+	pointDefaultAt(t, s, f, "other")
+	f.mu.Lock()
+	f.launcherList = append(f.launcherList, proto.Launcher{Name: "work", Source: "claude", Agent: "claude", DisplayName: "Work", Assistant: true})
+	f.mu.Unlock()
+	ctx := context.Background()
+	reset := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	s.recordHealth(ctx, "l4", "work", healthResult{err: "subscription usage limit", kind: errKindUsageLimit, resetsAt: &reset, source: healthSourceSession})
+	for _, configured := range []string{"other", "work"} {
+		setModel(t, s, "assistant", ModelBinding{Provider: "launcher." + configured})
+		path := "/api/v1/machines/l4/launchers?purpose=assistant"
+		got := unavailableAt(t, s, path, "en")["work"]
+		if got.Code != unavailableUnhealthy || got.Agent != "claude" || got.ResetsAt == nil || !got.ResetsAt.Equal(reset) {
+			t.Fatalf("default %s: missing exhausted launcher/reset: %+v", configured, got)
+		}
+		if slices.Contains(launcherNamesAt(t, s, path), "work") {
+			t.Fatalf("default %s: exhausted launcher is selectable", configured)
+		}
 	}
 }

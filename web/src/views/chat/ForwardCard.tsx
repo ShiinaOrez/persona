@@ -28,7 +28,7 @@ export function ForwardBars({ draftKey, onRemove }: { draftKey: string; onRemove
   const forwards = useContexts(draftKey).filter((r) => r.kind === "forward");
   if (!forwards.length) return null;
   return (
-    <div className="flex flex-col gap-1.5 px-0.5 pt-0.5" data-forwards>
+    <div className="flex flex-col gap-1.5" data-forwards>
       <Suspense fallback={null}>
         {forwards.length > 1 ? (
           <ForwardGroupBars forwards={forwards} draftKey={draftKey} onRemove={onRemove} />

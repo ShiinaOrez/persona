@@ -405,7 +405,7 @@ func (s *Service) escalateCardWake(ctx context.Context, machine string, wake car
 		if s.askUp.escalated == nil {
 			s.askUp.escalated = make(map[string]escalatedCard)
 		}
-		s.askUp.escalated[ix.ID] = escalatedCard{todo: r.todo, at: now}
+		s.askUp.escalated[ix.ID] = escalatedCard{todo: r.todo, at: now, inApp: true}
 	}
 	ix.Delegating = false
 	s.fleet.mu.Unlock()

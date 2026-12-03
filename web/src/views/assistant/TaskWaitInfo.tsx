@@ -1,5 +1,7 @@
-import { useId, useState } from "react";
+import { Suspense, useId, useState } from "react";
+import { lazyPage } from "../../lib/lazy-page";
 import { formatDate, t } from "../../i18n";
+import { tRich } from "../../i18n/rich";
 import { waitSummary } from "../../lib/state-labels";
 import { parseTodoWaitPRBlocker } from "../../lib/todo-wait-wire";
 import { taskWait } from "../../lib/task-wait-info";
@@ -9,6 +11,8 @@ import { href, onLinkClick } from "../../lib/router";
 import type { PRFacts, Todo } from "../../lib/todos";
 import { Button, copyText, cx, Dialog, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+
+const TaskWatchInfo = lazyPage(() => import("./TaskWatchInfo").then((m) => m.TaskWatchInfo));
 
 function elapsed(since: number | undefined, now: number, request: boolean): string {
   if (since === undefined) return t("task-wait.age_unknown");
@@ -47,6 +51,7 @@ export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false
   const detailsId = useId();
   if (!info) return null;
   const isExpanded = expanded || open;
+  const watch = todo.wait?.watch;
   const contact = info.contact;
   const contactTime = contact?.sent_at && formatDate(contact.sent_at, { dateStyle: "medium", timeStyle: "short" });
   const age = elapsed(info.since, now, info.sinceRequest);
@@ -78,10 +83,21 @@ export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false
     typeof key === "string" ? [t(`assistant-tasks.pr_blocker_${key === "checks_failing" ? "checks_failed" : key}`)] : []);
   const handoff = info.handoff;
   const route = handoff && { name: "todos", id: handoff.todo_id } as const;
-  const targetLine = route ? <>
-    {t("task-wait.kind_todo_handoff")} <a data-wait-target href={href(route)} className={cx("text-accent-ink hover:underline", isExpanded && "inline-flex items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
-      onClick={(event) => { event.stopPropagation(); onLinkClick(event, route); }}>{handoff?.title || target}</a>
-  </> : <span data-wait-target>{todo.wait != null ? waitSummary(todo.wait) : t(`task-wait.kind_${info.kind}`) + t("task-wait.target", { target })}</span>;
+  const summaryText = todo.wait != null
+    ? waitSummary(todo.wait, now)
+    : info.kind === "legacy"
+      ? (info.target ? waitSummary({ kind: "parked", waiting_on: info.target }, now) : info.reason?.trim() || t("task-wait.kind_legacy"))
+      : waitSummary({
+        kind: info.kind,
+        waiting_on: info.target,
+        reason: info.reason,
+        wake_at: info.wakeAt !== undefined ? new Date(info.wakeAt).toISOString() : undefined,
+        until: info.until !== undefined ? new Date(info.until).toISOString() : undefined,
+      }, now);
+  const targetLine = route ? tRich("task-wait.summary_todo_handoff", {
+    target: <a data-wait-target href={href(route)} className={cx("text-accent-ink hover:underline", isExpanded && "inline-flex items-center pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
+      onClick={(event) => { event.stopPropagation(); onLinkClick(event, route); }}>{handoff?.title || target}</a>,
+  }) : <span data-wait-target>{summaryText}</span>;
   return <div data-task-wait-info={todo.id} data-wait-kind={info.kind} data-wait-overdue={info.overdue ? "true" : "false"}
     data-wait-collapsed={isExpanded ? "false" : "true"}
     className="min-w-0 space-y-1 text-xs text-ink-2" onClick={stopControls}>
@@ -102,12 +118,15 @@ export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false
       )}
       {toggleButton}
     </div>
+    {watch && <Suspense fallback={<p>{t("task-wait.wake", { wake: info.wake || "" })}</p>}>
+      <TaskWatchInfo todo={todo} watch={watch} condition={info.wake} until={info.until} expanded={isExpanded} />
+    </Suspense>}
     {isExpanded && (
       <div id={detailsId} data-wait-details className="space-y-1 break-words">
         {contactURL ? <a data-wait-contact href={contactURL} target="_blank" rel="noreferrer noopener" className="block break-words text-accent-ink hover:underline pointer-coarse:min-h-11">
           {contactLabel}
         </a> : contact ? <p data-wait-contact>{contactLabel}</p> : info.contactExpected && <p data-wait-contact-missing className="text-ink-3">{t("task-wait.contact_unknown")}</p>}
-        {handoff ? <p data-wait-wake>{handoff.check}</p> : (info.wake || todo.wait == null) && <p data-wait-wake>{info.wake ? t("task-wait.wake", { wake: info.wake }) : t("task-wait.wake_unknown")}</p>}
+        {handoff ? <p data-wait-wake>{handoff.check}</p> : !watch && (info.wake || todo.wait == null) && <p data-wait-wake>{info.wake ? t("task-wait.wake", { wake: info.wake }) : t("task-wait.wake_unknown")}</p>}
         {info.wakeAt !== undefined && <p>{t(info.kind === "usage_limit" ? "lib-usage-limit.resets" : "task-wait.recheck", { time: formatDate(info.wakeAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
         {blockers?.length ? <p>{blockers.join(" · ")}</p> : null}
         {todo.wait?.step && <p>{todo.wait.step}</p>}
@@ -120,8 +139,8 @@ export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false
         })}</div>}
         {info.reason && <p data-wait-reason>{info.reason}</p>}
         {contact?.request && <p className="whitespace-pre-wrap" data-wait-request>{t("task-wait.request", { request: contact.request })}</p>}
-        {info.until !== undefined && <p>{t(handoff ? "task-wait.handoff_deadline" : todo.wait != null ? "task-wait.deadline" : "task-wait.fallback", { time: formatDate(info.until, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
-        {todo.wait == null && !handoff && <p className="text-ink-3">{t(todo.supervision?.parked?.evidence ? "task-wait.evidence_note" : "task-wait.missing_evidence_note")}</p>}
+        {!watch && info.until !== undefined && <p>{t(handoff ? "task-wait.handoff_deadline" : todo.wait != null ? "task-wait.deadline" : "task-wait.fallback", { time: formatDate(info.until, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
+        {todo.wait == null && !handoff && !watch && <p className="text-ink-3">{t(todo.supervision?.parked?.evidence ? "task-wait.evidence_note" : "task-wait.missing_evidence_note")}</p>}
         {info.canRemind && <Button testId="wait-reminder" className="pointer-coarse:min-h-11" onClick={() => setDraft((previous) => previous ?? t("task-wait.reminder", { target, title: todo.title, request: contact?.request ?? "" }))}>{t("task-wait.draft_reminder")}</Button>}
       </div>
     )}

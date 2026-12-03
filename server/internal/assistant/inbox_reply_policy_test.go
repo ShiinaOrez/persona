@@ -106,7 +106,7 @@ func TestInboxReplyPolicyQueueGate(t *testing.T) {
 			it.ReplyCategory, it.ReplyMode = map[string]string{"owner_only": "approval_permission", "bot": "technical_qa", "no_reply": "no_reply"}[route], route
 			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 			it.Agent = &InboxAgent{State: AgentQueued}
-			h.inbox.items[it.ID] = it
+			h.putItems(it)
 			before := len(conversationStarts(h.f))
 			h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 			checkPolicyReleased(t, it, h.inbox.userLang())
@@ -121,7 +121,7 @@ func TestInboxReplyPolicyQueueGate(t *testing.T) {
 		it := actionItem("lark:queued:unclassified", time.Now())
 		it.Source = "lark"
 		it.Agent = &InboxAgent{State: AgentQueued}
-		h.inbox.items[it.ID] = it
+		h.putItems(it)
 		before := len(conversationStarts(h.f))
 		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
@@ -157,7 +157,7 @@ func TestInboxReplyPolicyRestrictedHandPassSkipsTaskSideEffectsLegacySchema(t *t
 			it.Source = "lark"
 			it.ReplyCategory, it.ReplyMode = tc.category, tc.route
 			it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-			h.inbox.items[it.ID] = it
+			h.putItems(it)
 			h.handPass(ctx)
 			allowed := tc.route == ReplyRouteOwnerDraft
 			wantCalls := 0
@@ -193,7 +193,7 @@ func TestInboxReplyPolicyOverridesTwinFirstLegacySchema(t *testing.T) {
 	it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.inbox.items[it.ID] = it
+	h.putItems(it)
 	h.inbox.handing.Lock()
 	t.Cleanup(h.inbox.handing.Unlock)
 	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-chat", Twin: TwinFirst})
@@ -215,7 +215,7 @@ func TestInboxReplyPolicyClassifiesTwinFirstFYIBeforeQueueLegacySchema(t *testin
 	it := actionItem("lark:queued:twin-first-fyi", time.Now())
 	it.Source, it.Tier, it.TriagedAt = "lark", TierFYI, it.Last
 	it.Lark = &InboxLark{FeedID: "synthetic-fyi-chat", IsGroup: true}
-	h.inbox.items[it.ID] = it
+	h.putItems(it)
 	h.inbox.handing.Lock()
 	t.Cleanup(h.inbox.handing.Unlock)
 	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-fyi-chat", Twin: TwinFirst})
@@ -243,7 +243,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 		it := actionItem("lark:fresh-queue", time.Now())
 		it.Source = "lark"
 		it.Agent = &InboxAgent{State: AgentQueued}
-		h.inbox.items[it.ID] = it
+		h.putItems(it)
 		before := len(conversationStarts(h.f))
 		h.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 		if got := len(conversationStarts(h.f)); got != before {
@@ -283,7 +283,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 			it := actionItem("lark:association-policy-race", time.Now())
 			it.Source = "lark"
 			it.Agent = &InboxAgent{State: AgentRunning, Task: "synthetic-task"}
-			h.inbox.items[it.ID] = it
+			h.putItems(it)
 			h.inbox.waitHook = func() {
 				h.inbox.mu.Lock()
 				it.Agent.SessionID = "session-policy-association"
@@ -327,7 +327,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 			it := actionItem("lark:association-binding-race", time.Now())
 			it.Source = "lark"
 			it.Agent = &InboxAgent{State: AgentRunning, Task: "synthetic-task"}
-			h.inbox.items[it.ID] = it
+			h.putItems(it)
 			h.inbox.waitHook = func() {
 				h.inbox.mu.Lock()
 				it.Agent.SessionID = "session-A"
@@ -1416,7 +1416,7 @@ func TestInboxReplyPolicyClassificationRejectsContextChangeDuringModelCallLegacy
 	it := actionItem("lark:classification-context-race", time.Now())
 	it.Source = "lark"
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.inbox.items[it.ID] = it
+	h.putItems(it)
 	var changed atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if changed.CompareAndSwap(false, true) {
@@ -1686,7 +1686,7 @@ func TestInboxReplyPolicyClassificationFailClosedLegacySchema(t *testing.T) {
 			if tc.emptyContext {
 				it.Context = ""
 			}
-			h.inbox.items[it.ID] = it
+			h.putItems(it)
 			ctx := context.Background()
 			var reviewCalls atomic.Int32
 			if tc.requireReview {
@@ -1732,7 +1732,7 @@ func TestInboxReplyPolicyReviewRequirementChangeReclassifiesLegacySchema(t *test
 	it.Source = "lark"
 	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-	h.inbox.items[it.ID] = it
+	h.putItems(it)
 	h.classifyInboxReplyPolicies(context.Background(), cfg)
 	if !it.ReplyReviewed || !replyPolicyClassificationCurrent(it, cfg) {
 		t.Fatalf("enabling independent review left an unreviewed owner draft current: %+v", it)
@@ -1761,7 +1761,7 @@ func TestInboxReplyPolicyIndependentReviewDisagreementFailsClosedLegacySchema(t 
 	it := actionItem("lark:review-disagreement", time.Now())
 	it.Source = "lark"
 	it.Agent = &InboxAgent{State: AgentQueued}
-	h.inbox.items[it.ID] = it
+	h.putItems(it)
 	h.classifyInboxReplyPolicies(context.Background(), cfg)
 	if calls.Load() != 2 {
 		t.Fatalf("independent review made %d model calls, want 2", calls.Load())

@@ -22,6 +22,7 @@ const agentSkillsStore = "extension-skills"
 type agentPluginSkill struct {
 	name, plugin, digest string
 	files                map[string][]byte // slash path inside the skill → contents, the store's stamp left out
+	granted              bool              // it takes a built-in's place (skillgrants.go)
 }
 
 // agentSkillsIncoming is where the files of a round wait under the plugin root until it is complete: the store changes
@@ -97,6 +98,9 @@ func ApplyAgentSkills(root string, skills []PluginSkill) (need []string, skipped
 		}
 	}
 	removeUnlisted(store, keepNames, keepInfos)
+	if err := writeGrants(store, skills); err != nil {
+		return nil, skipped, err
+	}
 	_ = os.RemoveAll(incoming)
 	// The version is built from the store as it is now: every skill is checked again there (keptAgentSkills), so a
 	// skill that does not hash to its digest never goes in.
@@ -129,7 +133,7 @@ func AgentSkillNames(root string) []string {
 
 // keptAgentSkills are the store's skills that go into the plugin, in name order: each with its stamp, a ProgramSkillDigest
 // its files hash to, and a name no built-in keeps for itself (the built-in wins unless it yields to an extension,
-// yieldsToExtension, as in the assistant's directory). A skill that fails any of it is left out, not repaired here:
+// yieldsToExtension, as in the assistant's directory, or the store's record grants this copy its place, skillgrants.go). A skill that fails any of it is left out, not repaired here:
 // the manager's next agent.skills.apply asks for it again (copyHashesTo).
 func keptAgentSkills(root string) []agentPluginSkill {
 	store := filepath.Join(root, agentSkillsStore)
@@ -137,12 +141,15 @@ func keptAgentSkills(root string) []agentPluginSkill {
 		return nil
 	}
 	builtins := builtinNames()
+	grants := readGrants(filepath.Join(store, skillGrantsFile))
 	var out []agentPluginSkill
 	for _, name := range pluginNames(store) {
-		if !yieldsToExtension(name) && containsFolded(builtins, name) {
+		at := filepath.Join(store, name)
+		grant, granted := grantFor(grants, name)
+		granted = granted && grantedCopy(at, grant, true)
+		if !granted && !yieldsToExtension(name) && containsFolded(builtins, name) {
 			continue
 		}
-		at := filepath.Join(store, name)
 		stamp, ok := readPluginStamp(at)
 		if !ok {
 			continue
@@ -155,7 +162,7 @@ func keptAgentSkills(root string) []agentPluginSkill {
 		if !ok || ProgramSkillDigest(files) != digest {
 			continue
 		}
-		out = append(out, agentPluginSkill{name: name, plugin: plugin, digest: digest, files: files})
+		out = append(out, agentPluginSkill{name: name, plugin: plugin, digest: digest, files: files, granted: granted})
 	}
 	slices.SortFunc(out, func(a, b agentPluginSkill) int { return strings.Compare(a.name, b.name) })
 	return out
@@ -163,7 +170,8 @@ func keptAgentSkills(root string) []agentPluginSkill {
 
 // agentPluginVersion names the plugin version that holds the built-ins and skills: the built-ins' version alone when
 // there are no extension skills (so a node without any keeps the plugin it always had), otherwise 12 hex digits of
-// the ProgramSkillDigest of the built-ins' version and each skill's name, extension and digest.
+// the ProgramSkillDigest of the built-ins' version and each skill's name, extension and digest (and whether it is
+// granted a built-in's place).
 func agentPluginVersion(skills []agentPluginSkill) string {
 	if len(skills) == 0 {
 		return builtinVersion()
@@ -171,6 +179,9 @@ func agentPluginVersion(skills []agentPluginSkill) string {
 	parts := map[string][]byte{"builtin": []byte(builtinVersion())}
 	for _, s := range skills {
 		parts["skills/"+s.name] = []byte(s.plugin + " " + s.digest)
+		if s.granted {
+			parts["skills/"+s.name] = append(parts["skills/"+s.name], " granted"...)
+		}
 	}
 	return ProgramSkillDigest(parts)[len(programDigestPrefix):][:12]
 }

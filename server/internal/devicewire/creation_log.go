@@ -9,6 +9,13 @@ import (
 // ShareCreationLog emits local diagnostic outcomes, not a wire DTO or a durable
 // acknowledgement. Callers supply static step/result codes, never error text.
 func ShareCreationLog(logf func(string, ...any), session, step, result string) {
+	ShareCreationLogWithReason(logf, session, step, result, "")
+}
+
+// ShareCreationLogWithReason emits ShareCreationLog with an optional static
+// failure reason from creationFailureReasons (#21106). Arbitrary error strings
+// are rejected so private text never enters local logs.
+func ShareCreationLogWithReason(logf func(string, ...any), session, step, result, reason string) {
 	if logf == nil || !creationLogCodes[step][result] {
 		return
 	}
@@ -17,12 +24,72 @@ func ShareCreationLog(logf func(string, ...any), session, step, result string) {
 	} else if !creationLogSession().MatchString(session) {
 		session = "invalid"
 	}
+	if reason != "" && !creationFailureReasons[reason] {
+		reason = ""
+	}
 	raw, _ := json.Marshal(struct {
 		Session string `json:"session_id"`
 		Step    string `json:"step"`
 		Result  string `json:"result"`
-	}{session, step, result})
+		Reason  string `json:"reason,omitempty"`
+	}{session, step, result, reason})
 	logf("share_creation %s", raw)
+}
+
+// ClassifyCreationFailureCode maps an RPC error code and transport outcome flags
+// onto a static allowlisted creation-log reason. Unlisted codes fall back to
+// static categories so raw text is never echoed into diagnostic logs.
+func ClassifyCreationFailureCode(code string, timedOut, canceled, closed bool) string {
+	switch code {
+	case "cancelled":
+		return "rpc_cancelled"
+	case "timeout":
+		return "rpc_timeout"
+	}
+	if code != "" {
+		if creationFailureReasons[code] {
+			return code
+		}
+		return "runtime_error"
+	}
+	switch {
+	case timedOut:
+		return "rpc_timeout"
+	case canceled:
+		return "rpc_cancelled"
+	case closed:
+		return "runtime_away"
+	default:
+		return "start_error"
+	}
+}
+
+var creationFailureReasons = map[string]bool{
+	"agy_pool_full":             true,
+	"agy_upgrading":             true,
+	"agy_cold_start_timeout":    true,
+	"agy_incompatible":          true,
+	"agy_companion_offline":     true,
+	"rpc_timeout":               true,
+	"rpc_cancelled":             true,
+	"runtime_away":              true,
+	"runtime_error":             true,
+	"engine_missing":            true,
+	"launcher_missing":          true,
+	"launcher_incompatible":     true,
+	"launcher_kind_missing":     true,
+	"readonly_unsupported":      true,
+	"open_elsewhere":            true,
+	"directory_untypable":       true,
+	"shell_waiting":             true,
+	"start_line_rejected":       true,
+	"agent_start_stalled":       true,
+	"codex_not_logged_in":       true,
+	"bad_request":               true,
+	"workspace_busy":            true,
+	"workspace_start_in_flight": true,
+	"workspace_session_active":  true,
+	"start_error":               true,
 }
 
 // Production Claude/Codex IDs are UUIDs. Synthetic IDs are useful to isolated

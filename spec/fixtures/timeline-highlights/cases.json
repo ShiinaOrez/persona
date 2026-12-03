@@ -93,7 +93,7 @@
     },
     {
       "name": "non_user_visible_important_vs_silent_background",
-      "description": "Visible non-user turns enter only when waiting on the user, starred, or holding a substantive decision; silent supervision, routine errors, and routine task_review accepted stay excluded.",
+      "description": "Visible non-user turns enter only when waiting on the user, starred, or holding an owner-answered decision card; silent supervision, routine errors, and task_review escalations stay excluded.",
       "input": {
         "pending_tool_use_ids": ["call_sup_ask"],
         "items": [
@@ -144,13 +144,51 @@
             "text": "Escalate decision"
           },
           { "id": "t_tn#0", "seq": 12, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_tn", "tool_name": "mcp__persona__task_review", "tool_input": { "verdict": "needs_user" } },
-          { "id": "r_tn#0", "seq": 13, "role": "user", "kind": "tool_result", "tool_use_id": "call_tn", "text": "{\"ok\":true}" }
+          { "id": "r_tn#0", "seq": 13, "role": "user", "kind": "tool_result", "tool_use_id": "call_tn", "text": "{\"ok\":true}" },
+          {
+            "id": "sup_owner_answered#0",
+            "seq": 14,
+            "role": "user",
+            "kind": "text",
+            "source": { "kind": "supervision", "title": "Deploy sign-off" },
+            "text": "Confirm production cutover"
+          },
+          { "id": "t_oa#0", "seq": 15, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_oa", "tool_name": "mcp__persona__ask_user", "tool_input": {} },
+          { "id": "r_oa#0", "seq": 16, "role": "user", "kind": "tool_result", "tool_use_id": "call_oa", "text": "The user answered:\n- Proceed with cutover? → Yes\n" }
         ]
       },
       "expected": {
         "inputs": [
           { "id": "sup_ask#0", "seq": 4, "marks": ["needs_you"], "origin": "supervision" },
-          { "id": "sup_needs_user#0", "seq": 11, "marks": ["decision"], "origin": "supervision" }
+          { "id": "sup_owner_answered#0", "seq": 14, "marks": ["decision"], "origin": "supervision" }
+        ]
+      }
+    },
+    {
+      "name": "non_owner_decisions_and_task_plan_excluded",
+      "description": "task_plan dispatches, supervisor/assistant-answered cards, deadline-defaulted answers, and unwaited/released questions never mark decision; only owner-answered decision cards do.",
+      "input": {
+        "items": [
+          { "id": "u_plan#0", "seq": 1, "role": "user", "kind": "text", "text": "Dispatch the implementation task" },
+          { "id": "t_plan#0", "seq": 2, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_plan", "tool_name": "mcp__persona__task_plan", "tool_input": { "tasks": [] } },
+          { "id": "r_plan#0", "seq": 3, "role": "user", "kind": "tool_result", "tool_use_id": "call_plan", "text": "Queued 1 task(s) for dispatch without asking (plan plan_123)." },
+          { "id": "u_sup_ans#0", "seq": 4, "role": "user", "kind": "text", "text": "Handle internal check" },
+          { "id": "t_sup_ans#0", "seq": 5, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_sup_ans", "tool_name": "mcp__persona__ask_user", "tool_input": { "decision_scope": "internal" } },
+          { "id": "r_sup_ans#0", "seq": 6, "role": "user", "kind": "tool_result", "tool_use_id": "call_sup_ans", "text": "The designated supervisor answered as the assistant:\n- Branch → main\n" },
+          { "id": "u_default#0", "seq": 7, "role": "user", "kind": "text", "text": "Ask with reversible deadline" },
+          { "id": "t_default#0", "seq": 8, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_def", "tool_name": "mcp__persona__ask_user", "tool_input": {} },
+          { "id": "r_default#0", "seq": 9, "role": "user", "kind": "tool_result", "tool_use_id": "call_def", "text": "Nobody answered by the deadline (2026-12-02 10:00). You said this can be undone, so your recommended options were taken by default and recorded as decisions on to-do todo_1." },
+          { "id": "u_owner#0", "seq": 10, "role": "user", "kind": "text", "text": "Confirm release target" },
+          { "id": "t_owner#0", "seq": 11, "role": "assistant", "kind": "tool_use", "tool_use_id": "call_own", "tool_name": "mcp__persona__ask_user", "tool_input": {} },
+          { "id": "r_owner#0", "seq": 12, "role": "user", "kind": "tool_result", "tool_use_id": "call_own", "text": "The user answered:\n- Target → Production\n" }
+        ]
+      },
+      "expected": {
+        "inputs": [
+          { "id": "u_plan#0", "seq": 1 },
+          { "id": "u_sup_ans#0", "seq": 4 },
+          { "id": "u_default#0", "seq": 7 },
+          { "id": "u_owner#0", "seq": 10, "marks": ["decision"] }
         ]
       }
     },

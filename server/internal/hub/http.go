@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionlist"
 	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -67,6 +68,7 @@ func (h *Hub) routes() http.Handler {
 	}
 	h.recoveryRoutes(api)
 	h.machineRoutes(api)
+	h.machineSSHRoutes(api)
 	// Confirm / reject / rename a computer (machine_trust.go, machine_rename.go).
 	h.machineTrustRoutes(api)
 	h.machineRenameRoutes(api)
@@ -698,6 +700,9 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 	params := map[string]any{"session_id": r.PathValue("sid")}
+	if q.Get("include_before_clear") == "1" {
+		params["include_before_clear"] = true
+	}
 	strict := q.Get("strict") == "1"
 	if strict {
 		params["strict_read"] = true
@@ -779,7 +784,8 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		return
 	}
 	if !strict {
-		h.noteInlineViewPage(m.cfg.ID, r.PathValue("sid"), res.Items)
+		hasNewer := res.MoreAfter || res.More || atoi(q.Get("before_seq")) > 0 || atoi(q.Get("through_seq")) > 0
+		h.noteInlineViewPage(m.cfg.ID, r.PathValue("sid"), res.Items, res.History, hasNewer)
 	}
 	res.Items = clientItemsCompat(h.requestLang(r), h.requestWants(r, featureCardRing), h.requestWants(r, featureMarkdownCloseout), h.requestWants(r, proto.FeatureToolViews), localizedItems(h.requestLang(r), h.withInjected(res.Items)))
 	// Allow binding a pending live Hub TTFT on latest-page / incremental reads while keeping historical pages read-only.
@@ -792,9 +798,12 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 }
 
 // Pass only potential cards from the trusted node response, before compatibility rewrites for the client.
-func (h *Hub) noteInlineViewPage(machine, sid string, items []proto.Item) {
+func (h *Hub) noteInlineViewPage(machine, sid string, items []proto.Item, history string, hasNewer bool) {
+	settled := transcript.SettledTurnMask(items)
 	var cards []proto.Item
-	for _, it := range items {
+	settledCount := 0
+	allSettledSoFar := true
+	for i, it := range items {
 		if it.ID == "" || it.Role != "assistant" || it.Kind != proto.KindText || (it.FullSize == 0 && !wire.HasAssistantView(it.Text)) {
 			continue
 		}
@@ -802,11 +811,20 @@ func (h *Hub) noteInlineViewPage(machine, sid string, items []proto.Item) {
 		if it.FullSize > 0 {
 			text = "" // the manager must read and validate the complete item
 		}
-		cards = append(cards, proto.Item{ID: it.ID, Role: it.Role, Kind: it.Kind, Text: text, TS: it.TS, FullSize: it.FullSize})
+		cards = append(cards, proto.Item{
+			ID: it.ID, Seq: it.Seq, Role: it.Role, Kind: it.Kind,
+			Text: text, TS: it.TS, FullSize: it.FullSize, RetiredSegment: it.RetiredSegment,
+		})
+		if allSettledSoFar && settled[i] {
+			settledCount++
+		} else {
+			allSettledSoFar = false
+		}
 	}
 	if len(cards) > 0 {
 		h.asstOf(h.sessionOwner(machine, sid)).notify(assistantwire.EventInlineViewPage, assistantwire.SessionItems{
 			MachineID: machine, SessionID: sid, Items: cards,
+			History: history, SettledCount: settledCount, HasNewer: hasNewer,
 		})
 	}
 }
@@ -2474,6 +2492,7 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 			c.sendJSON(failure)
 			return
 		}
+		h.noteInlineViewPage(m.cfg.ID, sid, res.Items, res.History, res.MoreAfter)
 		res.Items = clientItemsCompat(c.lang(), c.has(featureCardRing), c.has(featureMarkdownCloseout), c.has(proto.FeatureToolViews), localizedItems(c.lang(), h.withInjected(res.Items)))
 		if lazy {
 			res.Items = proto.WithoutImageData(res.Items)
@@ -2527,9 +2546,10 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 // the batch continues from (only for batches that continue: catch-up, live pushes, after_seq), to_seq the last line it
 // accounts for. Older nodes send none of it.
 type itemSpan struct {
-	History string `json:"history,omitempty"`
-	FromSeq *int   `json:"from_seq,omitempty"`
-	ToSeq   *int   `json:"to_seq,omitempty"`
+	History       string `json:"history,omitempty"`
+	FromSeq       *int   `json:"from_seq,omitempty"`
+	ToSeq         *int   `json:"to_seq,omitempty"`
+	ClearFloorSeq *int   `json:"clear_floor_seq,omitempty"`
 }
 
 func (sp itemSpan) into(m map[string]any) map[string]any {
@@ -2541,6 +2561,9 @@ func (sp itemSpan) into(m map[string]any) map[string]any {
 	}
 	if sp.ToSeq != nil {
 		m["to_seq"] = *sp.ToSeq
+	}
+	if sp.ClearFloorSeq != nil {
+		m["clear_floor_seq"] = *sp.ClearFloorSeq
 	}
 	return m
 }
