@@ -34,9 +34,10 @@ export interface RingDeps {
 }
 
 export class DesktopRinger {
-  private readonly rings = new Map<string, () => void>();
+  private readonly rings = new Map<string, { ring: DesktopRing; stop: () => void; act: (action: DesktopRingAction) => void }>();
 
-  constructor(private readonly deps: RingDeps) {}
+  /** `changed`: the calls ringing now, the latest last (the island shows them, #21418). */
+  constructor(private readonly deps: RingDeps, private readonly changed: (rings: readonly DesktopRing[]) => void = () => {}) {}
 
   /** Rings for what the page sent (a ring of the same call again replaces it). */
   ring(value: unknown): void {
@@ -54,19 +55,35 @@ export class DesktopRinger {
     });
     const stopAttention = this.deps.attention();
     this.deps.showInactive();
-    this.rings.set(r.id, () => {
-      shown.close();
-      stopAttention();
+    this.rings.set(r.id, {
+      ring: r,
+      stop: () => {
+        shown.close();
+        stopAttention();
+      },
+      act: answered,
     });
+    this.changed(this.now());
+  }
+
+  /** What the person did with call `id` elsewhere than its notification (the island's Answer and Decline): the same. */
+  act(id: string, action: DesktopRingAction): void {
+    this.rings.get(id)?.act(action);
+  }
+
+  /** The calls ringing now, the latest last. */
+  now(): readonly DesktopRing[] {
+    return [...this.rings.values()].map(r => r.ring);
   }
 
   /** The call `id` stopped ringing. */
   stop(id: unknown): void {
     if (typeof id !== "string") return;
-    const stop = this.rings.get(id);
-    if (!stop) return;
+    const ring = this.rings.get(id);
+    if (!ring) return;
     this.rings.delete(id);
-    stop();
+    ring.stop();
+    this.changed(this.now());
   }
 
   /** The page went: nothing it rang rings on. */

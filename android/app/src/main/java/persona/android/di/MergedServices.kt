@@ -436,6 +436,14 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun stat(machineId: String, cwd: String, paths: List<String>) = of(machineId).stat(machineId, cwd, paths)
     override suspend fun download(machineId: String, cwd: String, path: String, into: java.io.File) =
         of(machineId).download(machineId, cwd, path, into)
+    override suspend fun download(
+        machineId: String, cwd: String, path: String, into: java.io.File,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ) = of(machineId).download(machineId, cwd, path, into, onProgress)
+    override suspend fun download(
+        machineId: String, cwd: String, path: String, into: java.io.OutputStream,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+    ) = of(machineId).download(machineId, cwd, path, into, onProgress)
     override suspend fun readLogTail(machineId: String, cwd: String, path: String, manager: String?) =
         of(machineId).readLogTail(machineId, cwd, path, manager)
     override fun comparesVersions(machineId: String) = lookup(machineId)?.comparesVersions(machineId) == true

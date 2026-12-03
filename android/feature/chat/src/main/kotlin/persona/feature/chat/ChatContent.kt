@@ -25,6 +25,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -54,6 +55,8 @@ import com.mikepenz.markdown.model.MarkdownAnnotator
 import com.mikepenz.markdown.model.MarkdownAnimations
 import com.mikepenz.markdown.model.MarkdownColors
 import com.mikepenz.markdown.model.MarkdownDimens
+import com.mikepenz.markdown.model.MarkdownExtendedSpans
+import com.mikepenz.markdown.model.MarkdownInlineContent
 import com.mikepenz.markdown.model.MarkdownPadding
 import com.mikepenz.markdown.model.MarkdownTypography
 import org.intellij.markdown.MarkdownTokenTypes
@@ -193,12 +196,20 @@ private fun ChatMarkdownBody(text: String, id: String, bodyStyle: TextStyle, col
     // …except in a message whose words "Select" has selected in place: a tap there is the selection's (#4210).
     val selecting = LocalSelectionAbove.current
     val root = (parsed as? MarkdownResult.Success)?.node
-    val annotator = remember(codeInk, copy, selecting) {
-        DelegatingMarkdownAnnotator(copyingCode(root, codeInk, if (selecting) null else { words: String -> copy(words, null) }))
+    val richInlines = rememberPreparedRichTextInlines(
+        root = root,
+        source = source,
+        bodyStyle = bodyStyle,
+        type = type,
+        palette = palette,
+        codeInk = codeInk,
+        selecting = selecting,
+        copy = { words: String -> copy(words, null) },
+    )
+    val annotator = remember(bodyStyle, type, palette, codeInk, copy, selecting) {
+        DelegatingMarkdownAnnotator(richInlines.annotator)
     }
-    annotator.delegate = remember(root, codeInk, copy, selecting) {
-        copyingCode(root, codeInk, if (selecting) null else { words: String -> copy(words, null) })
-    }
+    annotator.delegate = richInlines.annotator
     val inlinePictures = rememberInlineReplyPictures(gallery, bodyStyle)
     val components = remember(color, bodyStyle, palette, type, gallery) {
         markdownComponents(
@@ -241,13 +252,15 @@ private fun ChatMarkdownBody(text: String, id: String, bodyStyle: TextStyle, col
         }
         else DrawParsedMarkdown(current, modifier = Modifier.fillMaxWidth(), imageTransformer = rememberMathImages(color, bodyStyle, inlinePictures),
             annotator = annotator,
+            extendedSpans = richInlines.extendedSpans,
+            inlineContent = richInlines.inlineContent,
             // Text grows at its measured size; the library's default spring trails each streamed line wrap.
             animations = markdownAnimations(animateTextSize = { this }),
             // A quote is ReplyQuote's card: the library's own bar and indent are off.
             dimens = markdownDimens(blockQuoteThickness = Dp(0f)), // none (a hairline still draws a pixel)
             padding = markdownPadding(blockQuote = PaddingValues(start = Tokens.Space.m), blockQuoteBar = PaddingValues.Absolute()),
-            colors = markdownColor(text = color, codeBackground = palette.sunken,
-                inlineCodeBackground = palette.sunken.copy(alpha = 0f), dividerColor = palette.line,
+            colors = markdownColor(text = color, codeBackground = palette.codeSurface,
+                inlineCodeBackground = palette.inlineCodeFill, dividerColor = palette.line,
                 tableBackground = palette.surface, darkTheme = palette.dark,
                 highlightText = palette.ink, highlightBackground = palette.marker),
             typography = markdownTypography(h1 = type.largeTitle, h2 = type.title, h3 = type.headline,
@@ -255,7 +268,7 @@ private fun ChatMarkdownBody(text: String, id: String, bodyStyle: TextStyle, col
                 text = bodyStyle, paragraph = bodyStyle, code = type.code, inlineCode = type.code,
                 quote = type.callout.copy(color = palette.ink2), ordered = bodyStyle,
                 bullet = bodyStyle, list = bodyStyle, table = bodyStyle, alertTitle = type.bodyStrong,
-                textLink = TextLinkStyles(SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline))),
+                textLink = TextLinkStyles(SpanStyle(color = palette.link, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))),
             components = components)
     }
 }
@@ -275,6 +288,8 @@ private fun DrawParsedMarkdown(
     modifier: Modifier,
     imageTransformer: ImageTransformer,
     annotator: MarkdownAnnotator,
+    extendedSpans: MarkdownExtendedSpans,
+    inlineContent: MarkdownInlineContent,
     animations: MarkdownAnimations,
     dimens: MarkdownDimens,
     padding: MarkdownPadding,
@@ -290,10 +305,12 @@ private fun DrawParsedMarkdown(
             stable.state
         }
         Markdown(state, modifier = modifier, imageTransformer = imageTransformer, annotator = annotator,
+            extendedSpans = extendedSpans, inlineContent = inlineContent,
             animations = animations, dimens = dimens, padding = padding, colors = colors, typography = typography,
             components = components)
     } else {
         Markdown(result, modifier = modifier, imageTransformer = imageTransformer, annotator = annotator,
+            extendedSpans = extendedSpans, inlineContent = inlineContent,
             animations = animations, dimens = dimens, padding = padding, colors = colors, typography = typography,
             components = components)
     }
@@ -343,17 +360,10 @@ internal val LocalInPicture = staticCompositionLocalOf { false }
 @Composable
 private fun CodeBody(preview: String, language: String, colour: Boolean, header: (@Composable () -> Unit)? = null) {
     val palette = PersonaTheme.palette
-    if (remember(preview) { ChatLinks.matches(preview).isNotEmpty() }) {
-        Column(Modifier.fillMaxWidth().clip(PersonaTheme.shapes.controlShape).background(PersonaTheme.palette.sunken)) {
-            if (header != null) DisableSelection { InterfaceContent { header() } }
-            SelectableOnItsOwn {
-                val linked = chatLinkAnnotations(preview)
-                Text(if (colour) remember(linked, language, palette) { CodeSyntax.highlight(linked, language, palette) } else linked, style = PersonaTheme.type.code, color = PersonaTheme.palette.ink,
-                    softWrap = false, modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(Tokens.Space.m))
-            }
-        }
-    } else JCodeBlock(if (colour) remember(preview, language, palette) { CodeSyntax.highlight(AnnotatedString(preview), language, palette) }
-        else AnnotatedString(preview), header = header)
+    val hasLinks = remember(preview) { ChatLinks.matches(preview).isNotEmpty() }
+    val base = if (hasLinks) chatLinkAnnotations(preview) else AnnotatedString(preview)
+    val styled = if (colour) remember(base, language, palette) { CodeSyntax.highlight(base, language, palette) } else base
+    JCodeBlock(styled, scrollHorizontally = hasLinks, header = header)
 }
 
 internal data class ChatImage(val session: SessionKey, val item: Item)

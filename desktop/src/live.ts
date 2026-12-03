@@ -23,7 +23,10 @@ export function parseLive(value: unknown): DesktopLive {
   const offers = v.offers as Record<string, unknown> | undefined;
   if (offers && typeof offers === "object") out.offers = { call: offers.call === true, meeting: offers.meeting === true };
   const call = v.call as Record<string, unknown> | undefined;
-  if (call && typeof call === "object" && name(call.name)) out.call = { name: name(call.name), muted: call.muted === true };
+  if (call && typeof call === "object" && name(call.name)) {
+    const since = typeof call.since === "number" && Number.isFinite(call.since) && call.since > 0 ? Math.floor(call.since) : undefined;
+    out.call = since === undefined ? { name: name(call.name), muted: call.muted === true } : { name: name(call.name), muted: call.muted === true, since };
+  }
   const recording = v.recording as Record<string, unknown> | undefined;
   if (recording && typeof recording === "object" && name(recording.name)) out.recording = { name: name(recording.name), paused: recording.paused === true };
   return out;

@@ -189,6 +189,7 @@ describe("selection comments from the Agent's file panel", () => {
     const jumpButton = () => document.querySelector<HTMLButtonElement>('[data-sent-comments-popover] [data-comment-block="1"] button');
     const jump = async () => {
       expect(document.querySelector("[data-sent-comments-popover]")).toBeNull();
+      await vi.waitFor(() => expect(host.querySelector("[data-sent-comments-live]")).not.toBeNull());
       act(() => host.querySelector<HTMLButtonElement>("[data-sent-comments-chip]")!.click());
       await vi.waitFor(() => expect(jumpButton()).not.toBeNull());
       await act(async () => jumpButton()!.click());

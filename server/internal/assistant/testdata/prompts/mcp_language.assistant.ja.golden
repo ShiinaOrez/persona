@@ -3350,7 +3350,7 @@
   },
   {
     "name": "task_review",
-    "description": "accepted closes after delivery_gate (default merged: park verified open PRs/issues). user_check keeps task/Agent open for owner Pass, including active-work closure; needs_user never releases it. Start may enable idle-tab cleanup after accepted done except user_check; report closed/skipped/pending, never close tabs. Replace stopped Agents via agent_start.\n\naccepted outcome=done, check each done_when once (met=true, nonblank evidence or artifacts); extras in also_done. uncovered scope or Closeout Missing/Waiting: needs_user or deferred_scope + linked follow_up_todo_id. Before acceptance/user_check, confirm findings via verdict=findings.\n\nAccepted: outcome/reason/link. Read-only acceptance: visible reply after latest Agent turn, or result in reason/note in original chat. Hub passes verification unless user_check. Reversible needs_user defaults to recommend at 24h/deadline; recheck at 24h. Clarify owner replies without repeating or acting irreversibly/externally.\n\nOther supervisors' non-main reviewers: accept/cancel only; send gaps via agent_send. A leader's needs_user reaches main too. Cancel duplicates/unwanted tasks. Viewing alone permits untouched cancellation.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "accepted closes after delivery_gate (default merged: park verified open PRs/issues). user_check keeps task/Agent open for owner Pass; needs_user never releases it. Start may enable idle-tab cleanup after accepted done except user_check; report closed/skipped/pending, never close tabs. Replace stopped Agents via agent_start.\n\naccepted outcome=done, check each done_when once (met=true with evidence or artifacts). uncovered scope or Closeout Missing/Waiting: needs_user or deferred_scope + linked follow_up_todo_id. Confirm findings (verdict=findings) before acceptance/user_check.\n\nRead-only acceptance: visible reply after latest Agent turn, or result in reason/note in original chat. Hub passes verification unless user_check. Reversible needs_user takes recommend at its deadline; recheck at 24h. Clarify owner replies without repeating or acting irreversibly/externally.\n\nOther supervisors' non-main reviewers: accept/cancel only; send gaps via agent_send. A leader's needs_user reaches main too. Cancel duplicates/unwanted tasks. Viewing alone permits untouched cancellation.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3360,7 +3360,7 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "todo_… ID from 督办 message/context snapshot"
+          "description": "todo_… ID from 督办 message/context"
         },
         "verdict": {
           "type": "string",
@@ -3375,7 +3375,7 @@
         },
         "owner_cancel_decision_id": {
           "type": "string",
-          "description": "cancelled only: the owner's current answer (decision ID) on this investigation follow-up that cancels it; needs note, and you must supervise its source findings. Recorded as abandonment, never completion"
+          "description": "cancelled only: decision ID of the owner's current answer cancelling this investigation follow-up; needs note and your supervision of its source findings; recorded as abandonment, not completion"
         },
         "findings_review": {
           "type": "object",
@@ -3408,7 +3408,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Split next-action to-dos (part_of/done_when/title/notes ref); exclusive with follow_up_todo_id"
+                    "description": "Split next-action to-dos (part_of/done_when/title/notes ref); not with follow_up_todo_id"
                   },
                   "needs_user_todo_id": {
                     "type": "string",
@@ -3424,7 +3424,7 @@
                   },
                   "owner_drop_decision_id": {
                     "type": "string",
-                    "description": "Owner manual 'Drop investigation finding \u003cid\u003e?' decision + reason"
+                    "description": "Owner manual 'Drop investigation finding {id}?' decision + reason"
                   }
                 }
               }
@@ -3439,7 +3439,7 @@
             "repeated_error",
             "low_roi_edge"
           ],
-          "description": "rework: external_input (review/conflict/owner; skips 2-stalled cap), substantive_new (prior fixed, new defect; resets stalled cap), repeated_error/low_roi_edge (default; cap 2 stalled); 10 total"
+          "description": "rework: external_input (review/conflict/owner; no stall cap), substantive_new (prior fixed, new defect; resets stall cap), repeated_error/low_roi_edge (default; cap 2 stalled); 10 total"
         },
         "checks": {
           "type": "array",
@@ -3516,16 +3516,16 @@
             "done",
             "cannot"
           ],
-          "description": "accepted: done or cannot (proved impossible); default done"
+          "description": "accepted: cannot = proved impossible; default done"
         },
         "headline": {
           "type": "string",
           "maxLength": 120,
-          "description": "needs_user preferred: first-screen question; rationale/metrics in evidence_detail"
+          "description": "needs_user preferred: first-screen question"
         },
         "reason": {
           "type": "string",
-          "description": "One sentence, user language: accepted why (default note line 1); needs_user legacy headline (\u003e120 chars collapses); parked requires wait cause + PR link"
+          "description": "One sentence, user language: accepted why (default note line 1); needs_user legacy headline (over 120 chars collapses); parked requires wait cause + PR link"
         },
         "evidence_detail": {
           "type": "string",
@@ -3539,15 +3539,15 @@
             "external_event",
             "date"
           ],
-          "description": "parked (req): someone_else, external_event, or date. Owner decisions use needs_user"
+          "description": "parked (req). Owner decisions use needs_user"
         },
         "until": {
           "type": "string",
-          "description": "parked: duration (\"3d\",\"36h\",\"90m\") or RFC 3339, 1m–30d; default 24h. date requires RFC 3339"
+          "description": "parked: duration (36h) or RFC 3339 (date requires it), 1m–30d; default 24h"
         },
         "link": {
           "type": "string",
-          "description": "accepted/needs_user: direct PR/MR/doc URL; defaults to task PR/MR, note/checks URL, or chat"
+          "description": "accepted/needs_user: direct PR/MR/doc URL; default: task PR/MR, note/checks URL, or chat"
         },
         "recommend": {
           "type": "string",
@@ -3562,7 +3562,7 @@
             "acceptance",
             "only_owner_knows"
           ],
-          "description": "needs_user (req): irreversible (delete/prod/spend), visible_to_others (external msg/comment/review), priority (whether/order), acceptance (visual), only_owner_knows (private fact); else decide yourself"
+          "description": "needs_user required: irreversible (delete/prod/spend), visible_to_others (external), priority, acceptance (visual), only_owner_knows (private fact); else decide yourself"
         },
         "options": {
           "type": "array",
@@ -3621,7 +3621,7 @@
         "cost_of_waiting": {
           "type": "string",
           "maxLength": 80,
-          "description": "needs_user required: concise waiting cost"
+          "description": "needs_user required: waiting cost"
         },
         "question_quote": {
           "type": "string",
@@ -3629,11 +3629,11 @@
         },
         "can_wait": {
           "type": "boolean",
-          "description": "needs_user: defer to next briefing (low cost, nobody blocked today, no deadline \u003c12h); ignored if irreversible/visible_to_others, reversible=false, or no briefing in window; default false"
+          "description": "needs_user: defer to next briefing (cheap, nobody blocked today, no deadline \u003c12h); ignored if reversible=false or no briefing in window"
         },
         "deadline": {
           "type": "string",
-          "description": "needs_user: duration (\"4h\") or RFC 3339, 1m–30d; needs reversible. Default 24h reversible; none for irreversible/visible_to_others"
+          "description": "needs_user: duration (4h) or RFC 3339, 1m–30d; reversible only (default 24h)"
         },
         "also_done": {
           "type": "array",
@@ -3645,16 +3645,16 @@
         },
         "withdraw_needs_user": {
           "type": "boolean",
-          "description": "accepted only (task in needs_user): supervisor/main withdraws and closes silently (no card/push)"
+          "description": "accepted only, task in needs_user: withdraw and close silently (no card/push)"
         },
         "user_check": {
           "type": "boolean",
-          "description": "accepted only: owner verifies result or active-work closure (\"Please verify\" until \"Pass\"); default false"
+          "description": "accepted only: owner verifies result or active-work closure (\"Please verify\" until \"Pass\")"
         },
         "deferred_scope": {
           "type": "string",
           "maxLength": 600,
-          "description": "accepted: quote Closeout text or describe deferred scope in owner's language"
+          "description": "accepted: Closeout text quote or deferred scope in owner's language"
         },
         "follow_up_todo_id": {
           "type": "string",
@@ -3662,7 +3662,7 @@
         },
         "reversible": {
           "type": "boolean",
-          "description": "deadline: recommend undoable? false for delete/external/spend/prod; never auto-taken then. Must be false for irreversible/visible_to_others"
+          "description": "deadline: recommend undoable? false for irreversible/visible_to_others; never auto-taken then"
         },
         "evidence": {
           "type": "object",
@@ -3679,7 +3679,8 @@
                 "person_reply",
                 "merge_review",
                 "external_event",
-                "date"
+                "date",
+                "watch"
               ],
               "description": "External wait kind"
             },
@@ -3704,12 +3705,12 @@
             "url": {
               "type": "string",
               "maxLength": 2000,
-              "description": "Req for merge_review (ready PR/MR); external_event unless deploy_contains"
+              "description": "merge_review ready PR/MR; external_event unless deploy_contains"
             },
             "interaction_id": {
               "type": "string",
               "maxLength": 200,
-              "description": "external_event only: worker pending owner request ID from agents_list"
+              "description": "external_event: worker pending request ID (agents_list)"
             },
             "pr_event": {
               "type": "string",
@@ -3720,9 +3721,57 @@
               ],
               "description": "GitHub PR: merged, or external_event terminal/terminal_or_review"
             },
+            "watch": {
+              "type": "object",
+              "required": [
+                "machine",
+                "command",
+                "trigger"
+              ],
+              "properties": {
+                "machine": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "string",
+                  "maxLength": 4096
+                },
+                "interval_s": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "default": 300
+                },
+                "timeout_s": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 120,
+                  "default": 30
+                },
+                "trigger": {
+                  "type": "string",
+                  "enum": [
+                    "exit_code",
+                    "changed",
+                    "match"
+                  ]
+                },
+                "exit_code": {
+                  "type": "integer",
+                  "enum": [
+                    0,
+                    1
+                  ]
+                },
+                "match": {
+                  "type": "string",
+                  "maxLength": 2048
+                }
+              },
+              "description": "watch only: changed starts with baseline; match is literal; hit requests review"
+            },
             "deploy_contains": {
               "type": "object",
-              "description": "external_event only (replaces url): wakes when serving build contains commit",
+              "description": "external_event: replaces url; serving build contains commit",
               "required": [
                 "environment",
                 "repository",
@@ -3843,7 +3892,7 @@
                   "type": "string"
                 }
               },
-              "description": "person_reply: exact configured lark-cli reader IDs, never names; contact.url must match topic AppLink. Verified reply requests supervisor review, not Agent delivery"
+              "description": "person_reply: exact configured lark-cli reader IDs, not names; contact.url = topic AppLink. A verified reply asks supervisor review, not Agent delivery"
             }
           },
           "description": "parked required; inspect source. recorded_by output-only; missing legacy evidence unverified"

@@ -58,6 +58,8 @@ export interface DesktopIslandState {
 export interface DesktopLiveCall {
   readonly name: string;
   readonly muted: boolean;
+  /** When it started (epoch ms), for the island's clock (#21418); absent from pages before it. */
+  readonly since?: number;
 }
 
 /** A meeting the page records (#21379): its name and whether it is paused. */
@@ -76,7 +78,7 @@ export interface DesktopLive {
 }
 
 /** A tray entry the page acts on. */
-export type DesktopLiveAction = "call" | "start-meeting" | "mute" | "unmute" | "hang-up" | "stop-recording";
+export type DesktopLiveAction = "call" | "start-meeting" | "mute" | "unmute" | "hang-up" | "stop-recording" | "pause-recording" | "resume-recording";
 
 /** A call ringing in the page (#21403): its id, what the notification says and its buttons' words, in the user's
  *  language. */
@@ -156,6 +158,9 @@ export interface DesktopBridge {
   setLive?(live: DesktopLive): void;
   /** The tray entries the user picked, for the page to act on. Absent in shells before it. */
   onLiveAction?(callback: (action: DesktopLiveAction) => void): () => void;
+  /** The app shares the screen with the page's getDisplayMedia (#21411), and whether the system's sound comes with it
+   *  (Windows; macOS gives the picture only). Absent in shells before it, which share nothing. */
+  displayCapture?(): { readonly sound: boolean };
   /** A call rings (#21403): a notification with Answer and Decline, the Dock bouncing (the taskbar flashing on Windows),
    *  and the window shown in front without taking the keyboard. Absent in shells before it. */
   ring?(ring: DesktopRing): void;

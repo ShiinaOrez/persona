@@ -62,3 +62,26 @@ test("the same call ringing again replaces its ring, and the page going stops th
   assert.equal(h.ringer.size, 0);
   assert.equal(h.log.filter((l) => l === "attention off").length, 3);
 });
+
+test("the island's Answer and Decline act as the notification's, and every change of the rings is told (#21418)", () => {
+  const log: string[] = [];
+  let told: string[][] = [];
+  const deps: RingDeps = {
+    notify: () => ({ close: () => void log.push("close") }),
+    attention: () => () => void log.push("attention off"),
+    showInactive: () => {},
+    focus: () => void log.push("focus"),
+    send: (id, action) => void log.push(`send ${id} ${action}`),
+  };
+  const ringer = new DesktopRinger(deps, rings => void told.push(rings.map(r => r.id)));
+  ringer.ring(ring);
+  ringer.ring({ ...ring, id: "call_two" });
+  assert.deepEqual(told, [["call_ring"], ["call_ring", "call_two"]]);
+  assert.deepEqual(ringer.now().map(r => r.id), ["call_ring", "call_two"]);
+  told = [];
+  ringer.act("call_two", "answer");
+  assert.deepEqual(log, ["close", "attention off", "focus", "send call_two answer"]);
+  assert.deepEqual(told, [["call_ring"]]);
+  ringer.act("call_gone", "decline"); // not ringing: nothing
+  assert.equal(log.length, 4);
+});

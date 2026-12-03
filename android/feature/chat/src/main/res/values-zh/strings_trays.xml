@@ -11,13 +11,8 @@
     <string name="chat_tray_review">去看</string>
     <string name="chat_tray_send">发送</string>
     <string name="chat_tray_drafts">以你名义发出的 · 点了才发</string>
-    <string name="chat_tray_quiet">巡检和定时 · 没事时不进对话</string>
     <string name="chat_tray_plan_review">先看计划，再开始</string>
     <string name="chat_tray_background">后台记录</string>
-    <string name="chat_tray_next_run">下次：%1$s</string>
-    <string name="chat_tray_interval">每 %1$d 分钟</string>
-    <string name="chat_tray_daily">每天</string>
-    <string name="chat_tray_once">一次</string>
     <string name="chat_tray_no_progress">没有进行中的任务</string>
     <string name="chat_tray_agent_detail">%1$s · %2$s</string>
     <string name="chat_tray_working">工作中</string>

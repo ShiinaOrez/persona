@@ -21,6 +21,8 @@ class ViewerSystemBars {
 @ObservedV2
 export class NativeEnvironment {
   @Trace foreground: boolean = true;
+  private watchingMotion: boolean = false;
+  private motionChanged: (value: boolean) => void = (value: boolean): void => { this.observedMotion = value; };
   @Trace dark: boolean = false;
   @Trace fontScale: number = 1;
   @Trace safeBottomPx: number = 0;
@@ -75,6 +77,7 @@ export class NativeEnvironment {
     }).catch(() => {});
   }
 
+  @Trace private observedMotion: boolean | undefined = undefined;
   constructor() {
     this.initWindowWidthVp();
   }
@@ -95,11 +98,16 @@ export class NativeEnvironment {
   }
 
   get reduceMotion(): boolean {
+    if (this.observedMotion !== undefined) return this.observedMotion;
     try { return accessibility.isAnimationReduceEnabledSync(); } catch (_) { return false; }
   }
-
   bindWindow(value: window.Window): void {
     this.unbindWindow(); this.windowRef = value;
+    try {
+      this.observedMotion = accessibility.isAnimationReduceEnabledSync();
+      accessibility.onAnimationReduceStateChange(this.motionChanged);
+      this.watchingMotion = true;
+    } catch (_) { /* Older system versions use the native animation scale. */ }
     value.on('windowSizeChange', this.sizeChanged);
     value.on('windowRectChange', this.rectChanged);
     value.on('avoidAreaChange', this.avoidChanged);
@@ -110,6 +118,10 @@ export class NativeEnvironment {
     this.refreshFoldCapability();
   }
   unbindWindow(): void {
+    if (this.watchingMotion) {
+      try { accessibility.offAnimationReduceStateChange(this.motionChanged); } catch (_) {}
+      this.watchingMotion = false; this.observedMotion = undefined;
+    }
     this.viewerRevision++;
     this.viewerBars = undefined;
     const value = this.windowRef, keyboard = this.keyboardChanged; this.windowRef = undefined; this.keyboardChanged = undefined;

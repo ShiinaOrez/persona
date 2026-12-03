@@ -1,24 +1,22 @@
 // A sent bubble's comments in full, loaded on demand: the popover of its "N comments" chip (CommentCard.tsx
 // SentCommentsChip). Each comment as the bubble used to show it (CommentBlock): its number and where, the words or the
 // code, the note, and its jump back to the commented spot.
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { EASE } from "../../ui/atoms";
-import { CommentBlock, type SentComment } from "./CommentCard";
+import { placeBeside } from "../../ui/place-beside";
+import { useHoverPopover } from "../../ui/useHoverPopover";
+import { CommentBlock, SentCommentsChipFace, type SentComment } from "./CommentCard";
 
-const MAX_W = 380;
-const EDGE = 8;
-const GAP = 6;
-/** Below the chip while this much room is there, above it otherwise. */
-const MIN_BELOW = 200;
+type Place = ReturnType<typeof placeBeside>;
 
-type Place = { left: number; top?: number; bottom?: number; maxHeight: number };
-
-export function SentCommentsPopover({ comments, chipRef, popRef, onClose, onPointerEnter, onPointerLeave }: {
+export function SentCommentsPopover({ comments, chipRef, popRef, autoFocus, onClose, onPointerEnter, onPointerLeave }: {
   comments: readonly SentComment[];
   chipRef: RefObject<HTMLButtonElement | null>;
   popRef: RefObject<HTMLDivElement | null>;
+  /** Opened from the keyboard: the first jump (or the card) takes the focus. */
+  autoFocus?: boolean;
   onClose: () => void;
   onPointerEnter: (e: React.PointerEvent) => void;
   onPointerLeave: (e: React.PointerEvent) => void;
@@ -27,17 +25,8 @@ export function SentCommentsPopover({ comments, chipRef, popRef, onClose, onPoin
 
   useLayoutEffect(() => {
     const update = () => {
-      const chip = chipRef.current;
-      if (!chip) return;
-      const r = chip.getBoundingClientRect();
-      const w = Math.min(MAX_W, Math.max(200, window.innerWidth - EDGE * 2));
       // the chip leads its bubble, which hugs the right: the card starts under it and keeps inside the window
-      const left = Math.round(Math.min(Math.max(r.left, EDGE), Math.max(EDGE, window.innerWidth - w - EDGE)));
-      const below = window.innerHeight - r.bottom - GAP - EDGE;
-      const above = r.top - GAP - EDGE;
-      setPlace(below >= MIN_BELOW || below >= above
-        ? { left, top: Math.round(r.bottom + GAP), maxHeight: Math.round(Math.min(420, below)) }
-        : { left, bottom: Math.round(window.innerHeight - r.top + GAP), maxHeight: Math.round(Math.min(420, above)) });
+      if (chipRef.current) setPlace(placeBeside(chipRef.current.getBoundingClientRect(), 380));
     };
     update();
     window.addEventListener("resize", update);
@@ -47,6 +36,9 @@ export function SentCommentsPopover({ comments, chipRef, popRef, onClose, onPoin
       window.removeEventListener("scroll", update, true);
     };
   }, [chipRef, comments.length]);
+  useEffect(() => {
+    if (autoFocus) (popRef.current?.querySelector<HTMLElement>("button") ?? popRef.current)?.focus({ preventScroll: true });
+  }, [autoFocus, popRef]);
 
   return createPortal(
     <div
@@ -54,11 +46,13 @@ export function SentCommentsPopover({ comments, chipRef, popRef, onClose, onPoin
       role="dialog"
       aria-label={t("chat-comments.list_label")}
       data-sent-comments-popover
+      tabIndex={-1}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      className="fixed z-40 flex w-[min(380px,calc(100vw-16px))] flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[12px] border border-line-strong bg-surface p-1.5 text-left text-ink shadow-overlay"
+      className="fixed z-40 flex flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[12px] border border-line-strong bg-surface p-1.5 text-left text-ink shadow-overlay"
       style={{
-        left: place?.left ?? EDGE,
+        width: "min(380px, calc(100vw - 16px))",
+        left: place?.left ?? 8,
         top: place?.top,
         bottom: place?.bottom,
         maxHeight: place?.maxHeight ?? 320,
@@ -71,5 +65,20 @@ export function SentCommentsPopover({ comments, chipRef, popRef, onClose, onPoin
       ))}
     </div>,
     document.body,
+  );
+}
+
+/** The sent comments' chip with its hover and pin (CommentCard.tsx SentCommentsChip draws its face until this is in). */
+export function SentCommentsChipLive({ comments }: { comments: readonly SentComment[] }) {
+  const pop = useHoverPopover();
+  return (
+    <>
+      <SentCommentsChipFace ref={pop.anchorRef} data-sent-comments-live="" count={comments.length} open={Boolean(pop.open)}
+        onPointerEnter={pop.enter} onPointerLeave={pop.leave} onClick={pop.toggle} />
+      {pop.open && (
+        <SentCommentsPopover comments={comments} chipRef={pop.anchorRef} popRef={pop.popRef} autoFocus={pop.byKeyboard}
+          onClose={pop.close} onPointerEnter={pop.enter} onPointerLeave={pop.leave} />
+      )}
+    </>
   );
 }

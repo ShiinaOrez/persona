@@ -407,7 +407,7 @@ export function AssistantTrayContents({ tray, id, label, expanded, toggleExpande
           {!entries.review.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
         </div>}
         {tray === "parked" && <div className="divide-y divide-line">
-          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} /></Suspense>
+          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} todos={todos} /></Suspense>
           {!entries.parked.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
         </div>}
         {(tray === "needs" || criterionReview && tray === "verify") && <div data-tray-decisions className="flex flex-col gap-2 p-2">

@@ -482,9 +482,10 @@ describe("QueuePanel (#5327, cindy's pending queue)", () => {
   const panel = (props: Partial<Parameters<typeof QueuePanel>[0]> & { session: Session }) => renderToStaticMarkup(<QueuePanel draftKey="t" canEdit {...props} />);
   const rows = (html: string) => html.match(/data-queue-row="/g) ?? [];
 
-  it("lists the messages in send order without numbers, one line each, a hairline under them", () => {
+  it("lists the messages in send order without numbers, one line each, in the composer's tab (no hairline of its own)", () => {
     const html = panel({ session: queued });
-    expect(html).toMatch(/^<div role="region" aria-label="排队中的消息" data-queue-panel="true" class="w-full border-b border-line"/);
+    // the tab on the composer's top edge draws the frame (Composer.tsx data-composer-top, 2026-12-02)
+    expect(html).toMatch(/^<div role="region" aria-label="排队中的消息" data-queue-panel="true" class="w-full"/);
     expect(rows(html)).toHaveLength(2);
     expect(html.indexOf("顺便把截图换掉")).toBeLessThan(html.indexOf("跑一遍 UI 测试"));
     // the place is in the labels only

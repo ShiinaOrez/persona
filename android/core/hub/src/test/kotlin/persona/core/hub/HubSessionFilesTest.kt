@@ -1,6 +1,16 @@
 package persona.core.hub
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -10,6 +20,13 @@ import org.junit.Assert.*
 import org.junit.Test
 import persona.core.contracts.api.SessionMoveConflictPolicy
 import persona.core.contracts.api.SessionMovedFile
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class HubSessionFilesTest {
     @Test fun fileAndGitRequestsEncodePathsAndAcceptEmptyAndPartialResponses() = runBlocking {
@@ -204,7 +221,210 @@ class HubSessionFilesTest {
         catch (failure: HubFailure) { assertEquals(404, failure.status) }
         assertFalse(missing.exists())
         assertEquals(listOf("song.mp3"), (java.io.File(dir, "a").list()!!.toList()).zhAny())
-        dir.deleteRecursively()
+        val _ = dir.deleteRecursively()
+    }
+
+    @Test fun downloadStreamsWithExtendedTimeoutByteProgressAndCleanCancellation(): Unit = runBlocking {
+        assertTrue(HubSessionFiles.DOWNLOAD_TIMEOUT_SECONDS >= 120L)
+        val streamCalls = mutableListOf<Pair<String, Long>>()
+        val bytes = ByteArray(260_000) { (it % 251).toByte() }
+        val api = HubSessionFiles(
+            { error("buffered request used for a download") },
+            downloadStream = { path, seconds ->
+                streamCalls += path to seconds
+                Response.Builder()
+                    .request(Request.Builder().url("https://example.com$path").build())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("response")
+                    .body(bytes.toResponseBody())
+                    .build()
+            },
+        )
+        val reported = mutableListOf<Pair<Long, Long>>()
+        val out = java.io.ByteArrayOutputStream()
+        val totalWritten = api.download("m", "/w", "docs/spec.pdf", out) { done, total ->
+            reported += done to total
+        }
+        assertEquals(260_000L, totalWritten)
+        assertArrayEquals(bytes, out.toByteArray())
+        assertEquals(HubSessionFiles.DOWNLOAD_TIMEOUT_SECONDS, streamCalls.single().second)
+        assertEquals(0L to 260_000L, reported.first())
+        assertEquals(260_000L to 260_000L, reported.last())
+        assertTrue(reported.size >= 5)
+
+        // Cancelling mid-stream closes the response body, propagates CancellationException, and cleans up the .part file.
+        var bodyClosed = false
+        val slowBody = object : okhttp3.ResponseBody() {
+            private val buffer = okio.Buffer().write(bytes)
+            override fun contentType(): okhttp3.MediaType? = null
+            override fun contentLength(): Long = bytes.size.toLong()
+            override fun source(): okio.BufferedSource = buffer
+            override fun close() {
+                bodyClosed = true
+                super.close()
+            }
+        }
+        val cancellableApi = HubSessionFiles(
+            { error("buffered request used for a download") },
+            downloadStream = { path, seconds ->
+                streamCalls += path to seconds
+                Response.Builder()
+                    .request(Request.Builder().url("https://example.com$path").build())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("response")
+                    .body(slowBody)
+                    .build()
+            },
+        )
+        val dir = kotlin.io.path.createTempDirectory("dl-cancel").toFile()
+        val into = java.io.File(dir, "partial.pdf")
+        var cancelledCaught = false
+        var ref: Job? = null
+        val job = CoroutineScope(Dispatchers.Unconfined).launch {
+            try {
+                val _ = cancellableApi.download("m", "/w", "docs/partial.pdf", into) { done, _ ->
+                    if (done > 0L) ref?.cancel()
+                }
+            } catch (cancelled: CancellationException) {
+                cancelledCaught = true
+                throw cancelled
+            }
+        }.also { ref = it }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(cancelledCaught)
+        assertTrue(bodyClosed)
+        assertFalse(into.exists())
+        assertTrue(dir.list().orEmpty().isEmpty())
+        val _ = dir.deleteRecursively()
+    }
+
+    @Test fun cancellingAStalledDownloadInterruptsTheBlockedReadAndClosesTheConnection(): Unit = runBlocking {
+        // Exercise both a response that stalls immediately after headers (0 body bytes sent) and one that stalls mid-stream.
+        for (initialBytes in listOf(0, 4096)) {
+            val peerClosed = CompletableDeferred<Unit>()
+            val reachedStallPoint = CompletableDeferred<Unit>()
+            val readerThread = AtomicReference<Thread?>()
+            val releaseServer = CountDownLatch(1)
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                val serverThread = Thread({
+                    try {
+                        listener.accept().use { accepted ->
+                            accepted.soTimeout = 10_000
+                            val reader = accepted.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                            }
+                            val out = accepted.getOutputStream()
+                            val totalBytes = 1_048_576
+                            val headers = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: application/octet-stream\r\n" +
+                                    "Content-Length: $totalBytes\r\n" +
+                                    "\r\n"
+                                ).toByteArray(Charsets.ISO_8859_1)
+                            out.write(headers)
+                            if (initialBytes > 0) {
+                                out.write(ByteArray(initialBytes) { 0x5A })
+                            }
+                            out.flush()
+                            // Hold the incomplete stream open until the client closes or resets its socket.
+                            val next = try {
+                                accepted.getInputStream().read()
+                            } catch (_: IOException) {
+                                -1
+                            }
+                            if (next < 0) {
+                                val _ = peerClosed.complete(Unit)
+                            }
+                            val _ = releaseServer.await(5, TimeUnit.SECONDS)
+                        }
+                    } catch (_: IOException) {
+                        val _ = peerClosed.complete(Unit)
+                    }
+                }, "stalled-download-server-$initialBytes").apply {
+                    isDaemon = true
+                    start()
+                }
+
+                val http = OkHttpClient.Builder()
+                    .readTimeout(HubSessionFiles.DOWNLOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .build()
+                val dir = kotlin.io.path.createTempDirectory("dl-stalled-$initialBytes").toFile()
+                try {
+                    val observedTimeout = AtomicLong()
+                    val api = HubSessionFiles(
+                        { error("buffered request used for a download") },
+                        downloadStream = { path, seconds ->
+                            observedTimeout.set(seconds)
+                            val request = Request.Builder()
+                                .url("http://127.0.0.1:${listener.localPort}$path")
+                                .build()
+                            http.newCall(request).awaitResponse(buffered = false)
+                        },
+                    )
+                    val into = java.io.File(dir, "stalled.bin")
+                    val cancelled = CompletableDeferred<CancellationException>()
+                    val downloadJob = launch(Dispatchers.Default) {
+                        try {
+                            val _ = api.download("m", "/w", "docs/stalled.bin", into) { done, _ ->
+                                if (done == initialBytes.toLong()) {
+                                    readerThread.set(Thread.currentThread())
+                                    val _ = reachedStallPoint.complete(Unit)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            val _ = cancelled.complete(e)
+                            throw e
+                        }
+                    }
+
+                    withTimeout(5_000) { reachedStallPoint.await() }
+                    assertEquals(HubSessionFiles.DOWNLOAD_TIMEOUT_SECONDS, observedTimeout.get())
+                    // Confirm the Dispatchers.IO worker is parked inside the blocking socket read before cancelling.
+                    withTimeout(2_000) {
+                        while (true) {
+                            val frames = readerThread.get()?.stackTrace.orEmpty()
+                            val parkedInSocketRead = frames.any { frame ->
+                                (frame.className.contains("Socket") || frame.className == "okio.InputStreamSource") &&
+                                    frame.methodName.contains("read", ignoreCase = true)
+                            }
+                            if (parkedInSocketRead) break
+                            delay(5)
+                        }
+                    }
+                    assertFalse("connection closed before cancellation (initialBytes=$initialBytes)", peerClosed.isCompleted)
+                    assertTrue("download job finished before cancellation (initialBytes=$initialBytes)", downloadJob.isActive)
+
+                    val cancelStartedNanos = System.nanoTime()
+                    withTimeout(5_000) {
+                        downloadJob.cancelAndJoin()
+                        val _ = cancelled.await()
+                        peerClosed.await()
+                    }
+                    val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelStartedNanos)
+                    assertTrue(
+                        "Expected prompt cancellation well under ${HubSessionFiles.DOWNLOAD_TIMEOUT_SECONDS}s, took ${elapsedMillis}ms",
+                        elapsedMillis < 5_000L,
+                    )
+                    assertTrue(downloadJob.isCancelled)
+                    assertTrue(peerClosed.isCompleted)
+                    assertFalse(into.exists())
+                    assertTrue(dir.list().orEmpty().isEmpty())
+                } finally {
+                    releaseServer.countDown()
+                    val _ = runCatching { listener.close() }
+                    serverThread.join(2_000)
+                    http.connectionPool.evictAll()
+                    assertEquals(0, http.connectionPool.connectionCount())
+                    http.dispatcher.executorService.shutdown()
+                    val _ = dir.deleteRecursively()
+                }
+            }
+        }
     }
 
     @Test fun fileEditsPostTheirBodiesAndDecodeTheAnswers(): Unit = runBlocking {

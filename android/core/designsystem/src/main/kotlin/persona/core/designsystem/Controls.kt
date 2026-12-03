@@ -243,13 +243,22 @@ fun JIconButton(
     selected: Boolean = false,
     count: Int = 0,
     expandOnHomePress: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
-    if (count <= 0) JIconButtonBox(icon, contentDescription, onClick, modifier, enabled, raised, tint, badge, selected, expandOnHomePress)
-    else Box(modifier) {
+    if (count <= 0) {
+        JIconButtonBox(
+            icon, contentDescription, onClick, modifier, enabled, raised, tint, badge, selected, expandOnHomePress,
+            onLongClick = onLongClick, onLongClickLabel = onLongClickLabel,
+        )
+    } else Box(modifier) {
         // The circle clips the button's ripple; the capsule hangs over its edge, so it sits outside that clip.
         val palette = PersonaTheme.palette
         val label = if (count > 99) "99+" else "$count"
-        JIconButtonBox(icon, contentDescription, onClick, Modifier, enabled, raised, tint, badge, selected, expandOnHomePress)
+        JIconButtonBox(
+            icon, contentDescription, onClick, Modifier, enabled, raised, tint, badge, selected, expandOnHomePress,
+            onLongClick = onLongClick, onLongClickLabel = onLongClickLabel,
+        )
         Text(label, style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.SemiBold),
             color = palette.ink2, maxLines = 1,
             modifier = Modifier.align(Alignment.BottomEnd).clearAndSetSemantics {}.stableAlpha(if (enabled) 1f else 0.4f)
@@ -284,6 +293,7 @@ fun JHomeNavigationIconButton(
 private fun JIconButtonBox(
     icon: PhIcon, contentDescription: String?, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, raised: Boolean,
     tint: Color?, badge: Boolean, selected: Boolean, expandOnHomePress: Boolean, circular: Boolean = false,
+    onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null,
 ) {
     val palette = PersonaTheme.palette
     val style = PersonaTheme.style
@@ -327,7 +337,21 @@ private fun JIconButtonBox(
                     else -> Modifier.clip(CircleShape)
                 },
             )
-            .clickable(interactionSource = pressSource, indication = LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        interactionSource = pressSource,
+                        indication = LocalIndication.current,
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                        onLongClickLabel = onLongClickLabel,
+                    )
+                } else {
+                    Modifier.clickable(interactionSource = pressSource, indication = LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
+                },
+            )
             .semantics { if (contentDescription != null) this.contentDescription = contentDescription }
             .stableAlpha(if (enabled) 1f else 0.4f),
         contentAlignment = Alignment.Center,

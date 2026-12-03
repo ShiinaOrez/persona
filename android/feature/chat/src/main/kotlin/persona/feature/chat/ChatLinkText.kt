@@ -9,18 +9,20 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.designsystem.*
 import androidx.compose.ui.text.style.TextDecoration
 
 @Composable
 internal fun chatLinkAnnotations(text: String): AnnotatedString {
-    val color = PersonaTheme.palette.accent
+    val color = PersonaTheme.palette.link
     val links = remember(text) { ChatLinks.matches(text) }
     return remember(text, color) {
+        val linkStyle = TextLinkStyles(SpanStyle(color = color, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline))
         buildAnnotatedString {
             append(text)
-            links.forEach { addLink(LinkAnnotation.Url(it.url, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))), it.start, it.end) }
+            links.forEach { addLink(LinkAnnotation.Url(it.url, linkStyle), it.start, it.end) }
         }
     }
 }

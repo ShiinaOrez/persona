@@ -60,6 +60,9 @@ const api = Object.freeze({
     ipcRenderer.on("desktop:live-action", listener);
     return () => { ipcRenderer.removeListener("desktop:live-action", listener); };
   },
+  // the main process grants the page's screen share (display-capture.ts, #21411); the system's sound comes with it on
+  // Windows only
+  displayCapture() { return { sound: process.platform === "win32" }; },
   ring(ring: DesktopRing) { ipcRenderer.send("desktop:ring", ring); },
   stopRing(id: string) { ipcRenderer.send("desktop:ring-stop", id); },
   onRingAction(callback: (id: string, action: DesktopRingAction) => void): () => void {

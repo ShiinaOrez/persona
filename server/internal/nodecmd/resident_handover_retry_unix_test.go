@@ -4,8 +4,10 @@ package nodecmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +19,34 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// newHandoverCancelPeer backs the peer registered with the reload with a real
+// rpc.Peer over a net.Pipe and a manager that answers the restart-barrier
+// state.load call CancelAnnouncement issues on the failed-announce path. A
+// zero rpc.Peer has nil pending/methods maps, so Peer.Call panics on the map
+// write; rpc.New initializes them and the pipe makes the cancel call a real
+// round trip instead of a nil-map assignment.
+func newHandoverCancelPeer(t *testing.T) *rpc.Peer {
+	t.Helper()
+	peerConn, managerConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = peerConn.Close()
+		_ = managerConn.Close()
+	})
+	peer := rpc.New("node", peerConn)
+	manager := rpc.New("manager", managerConn)
+	manager.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		if method == "state.load" {
+			return map[string]bool{"restart_barrier": false}, nil
+		}
+		return map[string]any{}, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	go func() { _ = manager.Serve(ctx, managerConn) }()
+	go func() { _ = peer.Serve(ctx, peerConn) }()
+	return peer
+}
 
 // A deployment handover whose ack fails because the hub connection closed tries again once that
 // connection is serving, and the retry still waits out Prepare before it announces.
@@ -56,7 +86,7 @@ func TestDeploymentHandoverRetriesAfterClosedAck(t *testing.T) {
 			var logs strings.Builder
 			logger := log.New(&logs, "", 0)
 			reload.SetLogger(logger)
-			peer := &rpc.Peer{}
+			peer := newHandoverCancelPeer(t)
 
 			var prepares atomic.Int32
 			release := make(chan struct{})

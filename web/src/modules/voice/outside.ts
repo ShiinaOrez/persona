@@ -34,7 +34,7 @@ export function showOutside(o: Outside | null): void {
   const changed = o?.call !== shown?.call;
   shown = o;
   // the desktop app's tray: who, muted, and Mute / Unmute / Hang Up (#21379; sent only on a change)
-  setDesktopCall(o && { name: o.label, muted: o.call.getSnapshot().muted }, {
+  setDesktopCall(o && { name: o.label, muted: o.call.getSnapshot().muted, since: o.since }, {
     mute: () => shown?.call.setMuted(true),
     unmute: () => shown?.call.setMuted(false),
     "hang-up": () => shown?.end(),

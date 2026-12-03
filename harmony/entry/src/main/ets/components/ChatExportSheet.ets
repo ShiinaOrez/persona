@@ -1,3 +1,5 @@
+import type { WorkInspectionStep } from '../core/Domain';
+import { workExportText } from '../core/WorkPresentation';
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
@@ -108,12 +110,18 @@ export struct ChatExportSheet {
     return this.model.selected.title || tr('conversation');
   }
 
+  private workText(step: WorkInspectionStep): string {
+    if (step.kind === 'narration') return step.item.text || '';
+    if (step.kind === 'fold') return tr('work_summary') + ' · ' + (step.toolCount + step.thoughtCount);
+    return workExportText(step.use, step.results, tr('work_summary'));
+  }
+
   @Computed get exportInputs(): ChatExportMessageInput[] {
     return this.model.messages.map((msg: ChatMessage): ChatExportMessageInput => ({
       id: msg.id,
       role: msg.role,
       text: msg.text,
-      work: msg.work,
+      work: msg.work?.inspectionSteps.map((step: WorkInspectionStep) => this.workText(step)).filter((text: string) => !!text).join('\n\n'),
       toolCount: msg.toolCount,
       thoughtCount: msg.thoughtCount,
       at: msg.at

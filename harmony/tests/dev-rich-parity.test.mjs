@@ -1,3 +1,4 @@
+import { registerSnapshotTaskpool } from './support/session-snapshot-taskpool.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
@@ -30,6 +31,7 @@ const stubs = new Map([
   ['dev-rich-stub:client-model', 'export class ClientModel {}'],
   ['dev-rich-stub:arkts', 'export const url = { URL: { parseURL: (v) => new URL(v) } }; export const util = { generateRandomUUID: () => "uuid-1", TextEncoder: class { static create(){ return new this(); } encodeInto(v){ return new TextEncoder().encode(v); } }, TextDecoder: { create: () => ({ decodeToString: () => "" }) } };'],
   ['dev-rich-stub:client-boundary', `
+    export const hilog = { info(){}, warn(){}, error(){}, debug(){} };
     export class SshTunnel { initialize(){} stop(){} async bind(client){this.client=client;} async acquire(){return undefined;} async forget(){} }
     export class KnowledgeRecording { static async forgetProfile(){} }
     export const deviceLook = { async forgetHub(){} };
@@ -70,7 +72,7 @@ registerHooks({
     if (specifier === './MutationStore') return { url: 'dev-rich-stub:mutation-store', shortCircuit: true };
     if (specifier === '@kit.ArkTS') return { url: 'dev-rich-stub:arkts', shortCircuit: true };
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
-      if (['../core/BackgroundActivity', '../core/ChatForwardWire', '../core/ChatSendFeedback', '../core/ClientLocale', '../core/DictationLanguage', '../core/Domain', '../core/HubModules', '../core/Markdown', '../core/MessageContent', '../core/NextSuggestions', '../core/PhoneInterfaceStyle', '../core/RewindEdit', '../core/ScopePolicy', '../core/StorageOwnership', '../core/TranscriptCache', '../core/XiaoYiActions', './AgentAttention', './AssistantView', './ChatDraftStore', './DemoRepository', './HubRepository', './InteractionDecision', './NavigationContext', './Wire'].includes(specifier)) {
+      if (['../core/SessionSnapshot', '../core/BackgroundActivity', '../core/ChatForwardWire', '../core/ChatSendFeedback', '../core/ClientLocale', '../core/DictationLanguage', '../core/Domain', '../core/HubModules', '../core/Markdown', '../core/MessageContent', '../core/NextSuggestions', '../core/PhoneInterfaceStyle', '../core/RewindEdit', '../core/ScopePolicy', '../core/StorageOwnership', '../core/TranscriptCache', '../core/XiaoYiActions', './AgentAttention', './AssistantView', './ChatDraftStore', './DemoRepository', './HubRepository', './InteractionDecision', './NavigationContext', './Wire', '../core/WorkPresentation', '../core/AgentEvents', '../core/ConversationPlan', '../core/MessageImageGallery'].includes(specifier)) {
         const base = new URL(specifier, context.parentURL);
         return { url: base.href + (existsSync(new URL(base.href + '.ts')) ? '.ts' : '.ets'), shortCircuit: true };
       }
@@ -102,6 +104,7 @@ registerHooks({
     return next(url, context);
   }
 });
+registerSnapshotTaskpool();
 
 const {
   buildConnectorThreadPath,

@@ -282,6 +282,16 @@ class FilesController(
     /** A file's whole bytes into [into] (audio plays from a local copy); see [SessionFiles.download]. */
     suspend fun download(path: String, into: java.io.File): Long = api.download(machineId, cwd, path, into)
 
+    /** Streams [path]'s whole bytes into [into], reporting `(downloaded, total)` as chunks arrive. */
+    suspend fun download(
+        path: String,
+        into: java.io.OutputStream,
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): Long = api.download(machineId, cwd, path, into, onProgress)
+
+    /** Recently previewed metadata for [path], if still in the LRU cache. */
+    internal fun cachedContent(path: String): SessionFileContent? = contents[path]
+
     /**
      * A file's thumbnail (`file/thumb`): the cache key (machine, path and the listing's size and time, so a changed file
      * is asked again) and the loader at a pixel size.

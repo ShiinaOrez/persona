@@ -84,7 +84,32 @@ data class PersonaPalette(
     val codeNumberOverride: Color? = null,
     /** Words on the accent are white, as on iOS (Glass); otherwise whichever of black and white reads better. */
     val whiteOnAccent: Boolean = false,
+    /** Hyperlink and file-chip icon colour: decoupled from [accent] so Brief uses editorial ink-blue while keeping ink buttons. */
+    val link: Color = accent,
+    /** Inline file-chip background tint (`persona-path:` references). */
+    val fileChipFill: Color = link.copy(alpha = if (dark) 0.14f else 0.08f).compositeOn(surfaceOpaque),
+    /** Inline file-chip 1dp outline, distinguishing clickable file chips from borderless inline code. */
+    val fileChipBorder: Color = link.copy(alpha = if (dark) 0.28f else 0.20f).compositeOn(surfaceOpaque),
+    /** Secondary metadata inside an inline file chip (folded directory prefix and `:line` suffix). */
+    val fileChipMeta: Color = ink2,
+    /** Borderless neutral background behind ordinary inline code spans. */
+    val inlineCodeFill: Color = sunken,
+    /** Code-block card surface (distinct from [background] in Brief light and dark). */
+    val codeSurface: Color = sunken,
+    /** Code-block compact top header surface; transparent where bar and body share one surface. */
+    val codeHeader: Color = Tokens.Android.RichText.transparent,
+    /** Code-block card outline; transparent where code blocks sit unbordered on [codeSurface]. */
+    val codeBorder: Color = Tokens.Android.RichText.transparent,
+    /** Leading vertical bar of a blockquote card. */
+    val quoteBar: Color = accent,
+    /** Background fill of a blockquote card. */
+    val quoteFill: Color = accentSoft,
+    /** Decorative quote mark tint; transparent in Brief to keep editorial blockquotes quiet. */
+    val quoteMark: Color = accent,
 ) {
+    /** Soft hyperlink underline colour (34% light / 36% dark) so underlines do not cut through CJK bottom strokes. */
+    val linkUnderline: Color get() = link.copy(alpha = if (dark) 0.36f else 0.34f)
+
     /** The reply's inline code ink, at the same step toward secondary text as on the web. */
     val replyCodeInk: Color get() = lerp(ink, ink2, 0.45f)
 
@@ -236,6 +261,17 @@ internal object Palettes {
         // paper and ink: a source tag is ink on a grey slip, like any other tag
         sourceFeishu = StatusColors(Color(0xFF5C6573), Color(0xFF5C6573), Color(0xFFE9ECF0)),
         sourceTerminal = StatusColors(Color(0xFF5C6573), Color(0xFF5C6573), Color(0xFFE9ECF0)),
+        link = Tokens.Android.RichText.BriefLight.link,
+        fileChipFill = Tokens.Android.RichText.BriefLight.fileChipFill,
+        fileChipBorder = Tokens.Android.RichText.BriefLight.fileChipBorder,
+        fileChipMeta = Tokens.Android.RichText.BriefLight.fileChipMeta,
+        inlineCodeFill = Tokens.Android.RichText.BriefLight.inlineCodeFill,
+        codeSurface = Tokens.Android.RichText.BriefLight.codeSurface,
+        codeHeader = Tokens.Android.RichText.BriefLight.codeHeader,
+        codeBorder = Tokens.Android.RichText.BriefLight.codeBorder,
+        quoteBar = Tokens.Android.RichText.BriefLight.quoteBar,
+        quoteFill = Tokens.Android.RichText.BriefLight.quoteFill,
+        quoteMark = Tokens.Android.RichText.transparent,
     )
     val BriefDark = PersonaPalette(
         background = Color(0xFF111113), surface = Color(0xFF161618), surfaceOpaque = Color(0xFF161618),
@@ -255,6 +291,17 @@ internal object Palettes {
         terminalBackground = Color(0xFF0B0B0C), terminalText = Color(0xFFE9E6DF), scrim = Color(0x99000000), dark = true,
         sourceFeishu = StatusColors(Color(0xFFA3A3AB), Color(0xFFA3A3AB), Color(0xFF1E1E21)),
         sourceTerminal = StatusColors(Color(0xFFA3A3AB), Color(0xFFA3A3AB), Color(0xFF1E1E21)),
+        link = Tokens.Android.RichText.BriefDark.link,
+        fileChipFill = Tokens.Android.RichText.BriefDark.fileChipFill,
+        fileChipBorder = Tokens.Android.RichText.BriefDark.fileChipBorder,
+        fileChipMeta = Tokens.Android.RichText.BriefDark.fileChipMeta,
+        inlineCodeFill = Tokens.Android.RichText.BriefDark.inlineCodeFill,
+        codeSurface = Tokens.Android.RichText.BriefDark.codeSurface,
+        codeHeader = Tokens.Android.RichText.BriefDark.codeHeader,
+        codeBorder = Tokens.Android.RichText.BriefDark.codeBorder,
+        quoteBar = Tokens.Android.RichText.BriefDark.quoteBar,
+        quoteFill = Tokens.Android.RichText.BriefDark.quoteFill,
+        quoteMark = Tokens.Android.RichText.transparent,
     )
 
     // Board: a grey board with white strips; the strip holder colour is the state.
@@ -320,7 +367,7 @@ data class PersonaColors(
 internal fun PersonaPalette.legacy() = PersonaColors(
     brand = accent, danger = danger.dot, positive = positive, caution = caution, cautionText = cautionText,
     ai = ai, loop = working.dot, countBadge = needsYou.dot, onCountBadge = needsYou.onDot,
-    codeBackground = sunken, terminalBackground = terminalBackground, terminalText = terminalText,
+    codeBackground = codeSurface, terminalBackground = terminalBackground, terminalText = terminalText,
 )
 
 /**

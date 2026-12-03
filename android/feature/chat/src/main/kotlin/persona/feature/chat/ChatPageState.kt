@@ -272,7 +272,7 @@ internal class ChatPageContent(
     val contentPlans: Map<String, LinePlan?>,
 )
 
-/** ChatPage's assistant trays and the background-fold setting, with their three effects (moved as is). */
+/** ChatPage's assistant trays and the background-fold setting, with their two effects (moved as is). */
 @Composable
 internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, renderStyle: ChatRenderStyle,
     connection: ConnectionState?): ChatPageTrays {
@@ -280,21 +280,11 @@ internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, 
     val trayApprovingState = remember(key) { mutableStateOf(false) }
     val traySendingState = remember(key) { mutableStateOf(false) }
     val trayPlanState = remember(key) { mutableStateOf<persona.core.contracts.TaskPlan?>(null) }
-    val trayScheduleState = remember(key) { mutableStateOf<ScheduledTask?>(null) }
     val traySendIds = remember(chrome.inboxScope, chrome.inboxTrays) { mutableMapOf<AssistantInboxDraft, String>() }
     val trayDraftSource = remember(chrome.inboxTrays, chrome.inboxScope) {
         chrome.inboxScope?.let { chrome.inboxTrays?.drafts(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
     }
     val inboxDraftsState = trayDraftSource.collectAsStateWithLifecycle(emptyList())
-    val traySchedulesState = remember(chrome.assistantManagement) { mutableStateOf(emptyList<persona.core.contracts.api.ScheduledTask>()) }
-    var traySchedules by traySchedulesState
-    LaunchedEffect(chrome.assistantManagement, connection, assistantTrays.expanded) {
-        if (renderStyle == ChatRenderStyle.Assistant && assistantTrays.expanded == AssistantTray.Running) {
-            try { traySchedules = chrome.assistantManagement?.tasks().orEmpty() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* A failed read retains the last confirmed schedule list. */ }
-        }
-    }
     // #4314 "Fold background rounds" (#6595 widens it to the leader conversations): the hub's switch (until read, the
     // value last read this run, else on; on for a hub without it), the main conversation and the hub's leader ids.
     var foldSetting by remember(chrome.assistantManagement, key) { mutableStateOf(BackgroundFoldSetting.lastKnown(key.sessionId)) }
@@ -324,8 +314,8 @@ internal fun rememberChatPageTrays(key: SessionKey, chrome: ChatChromeBindings, 
             catch (_: Exception) { /* Live or cached drafts remain visible. */ }
         }
     }
-    return ChatPageTrays(assistantTrays, trayApprovingState, traySendingState, trayPlanState, trayScheduleState, traySendIds,
-        inboxDraftsState, traySchedulesState, foldsBackground, supervisingConversation)
+    return ChatPageTrays(assistantTrays, trayApprovingState, traySendingState, trayPlanState, traySendIds,
+        inboxDraftsState, foldsBackground, supervisingConversation)
 }
 
 /** What [rememberChatPageTrays] hands back to ChatPage: plain values, and the state objects ChatPage reads and writes. */
@@ -334,10 +324,8 @@ internal class ChatPageTrays(
     val trayApproving: MutableState<Boolean>,
     val traySending: MutableState<Boolean>,
     val trayPlan: MutableState<persona.core.contracts.TaskPlan?>,
-    val traySchedule: MutableState<ScheduledTask?>,
     val traySendIds: MutableMap<AssistantInboxDraft, String>,
     val inboxDrafts: State<List<AssistantInboxDraft>>,
-    val traySchedules: MutableState<List<persona.core.contracts.api.ScheduledTask>>,
     val foldsBackground: Boolean,
     val supervisingConversation: Boolean,
 )

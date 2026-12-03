@@ -45,14 +45,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.ZoneId
 import java.util.Locale
 import persona.core.contracts.*
 import persona.core.contracts.api.AssistantInboxDraft
-import persona.core.contracts.api.ScheduledTask
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
@@ -302,10 +300,10 @@ private data class AssistantTrayDimensions(
  *  row; one that belongs to neither is not this conversation's). */
 @Composable
 internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
-    requests: List<Interaction>, inbox: List<AssistantInboxDraft>, schedules: List<ScheduledTask>,
+    requests: List<Interaction>, inbox: List<AssistantInboxDraft>,
     maximumHeight: () -> Dp, busy: Boolean, enabled: Boolean,
     onApprove: (List<Pair<Interaction, Resolution>>) -> Unit, onReview: (Interaction) -> Unit,
-    onSend: (TrayDraft) -> Unit, onSchedule: (ScheduledTask) -> Unit,
+    onSend: (TrayDraft) -> Unit,
     modifier: Modifier = Modifier,
     backgroundRecords: Boolean = false, onBackground: (() -> Unit)? = null,
     onPlan: (TaskPlan) -> Unit = {},
@@ -696,26 +694,17 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                             if (shelvedLine && entries.shelved.isNotEmpty()) item(key = "shelved") {
                                 TrayShelvedLine(entries.shelved.size) { state.expanded = null; host.sheet.value = TaskSheet.Board }
                             }
-                            if (schedules.isNotEmpty() || backgroundRecords) item {
-                                TrayGroupHeader(stringResource(R.string.chat_tray_quiet), first = entries.running.isEmpty() && !(shelvedLine && entries.shelved.isNotEmpty()))
+                            val hasBackgroundEntry = backgroundRecords && onBackground != null
+                            if (hasBackgroundEntry) item(key = "background-records") {
+                                JRow(
+                                    stringResource(R.string.chat_tray_background),
+                                    onClick = onBackground,
+                                    modifier = Modifier.testTag("assistant-tray-background"),
+                                    leadingIcon = PhIcons.Clock,
+                                )
                             }
-                            items(schedules, key = { "schedule:${it.id}" }) { schedule ->
-                                JRow(schedule.title, subtitle = schedule.lastError?.takeIf(String::isNotBlank)
-                                    ?: schedule.nextRun?.let { stringResource(R.string.chat_tray_next_run, formatTrayScheduleTime(it, currentLocale)) }
-                                    ?: schedule.lastStatus, subtitleLines = 2, onClick = { onSchedule(schedule) },
-                                    leading = { AssistantTrayMark(null) }, trailing = {
-                                        Text(when (schedule.repeats) {
-                                            ScheduledTask.INTERVAL -> stringResource(R.string.chat_tray_interval, schedule.everyMinutes)
-                                            ScheduledTask.DAILY -> stringResource(R.string.chat_tray_daily)
-                                            else -> stringResource(R.string.chat_tray_once)
-                                        }, style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink3, maxLines = 1)
-                                    })
-                            }
-                            if (backgroundRecords && onBackground != null) item {
-                                JRow(stringResource(R.string.chat_tray_background), onClick = onBackground, leadingIcon = PhIcons.Clock)
-                            }
-                            if (entries.running.isEmpty() && schedules.isEmpty() && !backgroundRecords &&
-                                !(shelvedLine && entries.shelved.isNotEmpty())) item {
+                            if (entries.running.isEmpty() && !hasBackgroundEntry &&
+                                !(shelvedLine && entries.shelved.isNotEmpty())) item(key = "running:empty") {
                                 JEmptyState(stringResource(R.string.chat_tray_no_progress), "", icon = PhIcons.ListChecks)
                             }
                         }
@@ -1176,13 +1165,6 @@ private fun TrayShelvedLine(count: Int, onClick: () -> Unit) {
 
 internal fun trayPullRequestNumber(reference: String): String? =
     Regex("/(?:pull|merge_requests)/(\\d+)(?:$|[/?#])").find(reference)?.groupValues?.get(1)
-
-/** Formats a wire schedule timestamp for the tray and its detail sheet: clock alone today, month/day + clock on another day. */
-internal fun formatTrayScheduleTime(raw: String, locale: Locale, zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()): String {
-    val at = parseTime(raw) ?: return raw
-    val today = at.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()
-    return LocalizedFormats.format(at, if (today) LocalizedFormats.TIME else LocalizedFormats.MONTH_DAY_TIME, locale, zone)
-}
 
 @Composable
 private fun TrayProgressRow(row: TrayProgress, activity: BackgroundWork? = null, agentWaiting: Boolean = false,
