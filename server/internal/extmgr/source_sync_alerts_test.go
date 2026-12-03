@@ -174,8 +174,17 @@ func TestSourceSyncMailOverlappingStagesAcrossRestarts(t *testing.T) {
 	if err := st.PutSetting(t.Context(), mailSyncHealthKey, initial); err != nil {
 		t.Fatal(err)
 	}
+	h.sourceSyncNow = func() time.Time { return at.Add(75 * time.Minute) }
+	slowInbox := h.startMailSync(0)
+	slowInbox.note(connectorwire.SyncInboxAccount, mailwire.MailAccountID("example"), "")
 	observe(connectorwire.SyncArchiveAccount, 90*time.Minute, connectorwire.SyncReadFailed)
-	observe(connectorwire.SyncInboxAccount, 2*time.Hour, "")
+	h.sourceSyncNow = func() time.Time { return at.Add(2 * time.Hour) }
+	if got := h.saveMailSync(t.Context(), slowInbox); got == nil {
+		t.Fatal("the slow Inbox read did not commit")
+	}
+	if got := connectorwire.SyncNotices(h.mailIncidents(state()), at.Add(2*time.Hour), false); len(got) != 1 || got[0].ID() != notices[0].ID() {
+		t.Fatalf("the Archive failure committed before Inbox recovery must keep the queued P1: %v", got)
+	}
 	h = newBrokenMailHub(t, mail)
 	h.store = st
 	observe(connectorwire.SyncInboxAccount, 3*time.Hour, connectorwire.SyncReadFailed)

@@ -307,7 +307,7 @@ func TestSourceSyncArchiveWindowAndLogin(t *testing.T) {
 	}
 	check("\"failures\":3", "\"sustained\":true")
 	now = now.Add(2 * time.Minute)
-	_, _, _, _ = archive.Changes(ctx, "", 20)
+	// The third failure is durable. Passage of time exposes it while the next poll is pending.
 	check("\"sustained\":true", "provider unavailable")
 	m.inboxErr = mailwire.ErrLoginRefused
 	now = now.Add(time.Minute)

@@ -47,7 +47,7 @@ func (h *Manager) SourceSyncIncidents(ctx context.Context) ([]connectorwire.Sync
 			readErr = errors.Join(readErr, err)
 		}
 		for _, sub := range list {
-			if incident, ok := h.subscriptionIncident(sub); ok {
+			if incident, ok := h.subscriptionIncident(sub, h.sourceHealthTime()); ok {
 				out = append(out, incident)
 			}
 		}
@@ -88,14 +88,14 @@ func (h *Manager) mailIncidents(state mailSyncState) []connectorwire.SyncInciden
 	return out
 }
 
-func (h *Manager) subscriptionIncident(sub subscriptions.Subscription) (connectorwire.SyncIncident, bool) {
+func (h *Manager) subscriptionIncident(sub subscriptions.Subscription, at time.Time) (connectorwire.SyncIncident, bool) {
 	_, migrated := subscriptions.MigratedFrom(sub)
 	inbox := (sub.ToInbox || migrated) && (!migrated || h.connectors.Feeds(sub.Connector, connector.FeedInbox))
 	archive := sub.ToKB && !h.kbOff() && !h.kbReadOnly()
 	if subscriptions.IsPush(sub) || h.connectors.Get(sub.Connector) == nil || !h.connectors.Enabled(sub.Connector) || !h.inboxVisibilitySubscriptionAllowed(sub.ID, sub.Connector) || !inbox && !archive {
 		return connectorwire.SyncIncident{}, false
 	}
-	health := sub.SyncHealth()
+	health := sub.SyncHealthAt(at)
 	if health == nil {
 		return connectorwire.SyncIncident{}, false
 	}
@@ -153,11 +153,14 @@ func (h *Manager) QueueSourceSyncNotices(ctx context.Context, at time.Time, buil
 			return err
 		}
 		for _, sub := range list {
-			incident, ok := h.subscriptionIncident(sub)
+			incident, ok := h.subscriptionIncident(sub, at)
 			if !ok || len(connectorwire.SyncNotices([]connectorwire.SyncIncident{incident}, at, true)) == 0 {
 				continue
 			}
-			if err := subs.QueueSyncNotices(ctx, sub.ID, at, h.subscriptionIncident, build); err != nil {
+			project := func(current subscriptions.Subscription) (connectorwire.SyncIncident, bool) {
+				return h.subscriptionIncident(current, at)
+			}
+			if err := subs.QueueSyncNotices(ctx, sub.ID, at, project, build); err != nil {
 				return err
 			}
 		}

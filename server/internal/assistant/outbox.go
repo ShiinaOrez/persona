@@ -26,7 +26,7 @@ import (
 // OutboxStore keeps the outbox (db.DB); nil: nothing is kept while the hub is away (tests, a manager without one).
 type OutboxStore interface {
 	OutboxAdd(ctx context.Context, it db.OutboxItem, keep int, staleBefore time.Time) error
-	OutboxItems(ctx context.Context, limit int) ([]db.OutboxItem, error)
+	OutboxItemsAfter(ctx context.Context, after int64, limit int) ([]db.OutboxItem, error)
 	OutboxCount(ctx context.Context) (int, error)
 	OutboxDone(ctx context.Context, ids []string) error
 }
@@ -258,13 +258,18 @@ func (b *BusHub) handOver(ctx context.Context) error {
 	o := b.out
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	var after int64
+	var syncErr error
 	for {
 		seen := o.waiting.Load() // before the read: one kept after it counts, and is not lost by the reset below
-		items, err := o.store.OutboxItems(ctx, outboxBatch)
+		items, err := o.store.OutboxItemsAfter(ctx, after, outboxBatch)
 		if err != nil {
 			return err
 		}
 		if len(items) == 0 {
+			if syncErr != nil {
+				return syncErr
+			}
 			o.waiting.CompareAndSwap(seen, 0)
 			return nil
 		}
@@ -272,10 +277,12 @@ func (b *BusHub) handOver(ctx context.Context) error {
 		var send []assistantwire.OutboxItem
 		var stale []string
 		var validSync map[string]bool
-		var syncErr error
-		skipped := 0
 		size := 0
 		for _, it := range items {
+			if size+len(it.Body) > outboxBatchBytes && len(send) > 0 {
+				break // this item starts the next page
+			}
+			after = it.Seq
 			keepFor := pushKeep
 			if it.Kind == outboxBroadcast {
 				keepFor = broadcastKeep
@@ -297,7 +304,6 @@ func (b *BusHub) handOver(ctx context.Context) error {
 						validSync, syncErr = b.activeSourceSyncNotices(ctx, now)
 					}
 					if syncErr != nil {
-						skipped++
 						continue
 					}
 					if !validSync[it.ID] {
@@ -315,9 +321,7 @@ func (b *BusHub) handOver(ctx context.Context) error {
 				}
 				w.Message = json.RawMessage(it.Body)
 			}
-			if size += len(it.Body); size > outboxBatchBytes && len(send) > 0 {
-				break // the rest in the next batch
-			}
+			size += len(it.Body)
 			send = append(send, w)
 		}
 		done, err := b.deliverOutbox(ctx, send)
@@ -331,9 +335,6 @@ func (b *BusHub) handOver(ctx context.Context) error {
 		}
 		if len(done) < len(send) {
 			return errors.New("the hub took part of the outbox")
-		}
-		if skipped > 0 && (len(items) < outboxBatch || len(done)+len(stale) == 0) {
-			return syncErr
 		}
 	}
 }
@@ -410,6 +411,8 @@ func (b *BusHub) activeSourceSyncNotices(ctx context.Context, now time.Time) (ma
 	if !ok {
 		return valid, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, outboxWrite)
+	defer cancel()
 	incidents, err := reader.SourceSyncIncidents(ctx)
 	if err != nil {
 		return nil, err

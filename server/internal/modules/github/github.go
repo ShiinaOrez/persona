@@ -374,6 +374,7 @@ func (c *Connector) check(ctx context.Context) {
 	defer c.mu.Unlock()
 	if cred == c.acct.cred {
 		c.status.State, c.status.Error = c.explain(err)
+		c.status.LoginRefused = errors.Is(err, errUnauthorized)
 	}
 }
 

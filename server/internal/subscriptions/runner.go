@@ -329,7 +329,7 @@ func (s *Service) execute(ctx context.Context, sub Subscription, asked bool, sta
 	}
 	c, ok := s.o.Connectors.Find(ctx, sub.Connector)
 	if !ok || !c.ready() {
-		if ok && c.Enabled && c.Status == connectorwire.StateNotSignedIn && next.syncReconnectSince.IsZero() {
+		if ok && c.Enabled && c.LoginRefused && next.syncReconnectSince.IsZero() {
 			next.syncReconnectSince = start
 		}
 		// This is not a run or a failure for the retry circuit. From the
@@ -703,10 +703,7 @@ func nextDaily(hhmm string, now time.Time, loc *time.Location) time.Time {
 // observeSyncFailure keeps provider unavailability and rate limits in the
 // alert window without changing their existing retry or UI semantics.
 func (sub *Subscription) observeSyncFailure(prior Subscription, at time.Time) {
-	interval := time.Duration(max(sub.IntervalSeconds, floorOf(sub.Recipe.Mode, sub.SourceMin))) * time.Second
-	if sub.DailyAt != "" {
-		interval = 0
-	}
+	interval := sub.syncInterval()
 	code := connectorwire.SyncReadFailed
 	if sub.RunState == StateRateLimited {
 		code = connectorwire.SyncReadRateLimited
@@ -723,8 +720,20 @@ func (sub *Subscription) observeSyncFailure(prior Subscription, at time.Time) {
 	}
 }
 
+func (sub Subscription) syncInterval() time.Duration {
+	if sub.DailyAt != "" {
+		return 0
+	}
+	return time.Duration(max(sub.IntervalSeconds, floorOf(sub.Recipe.Mode, sub.SourceMin))) * time.Second
+}
+
 // SyncHealth projects the last persisted pull and its failure window without copying provider detail.
 func (sub Subscription) SyncHealth() *connectorwire.SyncHealth {
+	return sub.SyncHealthAt(time.Now())
+}
+
+// SyncHealthAt uses the caller's clock when evaluating a persisted observation.
+func (sub Subscription) SyncHealthAt(at time.Time) *connectorwire.SyncHealth {
 	h := &connectorwire.SyncHealth{Stage: connectorwire.SyncSubscription, LastP0At: sub.lastSyncP0At, LastP1At: sub.lastSyncP1At}
 	if !on(sub) {
 		h.State = connectorwire.SyncDisabled
@@ -741,7 +750,7 @@ func (sub Subscription) SyncHealth() *connectorwire.SyncHealth {
 		h.State, h.Code = sub.syncFailure.State, sub.syncFailure.Code
 		h.FailureSince, h.Failures = sub.syncFailure.FailureSince, sub.syncFailure.Failures
 		h.LastAttemptAt, h.Sustained = sub.syncFailure.LastAttemptAt, sub.syncFailure.Sustained
-		return h
+		return new(h.WithElapsed(at, sub.syncInterval()))
 	}
 	if sub.LastRunAt == nil {
 		return nil
@@ -759,13 +768,10 @@ func (sub Subscription) SyncHealth() *connectorwire.SyncHealth {
 	}
 	if h.Code != "" && sub.FailingSince != nil {
 		h.FailureSince, h.Failures = *sub.FailingSince, sub.FailCount
-		if sub.DailyAt != "" {
+		if sub.syncInterval() == 0 {
 			// A daily source is overdue from the first scheduled run that actually failed.
 			h.Sustained = true
-		} else {
-			interval := time.Duration(max(sub.IntervalSeconds, floorOf(sub.Recipe.Mode, sub.SourceMin))) * time.Second
-			h.Sustained = connectorwire.SustainedSyncFailure(h.Failures, h.FailureSince, h.LastAttemptAt, interval)
 		}
 	}
-	return h
+	return new(h.WithElapsed(at, sub.syncInterval()))
 }

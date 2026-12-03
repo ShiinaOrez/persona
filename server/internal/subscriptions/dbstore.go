@@ -39,30 +39,32 @@ type kept struct {
 }
 
 type keptRun struct {
-	Tool               string                   `json:"tool"`
-	ToolFingerprint    string                   `json:"tool_fingerprint"`
-	SourceMin          int                      `json:"source_min,omitempty"`
-	MaxCallsPerHour    int                      `json:"max_calls_per_hour,omitempty"`
-	SinceAt            *time.Time               `json:"since_at,omitempty"`
-	Continuation       *Continuation            `json:"continuation,omitempty"`
-	ShapeMisses        int                      `json:"shape_misses,omitempty"`
-	SnapshotHash       string                   `json:"snapshot_hash,omitempty"`
-	SyncFailure        connectorwire.SyncHealth `json:"sync_failure,omitzero"`
-	SyncReconnectSince time.Time                `json:"sync_reconnect_since,omitzero"`
-	LastSyncP0At       time.Time                `json:"last_sync_p0_at,omitzero"`
-	LastSyncP1At       time.Time                `json:"last_sync_p1_at,omitzero"`
-	RunState           string                   `json:"run_state,omitempty"`
-	Runs               []Run                    `json:"runs,omitempty"`
-	InboxFrom          *time.Time               `json:"inbox_from,omitempty"`
-	InboxCatchup       *time.Time               `json:"inbox_catchup,omitempty"`
-	KBFrom             *time.Time               `json:"kb_from,omitempty"`
-	CatchupFrom        *time.Time               `json:"catchup_from,omitempty"`
-	Baseline           *time.Time               `json:"baseline,omitempty"`
-	InboxGroup         string                   `json:"inbox_group,omitempty"`
-	InboxGroupFrom     *time.Time               `json:"inbox_group_from,omitempty"`
-	Migrated           *time.Time               `json:"migrated,omitempty"`
-	Answer             []string                 `json:"answer,omitempty"`
-	AnswerAt           *time.Time               `json:"answer_at,omitempty"`
+	Tool            string                   `json:"tool"`
+	ToolFingerprint string                   `json:"tool_fingerprint"`
+	SourceMin       int                      `json:"source_min,omitempty"`
+	MaxCallsPerHour int                      `json:"max_calls_per_hour,omitempty"`
+	SinceAt         *time.Time               `json:"since_at,omitempty"`
+	Continuation    *Continuation            `json:"continuation,omitempty"`
+	ShapeMisses     int                      `json:"shape_misses,omitempty"`
+	SnapshotHash    string                   `json:"snapshot_hash,omitempty"`
+	SyncFailure     connectorwire.SyncHealth `json:"sync_failure,omitzero"`
+	// Only a provider rejection goes here. The older sync_reconnect_since
+	// also represented host unavailability and cannot authorize immediate P0.
+	SyncReconnectSince time.Time  `json:"confirmed_sync_reconnect_since,omitzero"`
+	LastSyncP0At       time.Time  `json:"last_sync_p0_at,omitzero"`
+	LastSyncP1At       time.Time  `json:"last_sync_p1_at,omitzero"`
+	RunState           string     `json:"run_state,omitempty"`
+	Runs               []Run      `json:"runs,omitempty"`
+	InboxFrom          *time.Time `json:"inbox_from,omitempty"`
+	InboxCatchup       *time.Time `json:"inbox_catchup,omitempty"`
+	KBFrom             *time.Time `json:"kb_from,omitempty"`
+	CatchupFrom        *time.Time `json:"catchup_from,omitempty"`
+	Baseline           *time.Time `json:"baseline,omitempty"`
+	InboxGroup         string     `json:"inbox_group,omitempty"`
+	InboxGroupFrom     *time.Time `json:"inbox_group_from,omitempty"`
+	Migrated           *time.Time `json:"migrated,omitempty"`
+	Answer             []string   `json:"answer,omitempty"`
+	AnswerAt           *time.Time `json:"answer_at,omitempty"`
 }
 
 func encode(s Subscription) ([]byte, error) {

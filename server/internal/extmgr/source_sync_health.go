@@ -33,12 +33,15 @@ type mailSyncRound struct {
 	accounts          []connectorwire.SyncSubject // nil until discovery completes
 }
 
-func (h *Manager) startMailSync(interval time.Duration) mailSyncRound {
-	now := h.sourceSyncNow
-	if now == nil {
-		now = time.Now
+func (h *Manager) sourceHealthTime() time.Time {
+	if h.sourceSyncNow != nil {
+		return h.sourceSyncNow().UTC()
 	}
-	return mailSyncRound{at: now().UTC(), interval: interval, reads: make(map[connectorwire.SyncStage]map[connectorwire.SyncSubject]connectorwire.SyncReadCode)}
+	return time.Now().UTC()
+}
+
+func (h *Manager) startMailSync(interval time.Duration) mailSyncRound {
+	return mailSyncRound{at: h.sourceHealthTime(), interval: interval, reads: make(map[connectorwire.SyncStage]map[connectorwire.SyncSubject]connectorwire.SyncReadCode)}
 }
 
 // note keeps at most one outcome per account and stage per poll. An unreadable folder
@@ -119,8 +122,9 @@ func (h *Manager) saveMailSync(ctx context.Context, round mailSyncRound) mailSyn
 		// Clear the previous group starts from the new observations. Carry them
 		// over only when the before and after projections both have a failure.
 		state.Outages = nil
+		committedAt := h.sourceHealthTime() // another stage can finish while this round is running
 		for subject, after := range groupMailIncidents(h.mailIncidents(state)) {
-			if start := connectorwire.SyncOutageStart(before[subject], after); !start.IsZero() {
+			if start := connectorwire.SyncOutageStart(before[subject], after, committedAt); !start.IsZero() {
 				if state.Outages == nil {
 					state.Outages = make(map[connectorwire.SyncSubject]time.Time)
 				}
@@ -149,7 +153,7 @@ func (h *Manager) mailSync(ctx context.Context) mailSyncHealth {
 
 func (h *Manager) projectMailSync(health mailSyncHealth, enabled bool, inbox, archive *bool) []connectorwire.SyncHealth {
 	enabled = enabled && !h.inboxVisibilityBlocksSource("mail")
-	return health.project(enabled && inbox != nil && *inbox, enabled && archive != nil && *archive && !h.kbOff() && !h.kbReadOnly())
+	return health.project(h.sourceHealthTime(), enabled && inbox != nil && *inbox, enabled && archive != nil && *archive && !h.kbOff() && !h.kbReadOnly())
 }
 
 func (h *Manager) projectConnectorSync(id string, health []connectorwire.SyncHealth, inbox, archive *bool) []connectorwire.SyncHealth {
@@ -162,9 +166,10 @@ func (h *Manager) projectConnectorSync(id string, health []connectorwire.SyncHea
 	return health
 }
 
-func (h mailSyncHealth) project(inbox, archive bool) []connectorwire.SyncHealth {
+func (h mailSyncHealth) project(at time.Time, inbox, archive bool) []connectorwire.SyncHealth {
 	var out []connectorwire.SyncHealth
 	for stage, records := range h {
+		interval := inboxMailPoll
 		switch stage {
 		case connectorwire.SyncInboxAccounts, connectorwire.SyncInboxAccount, connectorwire.SyncInboxFolders,
 			connectorwire.SyncInboxSummaries, connectorwire.SyncInboxBody:
@@ -174,6 +179,7 @@ func (h mailSyncHealth) project(inbox, archive bool) []connectorwire.SyncHealth 
 			}
 		case connectorwire.SyncArchiveAccounts, connectorwire.SyncArchiveAccount, connectorwire.SyncArchiveFolders, connectorwire.SyncArchiveSummaries,
 			connectorwire.SyncArchiveGap, connectorwire.SyncArchiveBody:
+			interval = kbMailPoll
 			if !archive {
 				out = append(out, (connectorwire.SyncHealth{Stage: stage}).Disabled())
 				continue
@@ -182,7 +188,7 @@ func (h mailSyncHealth) project(inbox, archive bool) []connectorwire.SyncHealth 
 			continue
 		}
 		for _, record := range records {
-			out = append(out, record)
+			out = append(out, record.WithElapsed(at, interval))
 		}
 	}
 	slices.SortFunc(out, func(a, b connectorwire.SyncHealth) int {

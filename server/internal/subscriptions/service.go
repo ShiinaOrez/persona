@@ -35,12 +35,13 @@ const (
 
 // ConnectorInfo is a registered connector as subscriptions see it.
 type ConnectorInfo struct {
-	ID        string
-	Extension string // the extension that brings it; "" for a built-in one
-	Status    string // connector.StateOK when it can be called
-	Enabled   bool
-	Direct    Direct
-	Conn      connector.Connector
+	ID           string
+	Extension    string // the extension that brings it; "" for a built-in one
+	Status       string // connector.StateOK when it can be called
+	Enabled      bool
+	Direct       Direct
+	Conn         connector.Connector
+	LoginRefused bool
 }
 
 func (c ConnectorInfo) ready() bool {

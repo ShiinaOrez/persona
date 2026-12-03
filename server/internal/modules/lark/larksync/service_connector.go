@@ -129,13 +129,14 @@ func (c syncConnector) Status(ctx context.Context) connectorwire.Status {
 			return connectorwire.Status{State: connectorwire.StateError}
 		}
 	}
+	at := c.s.clock()
 	n, reauth := 0, 0
 	var last connectorwire.Status
 	for _, b := range st.bindings {
 		if b.pending() {
 			continue
 		}
-		last.SyncHealth = append(last.SyncHealth, st.bindingHealth(b)...)
+		last.SyncHealth = append(last.SyncHealth, st.bindingHealth(b, at)...)
 		if !b.Enabled {
 			continue
 		}
@@ -168,33 +169,37 @@ func (c syncConnector) SourceSyncIncidents(ctx context.Context) ([]connectorwire
 		return nil, err
 	}
 	var out []connectorwire.SyncIncident
+	at := c.s.clock()
 	for _, b := range st.bindings {
 		if !b.pending() {
-			out = append(out, st.bindingIncidents(b)...)
+			out = append(out, st.bindingIncidents(b, at)...)
 		}
 	}
 	return out, nil
 }
 
-func (st syncState) bindingIncidents(b syncBinding) []connectorwire.SyncIncident {
+func (st syncState) bindingIncidents(b syncBinding, at time.Time) []connectorwire.SyncIncident {
 	var out []connectorwire.SyncIncident
-	for _, h := range st.bindingHealth(b) {
+	for _, h := range st.bindingHealth(b, at) {
 		out = append(out, connectorwire.SyncIncident{Source: larksyncwire.ConnectorID, Category: connectorwire.SyncCategoryLark, Health: h, OutageSince: b.OutageSince})
 	}
 	return out
 }
 
-func (st syncState) bindingHealth(b syncBinding) []connectorwire.SyncHealth {
+func (st syncState) bindingHealth(b syncBinding, at time.Time) []connectorwire.SyncHealth {
 	out := bindingSyncHealth(b)
-	if st.imPollEnabled() && st.effectiveTier(b) == larksyncwire.TierFull {
-		return out
-	}
+	incremental := st.imPollEnabled() && st.effectiveTier(b) == larksyncwire.TierFull
 	for i, h := range out {
+		if h.Stage != connectorwire.SyncIncremental {
+			continue
+		}
 		// Credential rejection applies to the entire binding, even if the
 		// incremental reader was the first to discover it.
-		if h.Stage == connectorwire.SyncIncremental && h.State != connectorwire.SyncReconnect {
+		if !incremental && h.State != connectorwire.SyncReconnect {
 			out[i] = h.Disabled()
 			out[i].LastP1At = h.LastP1At
+		} else {
+			out[i] = h.WithElapsed(at, imEvery)
 		}
 	}
 	return out
@@ -279,7 +284,7 @@ func (c syncConnector) QueueSourceSyncNotices(ctx context.Context, at time.Time,
 			if binding.pending() || !binding.Enabled {
 				continue
 			}
-			incidents := st.bindingIncidents(*binding)
+			incidents := st.bindingIncidents(*binding, at)
 			notices := connectorwire.SyncNotices(incidents, at, true)
 			if len(notices) == 0 {
 				continue

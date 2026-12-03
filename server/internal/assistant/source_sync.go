@@ -32,7 +32,7 @@ func (s *Service) sourceSyncFacts(ctx context.Context, now time.Time, lang i18n.
 	}
 	var lines []string
 	for _, incident := range incidents {
-		if !incident.Health.AlertableAt(now) || brief && !incident.Health.ReconnectOrOlderThan(now, time.Hour) {
+		if !incident.Health.AlertableAt(now) || brief && incident.Health.State != connectorwire.SyncReconnect && !incident.SustainedFor(now, time.Hour) {
 			continue
 		}
 		lines = append(lines, sourceSyncCopy(lang, incident))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -54,10 +55,18 @@ func (m *memOutbox) OutboxAdd(_ context.Context, it db.OutboxItem, keep int, sta
 
 func (m *memOutbox) OutboxCount(context.Context) (int, error) { return m.len(), nil }
 
-func (m *memOutbox) OutboxItems(_ context.Context, limit int) ([]db.OutboxItem, error) {
+func (m *memOutbox) OutboxItems(ctx context.Context, limit int) ([]db.OutboxItem, error) {
+	return m.OutboxItemsAfter(ctx, 0, limit)
+}
+
+func (m *memOutbox) OutboxItemsAfter(_ context.Context, after int64, limit int) ([]db.OutboxItem, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.items[:min(limit, len(m.items))]), nil
+	start := 0
+	for start < len(m.items) && m.items[start].Seq <= after {
+		start++
+	}
+	return slices.Clone(m.items[start:min(start+limit, len(m.items))]), nil
 }
 
 func (m *memOutbox) OutboxDone(_ context.Context, ids []string) error {
@@ -463,12 +472,23 @@ func TestSourceSyncReadFailureDoesNotHoldOrdinaryPushes(t *testing.T) {
 	out := &memOutbox{}
 	ctx := t.Context()
 	now := time.Now()
-	for _, row := range []struct {
+	rows := []struct {
 		id string
 		at time.Time
 	}{
-		{"source_sync_old", now.Add(-25 * time.Hour)}, {"source_sync_wait", now}, {"ordinary-push", now},
-	} {
+		{"source_sync_old", now.Add(-25 * time.Hour)}, {"source_sync_wait", now},
+	}
+	for i := 1; i < outboxBatch; i++ {
+		rows = append(rows, struct {
+			id string
+			at time.Time
+		}{fmt.Sprintf("source_sync_wait_%d", i), now})
+	}
+	rows = append(rows, struct {
+		id string
+		at time.Time
+	}{"ordinary-push", now})
+	for _, row := range rows {
 		body, err := json.Marshal(push(row.id).Notification)
 		if err != nil {
 			t.Fatal(err)

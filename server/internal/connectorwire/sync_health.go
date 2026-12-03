@@ -119,6 +119,18 @@ func SustainedSyncFailure(failures int, first, latest time.Time, interval time.D
 	return failures >= 3 && !first.IsZero() && latest.Sub(first) >= max(10*time.Minute, 2*interval)
 }
 
+// WithElapsed projects the polling grace against the read time. Three
+// persisted failures can become sustained while the next poll is pending.
+func (h SyncHealth) WithElapsed(at time.Time, interval time.Duration) SyncHealth {
+	if interval > 0 && h.State == SyncPartial && !h.Sustained {
+		if h.LastAttemptAt.After(at) {
+			at = h.LastAttemptAt // do not lose grace already elapsed in a stored observation
+		}
+		h.Sustained = SustainedSyncFailure(h.Failures, h.FailureSince, at, interval)
+	}
+	return h
+}
+
 // ActiveFailure reports whether the source last observed an outage.
 func (h SyncHealth) ActiveFailure() bool { return h.State == SyncPartial || h.State == SyncReconnect }
 
@@ -130,11 +142,6 @@ func (h SyncHealth) Alertable() bool {
 // AlertableAt excludes a scheduled outage before its first expected read.
 func (h SyncHealth) AlertableAt(now time.Time) bool {
 	return h.Alertable() && (h.FailureSince.IsZero() || !now.Before(h.FailureSince))
-}
-
-// ReconnectOrOlderThan applies an elapsed-time threshold to an alertable failure.
-func (h SyncHealth) ReconnectOrOlderThan(now time.Time, elapsed time.Duration) bool {
-	return h.AlertableAt(now) && (h.State == SyncReconnect || !h.FailureSince.IsZero() && now.Sub(h.FailureSince) >= elapsed)
 }
 
 // Disabled hides active failure facts for a paused stage without changing its stored history.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1075,6 +1076,7 @@ func TestSourceSyncSubscriptionReconnectAndRecovery(t *testing.T) {
 	e := newEnv(t)
 	sub := e.turnOn(e.create(itemsRecipe()))
 	e.conns.setStatus("example", connector.StateNotSignedIn)
+	e.conns.infos["example"].LoginRefused = true
 	e.svc.RunDue(e.ctx)
 	e.svc = e.service()
 	got := e.get(sub.ID)
@@ -1088,6 +1090,28 @@ func TestSourceSyncSubscriptionReconnectAndRecovery(t *testing.T) {
 	got = e.get(sub.ID)
 	if health := got.SyncHealth(); got.State != StateOK || health == nil || health.State != "healthy" || health.Sustained || !health.FailureSince.IsZero() {
 		t.Fatalf("complete pull did not recover: %+v, %+v", got, health)
+	}
+}
+
+func TestSourceSyncSubscriptionUnconfirmedSignOutDoesNotPage(t *testing.T) {
+	e := newEnv(t)
+	sub := e.turnOn(e.create(itemsRecipe()))
+	e.conns.setStatus("example", connector.StateNotSignedIn)
+	e.svc.RunDue(e.ctx)
+	if h := e.get(sub.ID).SyncHealthAt(e.clock.Now()); h == nil || h.State == connectorwire.SyncReconnect || h.Alertable() {
+		t.Fatalf("ambiguous connector status must observe polling grace: %+v", h)
+	}
+}
+
+func TestSourceSyncSubscriptionLegacySignOutIsNotConfirmed(t *testing.T) {
+	stored := []byte(`{"to_inbox":true,"keep":{"run_state":"not_connected","sync_reconnect_since":"2026-11-10T08:00:00Z","last_sync_p0_at":"2026-11-10T08:00:00Z"}}`)
+	sub, err := decode(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	if h := sub.SyncHealthAt(at); h != nil && h.State == connectorwire.SyncReconnect || sub.lastSyncP0At.IsZero() {
+		t.Fatalf("old signed-out display state is ambiguous, but its cooldown must survive: %+v", sub.SyncHealthAt(at))
 	}
 }
 

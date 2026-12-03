@@ -75,17 +75,23 @@ func SyncNotices(incidents []SyncIncident, now time.Time, reserve bool) []SyncNo
 			if level == SyncNoticeUrgent {
 				last = p0
 			}
+			already := !last.IsZero() && (first.IsZero() || !last.Before(first))
 			var candidate *SyncIncident
 			for _, i := range indexes {
 				incident := &incidents[i]
-				if incident.noticeDue(now, level) && (candidate == nil || incident.Health.State == SyncReconnect) {
+				eligible := incident.noticeDue(now, level)
+				if level == SyncNoticeImportant && !reserve && already {
+					// This P1 qualified before it was queued. Keep it if some
+					// stage still belongs to the same uninterrupted outage.
+					eligible = incident.Health.ActiveFailure() && !incident.Health.FailureSince.After(now)
+				}
+				if eligible && (candidate == nil || incident.Health.State == SyncReconnect) {
 					candidate = incident
 				}
 			}
 			if candidate == nil {
 				continue
 			}
-			already := !last.IsZero() && (first.IsZero() || !last.Before(first))
 			if reserve && !already && now.Sub(last) >= syncNoticeCooldown {
 				for _, j := range indexes {
 					if level == SyncNoticeImportant {
@@ -112,26 +118,38 @@ func (i SyncIncident) noticeDue(now time.Time, level SyncNoticeLevel) bool {
 		return false
 	}
 	if level == SyncNoticeImportant {
-		return !h.FailureSince.IsZero() && now.Sub(h.FailureSince) >= time.Hour
+		return i.SustainedFor(now, time.Hour)
 	}
 	return i.BlocksInbox && (h.State == SyncReconnect || !i.InboxSince.IsZero() && now.Sub(i.InboxSince) >= 24*time.Hour)
+}
+
+// SustainedFor takes the age of the source outage while a current stage is alertable.
+func (i SyncIncident) SustainedFor(now time.Time, duration time.Duration) bool {
+	start := i.activeSince()
+	return i.Health.AlertableAt(now) && !start.IsZero() && now.Sub(start) >= duration
 }
 
 // SyncOutageStart carries an outage's start across changes of stage as long as
 // there was no complete recovery. The source owner calls it on each committed
 // transition, under the same write lock as the observations.
-func SyncOutageStart(before, after []SyncIncident) time.Time {
-	var now time.Time
+func SyncOutageStart(before, after []SyncIncident, at time.Time) time.Time {
+	var current, scheduled time.Time
 	for _, incident := range after {
-		now = earlierSyncTime(now, incident.activeSince())
+		if incident.Health.FailureSince.After(at) {
+			scheduled = earlierSyncTime(scheduled, incident.Health.FailureSince)
+		} else {
+			current = earlierSyncTime(current, incident.activeSince())
+		}
 	}
-	if now.IsZero() {
-		return now
+	if current.IsZero() {
+		return scheduled
 	}
 	for _, incident := range before {
-		now = earlierSyncTime(now, incident.activeSince())
+		if !incident.Health.FailureSince.After(at) {
+			current = earlierSyncTime(current, incident.activeSince())
+		}
 	}
-	return now
+	return current
 }
 
 func (i SyncIncident) activeSince() time.Time {

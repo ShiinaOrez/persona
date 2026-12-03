@@ -89,7 +89,12 @@ func (d *DB) OutboxDropSourcePushes(ctx context.Context, prefix string, knownAt 
 
 // OutboxItems are the oldest limit items kept, in order.
 func (d *DB) OutboxItems(ctx context.Context, limit int) ([]OutboxItem, error) {
-	rows, err := d.pool.Query(ctx, `SELECT seq, id, kind, body, created_at FROM manager_outbox ORDER BY seq LIMIT $1`, limit)
+	return d.OutboxItemsAfter(ctx, 0, limit)
+}
+
+// OutboxItemsAfter reads the next page without revisiting deferred rows.
+func (d *DB) OutboxItemsAfter(ctx context.Context, after int64, limit int) ([]OutboxItem, error) {
+	rows, err := d.pool.Query(ctx, `SELECT seq, id, kind, body, created_at FROM manager_outbox WHERE seq > $1 ORDER BY seq LIMIT $2`, after, limit)
 	if err != nil {
 		return nil, err
 	}

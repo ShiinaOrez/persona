@@ -476,15 +476,16 @@ func (s *Service) changeAnd(ctx context.Context, fn func(st *syncState) error, a
 	if err := fn(&st); err != nil {
 		return before, err
 	}
+	at := s.clock()
 	for i := range st.bindings {
 		binding := &st.bindings[i]
 		old := before.binding(binding.Key)
 		var prior []connectorwire.SyncIncident
 		if old != nil {
-			prior = before.bindingIncidents(*old)
+			prior = before.bindingIncidents(*old, at)
 		}
 		binding.OutageSince = time.Time{}
-		binding.OutageSince = connectorwire.SyncOutageStart(prior, st.bindingIncidents(*binding))
+		binding.OutageSince = connectorwire.SyncOutageStart(prior, st.bindingIncidents(*binding, at), at)
 	}
 	if !s.host.HasSettings() {
 		s.last, s.haveLast = st.clone(), true
