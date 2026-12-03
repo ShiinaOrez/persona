@@ -7364,7 +7364,10 @@ type AssistantEntriesParams struct {
 	Status string                     `json:"status,omitempty"`
 	Scope  *AssistantEntryScopeFilter `json:"scope,omitempty"`
 	Tag    string                     `json:"tag,omitempty"`
-	Type   string                     `json:"type,omitempty"`
+	// Optional project name for extension memory recall filtering and boosting in decisions_query; ignored by
+	// ledger-only listing.
+	Project string `json:"project,omitempty"`
+	Type    string `json:"type,omitempty"`
 }
 
 type AssistantEntriesResult struct {

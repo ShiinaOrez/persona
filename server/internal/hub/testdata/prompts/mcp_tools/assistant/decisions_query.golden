@@ -1,6 +1,6 @@
 {
   "name": "decisions_query",
-  "description": "memory[] full scan: tag ranks all-term matches first, backfilling partial/rank hits. by/trust/non-active: memory_omitted=ledger_filters; retry tag alone. scope=ledger-only",
+  "description": "memory[] scan: tag ranks hits; project excludes other projects and boosts matches (globals stay). by/trust/non-active omit memory; scope=ledger",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -20,6 +20,9 @@
         "type": "string"
       },
       "tag": {
+        "type": "string"
+      },
+      "project": {
         "type": "string"
       },
       "scope": {

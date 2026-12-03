@@ -7969,6 +7969,11 @@ export interface AssistantEntriesParams {
   status?: string;
   scope?: AssistantEntryScopeFilter;
   tag?: string;
+  /**
+   * Optional project name for extension memory recall filtering and boosting in decisions_query; ignored by
+   * ledger-only listing.
+   */
+  project?: string;
   type?: string;
 }
 

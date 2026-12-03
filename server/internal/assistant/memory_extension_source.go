@@ -42,6 +42,10 @@ const (
 	// first; memoryInboxMax the most the Inbox's helper is given, as much as an extension's Inbox context was.
 	memoryRecallMax = 3072
 	memoryInboxMax  = 1 << 10
+	// memoryProjectScopePrefix marks project-scoped tags ("scope:project:<project>") on extension memory entries.
+	memoryProjectScopePrefix = "scope:project:"
+	// memoryProjectRecallBoost is added to the recall score of entries matching the active project scope.
+	memoryProjectRecallBoost = 200
 )
 
 // memoryExtensionCache is the memoryExtensionSource of the extensions' manager: the merged batch of every memory
@@ -362,11 +366,46 @@ type recalledMemory struct {
 	Text string `json:"text"`
 }
 
+// normalizeRecallProject canonicalizes a project identifier for case- and whitespace-insensitive matching.
+func normalizeRecallProject(project string) string {
+	return strings.ToLower(strings.TrimSpace(project))
+}
+
+// resolveRecallProject determines the effective project filter for a recall call. Today it uses the
+// caller-supplied explicit project; future space-to-project bindings can supply a fallback here without
+// coupling tool dispatch or recall scoring to the project's source.
+func (s *Service) resolveRecallProject(_ context.Context, _ string, explicitProject string) string {
+	return normalizeRecallProject(explicitProject)
+}
+
+// projectScopeMatch inspects an entry's tags for "scope:project:<X>" markers (case-insensitive, ignoring
+// empty <X>) and reports whether the entry carries any project scope tag and whether one of them matches
+// normProject (already normalized via normalizeRecallProject).
+func projectScopeMatch(tags []string, normProject string) (hasProjectScope, matchesProject bool) {
+	for _, raw := range tags {
+		trimmed := strings.TrimSpace(raw)
+		if len(trimmed) <= len(memoryProjectScopePrefix) || !strings.EqualFold(trimmed[:len(memoryProjectScopePrefix)], memoryProjectScopePrefix) {
+			continue
+		}
+		scoped := normalizeRecallProject(trimmed[len(memoryProjectScopePrefix):])
+		if scoped == "" {
+			continue
+		}
+		hasProjectScope = true
+		if normProject != "" && scoped == normProject {
+			matchesProject = true
+		}
+	}
+	return hasProjectScope, matchesProject
+}
+
 // recallExtensionMemory is the memory extension's entries a recall in conversation session returns (scene 2): its own
 // track's, general ones from elsewhere and sensitive ones from elsewhere only when the conversation carries their
 // categories; with tag, full-term matches come first and remaining budget is backfilled by multi-term hit count and
-// subject/rank relevance; at most memoryRecallMax bytes.
-func (s *Service) recallExtensionMemory(ctx context.Context, session, tag string) []recalledMemory {
+// subject/rank relevance; when project is non-empty, entries tagged with another scope:project:<other> are excluded
+// and entries tagged with matching scope:project:<project> receive +200 score while global entries stay unchanged;
+// at most memoryRecallMax bytes.
+func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, project string) []recalledMemory {
 	b := s.extensionMemoryBatch(ctx)
 	if len(b.Entries) == 0 {
 		return nil
@@ -377,7 +416,8 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag string
 		return nil
 	}
 	terms := uniqueQueryTerms(tag)
-	if len(terms) == 0 {
+	normProject := normalizeRecallProject(project)
+	if len(terms) == 0 && normProject == "" {
 		var out []recalledMemory
 		for _, e := range mostImportantWithin(a.Entries, memoryRecallMax) {
 			out = append(out, recalledMemory{ID: e.ID, Text: e.Text})
@@ -399,6 +439,28 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag string
 	var candidates []scored
 	for idx, e := range a.Entries {
 		orig := byID[e.ID]
+		matchesProject := false
+		if normProject != "" {
+			hasProjectScope, matchedProj := projectScopeMatch(orig.Tags, normProject)
+			if hasProjectScope && !matchedProj {
+				continue
+			}
+			matchesProject = matchedProj
+		}
+		projectBoost := 0
+		if matchesProject {
+			projectBoost = memoryProjectRecallBoost
+		}
+		if len(terms) == 0 {
+			candidates = append(candidates, scored{
+				entry:     e,
+				fullMatch: true,
+				score:     orig.Rank + projectBoost,
+				rank:      orig.Rank,
+				order:     idx,
+			})
+			continue
+		}
 		matched, subjectHits, exactSubjectHits := scoreRecallEntry(orig, terms)
 		if matched == 0 {
 			continue
@@ -407,7 +469,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag string
 			entry:        e,
 			fullMatch:    matched == len(terms),
 			matchedTerms: matched,
-			score:        exactSubjectHits*40 + subjectHits*15 + matched*10 + orig.Rank,
+			score:        exactSubjectHits*40 + subjectHits*15 + matched*10 + orig.Rank + projectBoost,
 			rank:         orig.Rank,
 			order:        idx,
 		})
