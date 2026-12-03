@@ -180,7 +180,7 @@ Record a supervision verdict. accepted closes after the delivery gate; user_chec
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["person_reply", "merge_review", "external_event", "date"],
+          "enum": ["person_reply", "merge_review", "external_event", "date", "watch"],
           "description": "wait kind"
         },
         "target": {"type": "string", "maxLength": 200, "description": "wait target"},
@@ -192,6 +192,20 @@ Record a supervision verdict. accepted closes after the delivery gate; user_chec
           "type": "string",
           "enum": ["merged", "terminal", "terminal_or_review"],
           "description": "PR wake"
+        },
+        "watch": {
+          "type": "object",
+          "required": ["machine", "command", "trigger"],
+          "properties": {
+            "machine": {"type": "string"},
+            "command": {"type": "string", "maxLength": 4096},
+            "interval_s": {"type": "integer", "minimum": 60, "default": 300},
+            "timeout_s": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
+            "trigger": {"type": "string", "enum": ["exit_code", "changed", "match"]},
+            "exit_code": {"type": "integer", "enum": [0, 1]},
+            "match": {"type": "string", "maxLength": 2048}
+          },
+          "description": "watch only: changed starts with baseline; match is literal; hit requests review"
         },
         "deploy_contains": {
           "type": "object",

@@ -1183,6 +1183,7 @@ func hubClosedTask(t *Todo) bool {
 var errTodosUnavailable = errors.New("todos service unavailable")
 
 func (s *Service) todoRoutes() {
+	s.parkWatchRoutes()
 	s.criterionReviewRoutes()
 	s.todoCategoryRoutes()
 	s.todoImageRoutes()

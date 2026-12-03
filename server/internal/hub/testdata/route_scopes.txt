@@ -612,6 +612,7 @@ todos.write          PATCH /api/v1/todos/{id}
 -                    POST /api/v1/admin/login
 -                    POST /api/v1/admin/logout
 -                    POST /api/v1/admin/machines
+-                    POST /api/v1/admin/machines/ssh/test
 -                    POST /api/v1/admin/machines/{id}/connector
 -                    POST /api/v1/admin/machines/{id}/link-pair
 -                    POST /api/v1/admin/machines/{id}/reconnect
@@ -811,6 +812,8 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/launchers/{name}/refresh-key
 -                    POST /api/v1/launchers/{name}/restore
 -                    POST /api/v1/looks/uploads
+-                    POST /api/v1/machines/ssh
+-                    POST /api/v1/machines/ssh/test
 -                    POST /api/v1/machines/{id}/confirm
 -                    POST /api/v1/machines/{id}/reject
 -                    POST /api/v1/machines/{mid}/browser/cookies

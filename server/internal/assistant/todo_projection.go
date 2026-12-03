@@ -814,7 +814,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 		f.Supervision = &projection.Supervision{State: v.State, Supervisor: v.Supervisor, PendingSince: v.PendingSince,
 			FollowedUpAt: v.FollowedUpAt, UpdatedAt: v.UpdatedAt}
 		if p := v.Parked; p != nil {
-			parked := &projection.Parked{Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn}
+			parked := &projection.Parked{WatchStopped: p.WatchStopped, Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn}
 			if p.Evidence != nil {
 				ev := &projection.ParkEvidence{
 					Kind:          p.Evidence.Kind,
@@ -822,6 +822,19 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 					URL:           p.Evidence.URL,
 					Wake:          p.Evidence.Wake,
 					InteractionID: p.Evidence.InteractionID,
+				}
+
+				if watch := p.Evidence.Watch; watch != nil {
+					projected := &assistantwire.TodoWaitWatch{Machine: watch.Machine, Command: watch.Command,
+						IntervalS: watch.Interval, TimeoutS: watch.Timeout, Trigger: assistantwire.TodoWaitWatchTrigger(watch.Trigger),
+						ExitCode: watch.ExitCode, Match: watch.Match, Risk: assistantwire.TodoWaitWatchRisk(watch.Risk)}
+					if o := p.WatchObservation; o != nil {
+						parked.WatchObservation = &assistantwire.TodoWaitWatchObservation{CheckedAt: o.CheckedAt.UTC(),
+							Failure: o.Failure, Failures: o.Failures, Hit: o.Hit,
+							Result: &assistantwire.TodoWaitWatchResult{ExitCode: o.Result.ExitCode,
+								OutputHash: o.Result.OutputHash, Summary: o.Result.Summary, Matched: o.Result.Matched}}
+					}
+					ev.Watch = projected
 				}
 				if c := p.Evidence.Contact; c != nil {
 					ev.Contact = &assistantwire.TodoWaitContact{

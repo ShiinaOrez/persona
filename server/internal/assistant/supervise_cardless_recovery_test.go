@@ -137,8 +137,16 @@ func drainMainRelays(t *testing.T, s *Service) {
 	waitFor(t, "the main conversation's relay queue to go out", func() bool {
 		b := &s.relays
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		return len(b.st.Queue["conv1"]) == 0 && !b.draining["conv1"]
+		queued := len(b.st.Queue["conv1"])
+		draining := b.draining["conv1"]
+		b.mu.Unlock()
+		if queued == 0 && !draining {
+			return true
+		}
+		if queued > 0 && !draining {
+			s.drainRelays("server", []proto.Session{c})
+		}
+		return false
 	})
 }
 

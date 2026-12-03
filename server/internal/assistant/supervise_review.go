@@ -423,6 +423,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	var target parkTarget
 	if verdict == reviewParked {
+		if park.Evidence != nil && park.Evidence.Watch != nil {
+			if err := s.approveParkWatch(ctx, self, park.Evidence.Watch); err != nil {
+				return "", err
+			}
+		}
 		if err := s.verifyParkInteraction(t, park.Evidence); err != nil {
 			return "", err
 		}
@@ -474,6 +479,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var criteriaErr error
 	unauthorized := false
 	var v Supervision
+	var ledgerChanged bool
 	var closing *taskReviewClose
 	if closesTask {
 		reason := cmp.Or(clip(oneLine(note), 80), "验收通过")
@@ -557,7 +563,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				return findingErr == nil
 			}
 		}
-		v, _, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
+		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 			if !s.canReviewLedger(ctx, self, t, v) {
 				unauthorized = true
 				return false
@@ -981,6 +987,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return fmt.Sprintf("Task %s waits for the user. Ask them (ask_user, or in your answer, pushed with notify_user if they are away); "+
 			"review it again once they decide (that also ends the decision the briefing lists for it).%s", t.ID, pushed) + waitBacklogHint, nil
 	case reviewParked:
+		if !ledgerChanged {
+			return "", errors.New("task changed before parking was recorded; review it again")
+		}
+		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+			s.logf("task %s: watch parked at %s until %s", t.ID, p.At.Format(time.RFC3339Nano), p.Until.Format(time.RFC3339Nano))
+			s.startParkWatchSweep(context.WithoutCancel(ctx), time.Now().UTC())
+		}
 		ans := parkedAnswerForPolicy(t.ID, park, s.location(ctx), modelLed)
 		if modelLed && park.Count > maxReparks {
 			left := max(0, 1+reparkLimitForPolicy(true)-park.Count)

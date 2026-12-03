@@ -615,7 +615,7 @@ func TestTaskRepositoryOwnershipContinuesAfterCandidateFailure(t *testing.T) {
 				inputs = append(inputs, repository.LinkInput{URL: u})
 			}
 			a := todo.Agents[0]
-			owned, err := s.ownedTaskRepositoryLinkInputs(t.Context(), todo, a.MachineID, a.SessionID, inputs, "", time.Time{})
+			owned, err := s.ownedTaskRepositoryLinkInputs(t.Context(), todo, a.MachineID, a.SessionID, inputs, "", "", time.Time{})
 			if !slices.Equal(called, urls) {
 				t.Fatalf("did not inspect every candidate: called=%v want=%v err=%v", called, urls, err)
 			}
@@ -634,5 +634,72 @@ func TestTaskRepositoryOwnershipContinuesAfterCandidateFailure(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExplicitDeliveryURLReportWithoutGitCwd(t *testing.T) {
+	for _, tc := range []struct {
+		name, author, address, head string
+		verified, want              bool
+	}{
+		{"fork URL", "contributor", artifactPR, "abc", true, true},
+		{"different author", "other", artifactPR, "abc", true, false},
+		{"different review", "contributor", "https://github.com/example/project/pull/999", "abc", true, false},
+		{"incomplete head", "contributor", artifactPR, "", true, false},
+		{"old node lacks URL proof", "contributor", artifactPR, "abc", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := repositorystore.New(todoTestDB(t))
+			s, f := newQuietServiceOn(t, st)
+			todo := artifactTask(t, s, f)
+			f.answerNode("git.pr", func(_ string, args json.RawMessage) (any, error) {
+				var in struct {
+					URL     string `json:"pr_url"`
+					URLOnly bool   `json:"url_only"`
+				}
+				if err := json.Unmarshal(args, &in); err != nil {
+					return nil, err
+				}
+				if !in.URLOnly || in.URL != artifactPR {
+					return nil, errors.New("git symbolic-ref: not a git repository")
+				}
+				return map[string]any{"url_verified": tc.verified, "viewer": "contributor", "pr": map[string]string{"url": tc.address, "author": tc.author, "head": "fork/topic", "head_oid": tc.head}}, nil
+			})
+			a := todo.Agents[0]
+			raw, _ := json.Marshal(map[string]any{"kind": "progress", "text": "Fork delivery from child checkout", "delivery_pr": artifactPR})
+			receipt, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, time.Now())
+			if tc.want {
+				if err != nil || !strings.Contains(receipt, `"delivery_pr":"`+artifactPR+`"`) {
+					t.Fatalf("explicit URL report rejected: receipt=%q err=%v", receipt, err)
+				}
+			} else if err == nil {
+				t.Fatalf("unverified URL accepted: %q", receipt)
+			}
+			_, saved := savedArtifactURLs(t, st, todo.ID)
+			if slices.Contains(saved, artifactPR) != tc.want {
+				t.Fatalf("unexpected delivery links: %v", saved)
+			}
+		})
+	}
+}
+
+func TestAutomaticDeliveryDiscoveryRejectsURLOnlyProof(t *testing.T) {
+	st := repositorystore.New(todoTestDB(t))
+	s, f := newQuietServiceOn(t, st)
+	todo := artifactTask(t, s, f)
+	f.answerNode("git.pr", func(_ string, args json.RawMessage) (any, error) {
+		var in struct {
+			URLOnly bool `json:"url_only"`
+		}
+		_ = json.Unmarshal(args, &in)
+		if in.URLOnly {
+			t.Error("automatic report discovery requested explicit URL ownership")
+		}
+		return map[string]any{"url_verified": true, "viewer": "contributor", "pr": map[string]string{"url": artifactPR, "author": "contributor", "head": "another/task", "head_oid": "abc"}}, nil
+	})
+	a := todo.Agents[0]
+	owned, err := s.ownedTaskRepositoryLinkInputs(t.Context(), todo, a.MachineID, a.SessionID, []repository.LinkInput{{URL: artifactPR}}, "", "", time.Time{})
+	if err != nil || len(owned) != 0 {
+		t.Fatalf("automatic mention claimed another PR: %v %v", owned, err)
 	}
 }

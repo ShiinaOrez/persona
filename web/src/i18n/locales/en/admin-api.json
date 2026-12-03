@@ -17,7 +17,7 @@
   "err_invalid_name": "Names are up to 40 characters on one line",
   "err_invalid_proxy": "Write the proxy as socks5://host:port",
   "err_invalid_kind": "This hub version doesn't support this connection type. Update the hub first.",
-  "err_ssh_unsupported": "SSH computers can't be added anymore. Install the node service on that computer and choose \"Computer connects\" or \"Hub connects\".",
+  "err_ssh_unsupported": "Tailcat computers cannot be added here. Choose “Computer connects” or “Hub connects” to use Persona Link.",
   "err_not_service": "This computer isn't connected with \"Hub connects\"",
   "err_exists": "A computer with this ID already exists",
   "err_not_active": "Restart the hub before working with this computer",

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"os"
 	"os/exec"
 	"strings"
@@ -16,19 +19,32 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+var watchCheckSlots = make(chan struct{}, proto.WatchCheckConcurrency)
+
 func init() {
+	nodeRPC(proto.MethodWatchCheck, func(_ *Node, ctx context.Context, raw json.RawMessage) (proto.RoutineCheckResult, error) {
+		return watchCheck(ctx, raw)
+	})
 	nodeRPC(proto.MethodRoutineCheck, func(_ *Node, ctx context.Context, raw json.RawMessage) (proto.RoutineCheckResult, error) {
 		return routineCheck(ctx, raw)
 	})
 }
 
 func routineCheck(ctx context.Context, raw json.RawMessage) (proto.RoutineCheckResult, error) {
+	return executeRoutineCheck(ctx, raw, false)
+}
+
+func executeRoutineCheck(ctx context.Context, raw json.RawMessage, watch bool) (proto.RoutineCheckResult, error) {
 	var p proto.RoutineCheckParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return proto.RoutineCheckResult{}, err
 	}
+	maxTimeout := proto.RoutineCheckMaxTimeout
+	if watch {
+		maxTimeout = proto.WatchCheckMaxTimeout
+	}
 	if strings.TrimSpace(p.Command) == "" || len(p.Command) > proto.RoutineCheckMaxCommand ||
-		p.Timeout < 1 || p.Timeout > proto.RoutineCheckMaxTimeout {
+		p.Timeout < 1 || p.Timeout > maxTimeout || len(p.Match) > 2048 {
 		return proto.RoutineCheckResult{}, errors.New("invalid routine check command or timeout")
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.Timeout)*time.Second)
@@ -42,15 +58,19 @@ func routineCheck(ctx context.Context, raw json.RawMessage) (proto.RoutineCheckR
 	cmd.Dir, _ = os.UserHomeDir()
 	killGroupOnCancel(cmd)
 	output := routineCheckOutput{marker: []byte(marker)}
+	if watch {
+		output.digest = sha256.New()
+		output.match = []byte(p.Match)
+	}
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
 		return proto.RoutineCheckResult{}, err
 	}
 	// exec stops watching the deadline once the shell exits, even if a child still holds the output open.
 	waited := make(chan struct{})
-	var watch sync.WaitGroup
+	var cleanup sync.WaitGroup
 	stop := sync.OnceFunc(func() { _ = osproc.StopGroup(cmd.Process.Pid, true) })
-	watch.Go(func() {
+	cleanup.Go(func() {
 		select {
 		case <-ctx.Done():
 			stop()
@@ -59,19 +79,31 @@ func routineCheck(ctx context.Context, raw json.RawMessage) (proto.RoutineCheckR
 	})
 	err := cmd.Wait() // killGroupOnCancel also sets a bounded WaitDelay.
 	close(waited)
-	watch.Wait()
+	cleanup.Wait()
 	stop() // A child may have closed its output and kept running.
 	if ctx.Err() != nil {
 		return proto.RoutineCheckResult{}, ctx.Err()
+	}
+	if watch && errors.Is(err, exec.ErrWaitDelay) {
+		return proto.RoutineCheckResult{}, err
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) && !errors.As(err, &exit) {
 		return proto.RoutineCheckResult{}, err
 	}
-	return proto.RoutineCheckResult{
+	result := proto.RoutineCheckResult{
 		ExitCode: cmd.ProcessState.ExitCode(),
 		Reason:   strings.TrimSpace(strings.ToValidUTF8(string(output.reason()), "")),
-	}, nil
+	}
+	if watch {
+		if !output.started {
+			return proto.RoutineCheckResult{}, errors.New("watch shell exited before command started")
+		}
+		result.Matched = output.matched
+		result.OutputHash = hex.EncodeToString(output.digest.Sum(nil))
+		result.Summary = strings.ToValidUTF8(string(output.summary), "")
+	}
+	return result, nil
 }
 
 // Both streams share one pipe, so the shell's marker precedes all command output, including stderr.
@@ -80,17 +112,23 @@ type routineCheckOutput struct {
 	marker, pending  []byte
 	startup, command routineCheckLine
 	started          bool
+	digest           hash.Hash
+	summary          []byte
+	match, tail      []byte
+	matched          bool
 }
 
 func (w *routineCheckOutput) Write(p []byte) (int, error) {
 	n := len(p)
 	if w.started {
+		w.observe(p)
 		return w.command.Write(p)
 	}
 	_, _ = w.startup.Write(p)
 	data := append(w.pending, p...)
 	if i := bytes.Index(data, w.marker); i >= 0 {
 		w.started = true
+		w.observe(data[i+len(w.marker):])
 		_, _ = w.command.Write(data[i+len(w.marker):])
 		w.pending = nil
 	} else {
@@ -124,4 +162,31 @@ func (w *routineCheckLine) Write(p []byte) (int, error) {
 	w.line = append(w.line, p[:min(room, len(p))]...)
 	w.done = w.done || len(w.line) == 512
 	return n, nil
+}
+
+// observe hashes every command byte while retaining a bounded, untrusted excerpt.
+func (w *routineCheckOutput) observe(p []byte) {
+	if w.digest == nil {
+		return
+	}
+	_, _ = w.digest.Write(p)
+	if len(w.match) > 0 && !w.matched {
+		data := append(w.tail, p...)
+		w.matched = bytes.Contains(data, w.match)
+		start := max(0, len(data)-len(w.match)+1)
+		w.tail = append(w.tail[:0], data[start:]...)
+	}
+	room := proto.WatchCheckSummaryBytes - len(w.summary)
+	w.summary = append(w.summary, p[:min(room, len(p))]...)
+}
+
+// watchCheck refuses excess work instead of leaving an unbounded node queue.
+func watchCheck(ctx context.Context, raw json.RawMessage) (proto.RoutineCheckResult, error) {
+	select {
+	case watchCheckSlots <- struct{}{}:
+		defer func() { <-watchCheckSlots }()
+	default:
+		return proto.RoutineCheckResult{}, errors.New("watch check concurrency limit reached")
+	}
+	return executeRoutineCheck(ctx, raw, true)
 }

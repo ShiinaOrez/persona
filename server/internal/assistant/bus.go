@@ -176,6 +176,7 @@ func NewBusHub(o BusOptions) *BusHub {
 			assistantwire.MethodApp:          true,
 			assistantwire.MethodDeviceRetire: true,
 			devicewire.MethodLinkSwitchBegin: true,
+			devicewire.MethodSSHProbe:        true,
 		},
 		Hub: o.Hub, Token: o.Token, HTTPClient: o.HTTPClient, Logf: o.Logf, Backoff: o.Backoff,
 		StopWhenRevoked: o.StopWhenRevoked, StopWhenRejected: o.StopWhenRejected,
@@ -193,7 +194,7 @@ func NewBusHub(o BusOptions) *BusHub {
 				assistantwire.CapabilityMCPWait, assistantwire.CapabilitySessionsSideFold, assistantwire.CapabilitySessionsSpaceOrder, assistantwire.CapabilityCountsView, assistantwire.CapabilityRemoteImages, assistantwire.CapabilityTodoView,
 				assistantwire.CapabilityTodoRevision, assistantwire.CapabilityTodoPlaces, assistantwire.CapabilityTodoAsks, assistantwire.CapabilityCriterionReview, assistantwire.CapabilityTodoTimeline, assistantwire.CapabilityTodoImages, devicewire.SharingCapability, devicewire.DevelopmentPackagesCapability, devicewire.PublishedPackagesCapability,
 				assistantwire.CapabilityExtensionInfoAccessScoped, assistantwire.CapabilityConversationTopics, assistantwire.CapabilityTaskContracts,
-				assistantwire.CapabilityTaskReadRoutes, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityManagerRestart}
+				assistantwire.CapabilityTaskReadRoutes, assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityManagerRestart, devicewire.SSHProbeCapability}
 			if reviewEnabled {
 				capabilities = append(capabilities, assistantwire.CapabilityProjectReview)
 			}

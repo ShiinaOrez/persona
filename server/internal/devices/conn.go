@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -472,7 +473,13 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		m.d.logf("[%s] node %s speaks node protocol %d (min manager %d, missing %v): this manager speaks %d (min node %d), %s: update it",
 			m.cfg.ID, info.Version, info.Protocol, info.ProtocolMin, compat.Missing, nodeproto.Version, nodeproto.MinVersion, compat.Incompatible)
 	} else if v := m.d.nodeTarget(info); buildDiffers(v, info.Version) {
-		m.d.logf("[%s] node %s is not build %s (node protocol %d): an update is offered", m.cfg.ID, info.Version, v, info.Protocol)
+		// The hub's own resident is not redeployed over RPC. On Linux and macOS the
+		// slot asks again for an idle restart while that executable is still the previous one.
+		if m.cfg.Kind == "local" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+			m.d.logf("[%s] node %s is not build %s (node protocol %d): the resident node has not switched; the hub retries the idle restart while this executable is still running", m.cfg.ID, info.Version, v, info.Protocol)
+		} else {
+			m.d.logf("[%s] node %s is not build %s (node protocol %d): an update is offered", m.cfg.ID, info.Version, v, info.Protocol)
+		}
 	}
 	// The hub has it connected before it is asked to hand the node what is the hub's (devices.connected).
 	m.d.reportNow()

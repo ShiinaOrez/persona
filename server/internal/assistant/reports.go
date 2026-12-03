@@ -249,7 +249,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 	var accepted []acceptedReportLink
 	if len(ownedCandidates) != 0 {
 		var err error
-		accepted, err = s.importOwnedTaskRepositoryLinks(ctx, t, machine, session, ownedCandidates, text, at,
+		accepted, err = s.importOwnedTaskRepositoryLinks(ctx, t, machine, session, ownedCandidates, "", text, at,
 			func(ctx context.Context, accepted []acceptedReportLink) {
 				link := taskReplyAcceptedPR(pr, accepted)
 				if link.canonical == "" || len(s.taskRepositoryReportTurn(ctx, t, machine, session, text, at)) == 0 {

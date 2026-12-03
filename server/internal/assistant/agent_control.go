@@ -1179,6 +1179,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		Phase    *assistantwire.TaskPhase     `json:"phase"`
 		Wait     *assistantwire.TaskWaitState `json:"wait_state"`
 		PR       string                       `json:"delivery_pr"`
+		Watch    *agentParkWatchRequest       `json:"watch"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
@@ -1241,6 +1242,12 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 				return "Your task leader is gone and nobody is above it, so this task was cancelled. Stop here; the user is not asked.", errNoSupervisor
 			}
 		}
+	}
+	if a.Watch != nil {
+		if a.Kind != upReportBlocked {
+			return "", errors.New("watch is allowed only on a blocked report")
+		}
+		return s.parkAgentWatch(ctx, t, machine, session, *a.Watch, text, now)
 	}
 	reports, err := cleanCriterionReports(a.Criteria, t.Supervision.DoneWhen)
 	if err != nil {

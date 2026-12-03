@@ -30,7 +30,8 @@ vi.mock("../../lib/store", async (orig) => ({
 const asked = vi.hoisted(() => ({ voice: [] as string[], went: [] as unknown[] }));
 vi.mock("../../lib/voice-request", () => ({ requestVoiceCall: (mid: string, sid: string) => void asked.voice.push(`${mid}/${sid}`) }));
 vi.mock("../../lib/router", async (orig) => ({ ...(await orig<typeof import("../../lib/router")>()), navigate: (r: unknown) => void asked.went.push(r) }));
-vi.mock("../../lib/notify", () => ({ postNotification: () => {}, closeNotification: () => {} }));
+const notes = vi.hoisted(() => ({ posted: [] as string[] }));
+vi.mock("../../lib/notify", () => ({ postNotification: (n: { tag: string }) => void notes.posted.push(n.tag), closeNotification: () => {} }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,6 +52,7 @@ beforeEach(() => {
   hub.view = { id: "call_1", title: "云账单扣费失控", state: "ringing", machine_id: "server", conversation_id: "conv_1" };
   asked.voice = [];
   asked.went = [];
+  notes.posted = [];
   gone = vi.fn<() => void>();
   host = document.createElement("div");
   document.body.append(host);
@@ -59,6 +61,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
+  Object.defineProperty(window, "personaDesktop", { configurable: true, value: undefined });
 });
 
 async function draw() {
@@ -110,6 +114,47 @@ describe("the incoming call", () => {
     expect(asked.voice).toEqual(["server/conv_1"]);
     expect(asked.went).toHaveLength(1);
     expect(gone).toHaveBeenCalled();
+  });
+
+  it("rings the desktop app while the page is not in front, and its Answer acts as the card's (#21403)", async () => {
+    const app = { rung: [] as unknown[], stopped: [] as string[], act: null as ((id: string, a: string) => void) | null };
+    Object.defineProperty(window, "personaDesktop", {
+      configurable: true,
+      value: { ring: (r: unknown) => void app.rung.push(r), stopRing: (id: string) => void app.stopped.push(id), onRingAction: (cb: (id: string, a: string) => void) => { app.act = cb; return () => { app.act = null; }; } },
+    });
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await draw();
+    expect(app.rung).toHaveLength(1);
+    expect(app.rung[0]).toMatchObject({ id: "call_1", body: "云账单扣费失控" });
+    expect(notes.posted).toEqual([]); // the app's own notification, not the page's
+    act(() => app.act!("call_other", "answer")); // another call's: nothing
+    await flush();
+    expect(hub.calls.some(([, body]) => body !== undefined)).toBe(false);
+    act(() => app.act!("call_1", "answer"));
+    await flush();
+    expect(hub.calls).toContainEqual(["/assistant/calls/call_1/state", { state: "answered" }]);
+    expect(asked.voice).toEqual(["server/conv_1"]);
+    expect(app.stopped).toEqual(["call_1"]);
+  });
+
+  it("declines from the desktop app's notification, and rings nothing while the page is in front", async () => {
+    const app = { rung: [] as unknown[], act: null as ((id: string, a: string) => void) | null };
+    Object.defineProperty(window, "personaDesktop", {
+      configurable: true,
+      value: { ring: (r: unknown) => void app.rung.push(r), stopRing: () => {}, onRingAction: (cb: (id: string, a: string) => void) => { app.act = cb; return () => {}; } },
+    });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await draw();
+    act(() => app.act!("call_1", "decline"));
+    await flush();
+    expect(hub.calls).toContainEqual(["/assistant/calls/call_1/state", { state: "declined" }]);
+    expect(gone).toHaveBeenCalled();
+    act(() => root.unmount());
+    root = createRoot(host);
+    focus.mockReturnValue(true);
+    app.rung = [];
+    await draw();
+    expect(app.rung).toEqual([]);
   });
 
   it("an answer that came second (409) says another device has the call", async () => {

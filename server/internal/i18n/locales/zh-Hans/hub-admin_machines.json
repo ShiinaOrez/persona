@@ -1,6 +1,6 @@
 {
   "invalid_id": "id: 小写字母、数字、. _ -，以字母或数字开头，最多 63 个字符",
-  "ssh_unsupported": "不再添加 ssh 电脑：在那台电脑上装 node 服务，选「电脑来连」或「hub 来连」；hub.json 里已有的 ssh 电脑照常能用",
+  "ssh_unsupported": "此处无法添加 Tailcat 电脑。若要使用 Persona Link，请选择「电脑来连」或「Hub 来连」。",
   "exists": "已经有这个 id 的电脑",
   "invalid_name": "名字最多 40 个字，不能换行",
   "keeps_machines": "这个助手自己的列表里还有电脑。删除它之前，先把这些电脑移给别的助手",

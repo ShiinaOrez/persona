@@ -43,8 +43,16 @@ test("closing setup when no main window exists quits cleanly without respawning 
   assert.ok(!closed.includes("showMain("), "closing setup must never respawn main/setup in a loop");
   assert.ok(!closed.includes("showSetup("), "closing setup must never reopen setup");
   assert.ok(closed.includes("app.quit()"), "closing onboarding or recovery with no main window must exit Persona");
-  // Every quit (menu, Dock, signal, tray) passes before-quit, which runs before windows close.
-  assert.match(main, /app\.on\("before-quit", \(\) => \{ quitting = true;/);
+  // Every quit (menu, Dock, signal, tray) passes before-quit, which runs before windows close. One kept on while a call
+  // or a recording is live (the prepended listener, #21379) changes nothing.
+  assert.match(main, /app\.on\("before-quit", event => \{\s+if \(event\.defaultPrevented\) return;[^\n]*\s+quitting = true;/);
+  assert.match(main, /app\.prependListener\("before-quit", event => \{\s+if \(mayQuit\(\)\) return;\s+event\.preventDefault\(\);\s+quitting = false;/);
+  // Restart to update asks before it closes anything, and the quit-time installer leaves a quit kept on alone.
+  const updater = await source("updater.ts");
+  assert.match(updater, /install: \(\) => \{\s+if \(!deps\.mayQuit\(\)\) return;[^\n]*\s+deps\.prepareQuit\(\);/);
+  assert.match(updater, /const installOnQuit = \(event: Electron\.Event\) => \{\s+if \(event\.defaultPrevented \|\|/);
+  assert.doesNotMatch(updater, /app\.once\("before-quit"/);
+  assert.match(main, /prepareQuit: \(\) => \{ quitting = true; \},\s+mayQuit,/);
 });
 
 test("returning to Setup clears the app badge and opening local settings beside a live hub keeps it", async () => {

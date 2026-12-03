@@ -165,12 +165,14 @@ type Supervision struct {
 
 // Parked is what a parked task waits for: why, until when, on what kind of thing.
 type Parked struct {
-	Reason     string                        `json:"reason"`
-	Until      time.Time                     `json:"until"`
-	WaitingOn  string                        `json:"waiting_on"`
-	Evidence   *ParkEvidence                 `json:"evidence,omitempty"`
-	Handoff    *assistantwire.TodoHandoffRef `json:"handoff,omitempty"`
-	TargetTodo *BlockerTodo                  `json:"-"`
+	WatchStopped     bool                                    `json:"watch_stopped,omitempty"`
+	WatchObservation *assistantwire.TodoWaitWatchObservation `json:"watch_observation,omitempty"`
+	Reason           string                                  `json:"reason"`
+	Until            time.Time                               `json:"until"`
+	WaitingOn        string                                  `json:"waiting_on"`
+	Evidence         *ParkEvidence                           `json:"evidence,omitempty"`
+	Handoff          *assistantwire.TodoHandoffRef           `json:"handoff,omitempty"`
+	TargetTodo       *BlockerTodo                            `json:"-"`
 }
 
 // BlockerTodo is the manager's display snapshot of a prerequisite. Status is absent when the target is unavailable.
@@ -182,6 +184,7 @@ type BlockerTodo struct {
 
 // ParkEvidence carries the fields of parked evidence the projection reads (owner-request link, shared-blocker root cause, and waiting details).
 type ParkEvidence struct {
+	Watch         *assistantwire.TodoWaitWatch   `json:"watch,omitempty"`
 	Kind          string                         `json:"kind,omitempty"`
 	Target        string                         `json:"target,omitempty"`
 	URL           string                         `json:"url,omitempty"`

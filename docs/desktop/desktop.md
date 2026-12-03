@@ -128,6 +128,54 @@ island at its place over a notched display, before and after its open width and 
 
 The check by a person on a real Mac is section 9 of [mac-acceptance.md](mac-acceptance.md).
 
+## Calls and meetings
+
+The page tells the app what it keeps live, a voice call and a meeting being recorded, and what it can start (#21379).
+The app acts on it while its window is closed to the tray.
+
+- **Bridge** (`spec/desktop-bridge.d.ts`, additive): `setLive({call?: {name, muted}, recording?: {name, paused}, offers: {call,
+  meeting}})` and `onLiveAction(callback)`. The page side is `web/src/lib/desktop-live.ts`: the voice module sets the call as
+  the tab title and media controls follow it (`modules/voice/outside.ts`), the recorder sets the recording once it records
+  (`modules/recording/meetings/recorder.ts`: not while it starts, when its Stop does nothing yet), and the shell's `DesktopLiveOffers` sets the offers from the modules that are
+  on (`lib/desktop-live-offers.ts`). Each is sent only on a change; a browser, and an app from before, get nothing. The app
+  keeps it to the bridge's shape (`desktop/src/live.ts`: names on one line, at most 80 characters) and forgets it when the
+  page's document goes (navigated, crashed, closed).
+- **Tray** (`liveMenu`, between Open and the update section): during a call, "On a call with Persona" (a status line),
+  Mute or Unmute, and Hang Up; during a recording, "Recording “Weekly sync”" and Stop Recording; then Call Persona while no call
+  is live and the voice module is on, and Start Meeting while nothing records and the recording module is on. Call Persona
+  and Start Meeting bring the window forward. Call Persona opens the main conversation, whose page starts the call
+  (`lib/voice-request.ts`, as an answered urgent call does); Start Meeting opens `/meetings`. Mute, Unmute, Hang Up and
+  Stop Recording act on the call or the recording in place.
+- **Awake**: while a call or a recording is live, `powerSaveBlocker.start("prevent-app-suspension")` keeps the computer from
+  sleeping while idle and the app from being suspended (the screen may still turn off); it stops as soon as neither is.
+  Closing a MacBook's lid still puts it to sleep: nothing keeps a call or a recording going then.
+- **Quit**: while one is live, every quit (Cmd+Q, the tray, the Dock) asks first: "A call is on. Quit Persona anyway?" (or
+  "A meeting is being recorded…"), Quit or Cancel. Cancel keeps everything as it was: the question (`mayQuit`) is the first
+  `before-quit` listener and prevents it, and the others (`quitting`, the dictation's cleanup, the Windows and Linux
+  installer of a downloaded update) see `defaultPrevented` and do nothing; the update installs at the quit that goes.
+  Restart to update asks the same question before it closes any window (`updater.ts`), so Cancel there keeps the call
+  and restarts nothing.
+- **Incoming calls** (#21403, `desktop/src/ring.ts`; bridge `ring`, `stopRing`, `onRingAction`): a call that rings while
+  the page is not in front (the window closed to the tray, hidden, or another app in front) rings the app instead of
+  posting the page's notification (`web/src/views/assistant/IncomingCall.tsx`). The app shows a notification with Answer
+  and Decline, makes the Dock bounce (`critical`, until the ring stops; the taskbar flashes on Windows), and shows the
+  window in front with `showInactive`: it does not take the keyboard, so a person typing in another app keeps typing
+  there (the approved design's "window to the front", the main session's choice B, 2026-12-03). Answer or a click on the
+  notification gives the window the keyboard; Answer and Decline then do what the card's own buttons do (report it,
+  open the conversation and start the voice call, or decline). Every way the ring ends (answered here or on another
+  device, declined, missed, the page gone) takes the notification and the bounce away. An app from before posts the
+  page's notification as it always did. macOS shows an app's notifications as banners unless the person chooses Alerts
+  for Persona in System Settings › Notifications: a banner shows Answer and Decline under Options when the pointer is
+  over it, an alert keeps them as buttons. The app does not change that setting.
+- **Microphone prompt**: macOS asks with "Persona uses the microphone for dictation, calls and recording meetings."
+  (`electron-builder.yml`); the dictation helper keeps its own.
+- **Not yet**: the island's call, incoming call and recording rows, a tab's or the screen's sound for meetings in the
+  app, and the system's own sound.
+- **Tests**: `desktop/test/live.test.ts` (the shape kept, the tray's section in three languages, the menu, the power
+  blocker), `desktop/test/ipc-lifecycle.test.ts` (the page's state reaches the app, a quit kept on ends nothing, a
+  navigation clears it), `web/src/lib/desktop-live.test.ts`; for incoming calls `desktop/test/ring.test.ts` and
+  `web/src/views/assistant/IncomingCall.test.tsx`.
+
 ## Packaging and verification
 
 `electron-builder.yml` defines universal macOS DMG/ZIP and Windows NSIS artifacts, setting `mac.mergeASARs: false` so the pure JS desktop bundle keeps its byte-identical x64/arm64 `app.asar` intact without repacking through `@electron/asar`'s legacy glob dependency. The macOS app declares macOS 15.0 as its minimum. Electron's prebuilt executable has an older Mach-O floor, so `desktop/scripts/macos-after-pack.cjs` rewrites it to 15.0 while retaining its SDK and linker metadata, then the fuse writer restores the development bundle's ad-hoc signatures before electron-builder's normal release-signing step. After either a signed or unsigned Mac package build, `scripts/ci/desktop-package.sh` runs `scripts/release/check_macos_artifact.py`: the app and every bundled `.appex` must declare 15.0 and contain x86_64 and arm64 slices whose own minimum is 15.0, the packaged `Contents/Resources/app.asar` must be non-empty and contain `package.json` and its `main` entrypoint, and `hdiutil verify` must accept the DMG. The check reads the packaged metadata and Mach-O build versions without mounting the image. `electron-builder.unsigned.yml` uses a temporary development app ID and explicitly disables certificate discovery/signing and notarization. It is for development only. Unsigned artifacts do not prove signed distribution, notarization or installation.

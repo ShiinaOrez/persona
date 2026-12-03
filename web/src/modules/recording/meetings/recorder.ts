@@ -13,8 +13,10 @@
 // with no hole before; a hole (the hub's `ready.gaps`, or what a reconnect after a long outage skips) goes up over
 // `PUT …/audio`; at the end what is kept goes up before the complete upload. A meeting this browser did not finish (a
 // tab closed, a crash, the hub out of reach at the end) is finished the next time this code loads (`finishKeptMeetings`).
+import { t } from "../../../i18n";
 import { api, getToken } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
+import { setDesktopRecording } from "../../../lib/desktop-live";
 import { browserKeptSound, finishKept, RATE, sendKept, uploadBody, type FinishOutcome, type KeptMeeting, type KeptSound } from "./kept-sound";
 import { openMeetingAudio, type MeetingAudio, type MeetingSource } from "./recorder-audio";
 
@@ -137,6 +139,17 @@ export function subscribeRecording(l: () => void): () => void {
   listeners.add(l);
   return () => void listeners.delete(l);
 }
+
+// The desktop app's tray (#21379, lib/desktop-live.ts): the meeting being recorded, named as the meeting page names it,
+// and Stop Recording, once it records (stopRecording, like the page's Stop, does nothing while it is still starting);
+// nothing once it is ending, over or failed. Sent only on a change.
+listeners.add(() => {
+  const r = current;
+  const live = r && (r.phase === "recording" || r.phase === "paused");
+  setDesktopRecording(live ? { name: r.title || t("recording.meet_meeting_now"), paused: r.phase === "paused" } : null, {
+    "stop-recording": () => void stopRecording(),
+  });
+});
 
 /** Tests: other ways to hear, talk to the hub, and tell time. */
 export function setRecorderDeps(d: Partial<RecorderDeps> | null): void {

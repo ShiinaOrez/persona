@@ -1687,9 +1687,15 @@ func TestTaskPlanDismissOfAPlanNoLongerOpen(t *testing.T) {
 	s, _ := newTaskService(t)
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main1", "box" })
+	planN := 0
 	plan := func() string {
 		t.Helper()
-		if _, err := s.toolTaskPlan(ctx, "main1", planArgs(false)); err != nil {
+		planN++
+		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
+			"title": fmt.Sprintf("修登录崩溃 %d", planN), "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
+			"role": "worker", "readonly": false, "why": "这个仓库最近在 box 上", "permission": "bypassPermissions",
+		}}})
+		if _, err := s.toolTaskPlan(ctx, "main1", raw); err != nil {
 			t.Fatal(err)
 		}
 		items, _, _ := s.feed(ctx, "main1", time.Time{})

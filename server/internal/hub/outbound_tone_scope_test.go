@@ -37,6 +37,7 @@ func TestOutboundToneAdaptRouteRequiresFullUserDevice(t *testing.T) {
 
 	mgr, _ := connectInboxManager(t, h)
 	var forwarded atomic.Int32
+	mgr.mu.Lock()
 	mgr.http = func(_ context.Context, r assistantwire.HTTPRequest) (any, error) {
 		forwarded.Add(1)
 		body, _ := json.Marshal(assistantwire.OutboundToneAdaptResponse{Text: "I will follow up."})
@@ -46,6 +47,7 @@ func TestOutboundToneAdaptRouteRequiresFullUserDevice(t *testing.T) {
 			Body:   body,
 		}, nil
 	}
+	mgr.mu.Unlock()
 
 	mux := h.routes()
 	const path = "/api/v1/assistant/outbound/adapt-tone"

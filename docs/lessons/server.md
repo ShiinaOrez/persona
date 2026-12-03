@@ -3211,6 +3211,23 @@ must not reach branch -D merely because the checkout is gone. Test a real first 
 second removal failure, refusal of the non-force retry with the local commit still referenced, and
 successful explicit force. A branch already deleted before its receipt is a separate recovery case.
 
+## A deployment handover ack dropped during the hub switch is not "waiting until idle" (#21400)
+
+- `personad hub sync-local-node` runs after the new hub slot is up and sends one SIGHUP. The resident
+  asks the hub to acknowledge the handover while that slot is still accepting the node connection, so
+  the ack fails with the wire message `rpc: connection closed`. The node logs `handover was not
+  acknowledged; keeping the current node` and used to return to its loop. The reload receipt then
+  records that inode pair, so a second sync of the same files does not signal again. The hub only
+  logged that an update is offered. The process keeps the previous executable (`(deleted)` on its
+  path). An operator note that the node switches once no conversation is busy does not describe this:
+  the attempt was abandoned.
+- A node with the retry waits until the connection has served `node.configure` or `sessions.list` and
+  runs the same idle drain again. A node still on the older executable gets another request from the
+  hub slot, throttled (10 seconds, then 30, then 5 minutes), while its executable inode differs. The
+  hub log says the handover was not taken and the time of the next request. `sync-local-node` stays
+  one signal so the deploy is not held open. Busy conversations still wait inside Prepare. Windows
+  has no resident SIGHUP.
+
 
 When compressed tool guidance meets a changed continuation contract, retain the upstream effective
 criteria, owner-authorized scope changes and stale scope-revision check. Regenerate tool snapshots

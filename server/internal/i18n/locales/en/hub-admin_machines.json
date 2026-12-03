@@ -1,6 +1,6 @@
 {
   "invalid_id": "id: lowercase letters, digits, . _ -, starting with a letter or digit, at most 63 characters",
-  "ssh_unsupported": "SSH computers can no longer be added. Install the node service on that computer and choose “Computer connects” or “Hub connects”. SSH computers already in hub.json keep working",
+  "ssh_unsupported": "Tailcat computers cannot be added here. Choose “Computer connects” or “Hub connects” to use Persona Link.",
   "exists": "There’s already a computer with this id",
   "invalid_name": "The name can be at most 40 characters, on one line",
   "keeps_machines": "This assistant keeps computers in its own list. Move them to another assistant before removing it",

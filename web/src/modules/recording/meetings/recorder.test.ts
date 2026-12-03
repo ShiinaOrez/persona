@@ -76,6 +76,28 @@ beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a meeting recorded in this browser", () => {
+  it("tells the desktop app's tray once it records, paused or not, and nothing while it starts or once it ends (#21379)", async () => {
+    const sent: { recording?: { name: string; paused: boolean } }[] = [];
+    vi.stubGlobal("window", {
+      personaDesktop: { setLive: (l: (typeof sent)[number]) => void sent.push(l), onLiveAction: () => () => {} },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    const h = harness();
+    const r = await import("./recorder");
+    r.setRecorderDeps(h.deps);
+    const starting = r.startRecording("mic", "产品周会");
+    expect(r.recording()?.phase).toBe("starting");
+    expect(sent.some((l) => l.recording)).toBe(false); // its Stop would do nothing yet
+    await starting;
+    expect(sent.at(-1)?.recording).toEqual({ name: "产品周会", paused: false });
+    r.pauseRecording(true);
+    expect(sent.at(-1)?.recording).toEqual({ name: "产品周会", paused: true });
+    r.pauseRecording(false);
+    void r.stopRecording();
+    expect(sent.at(-1)?.recording).toBeUndefined();
+  });
+
   it("is created as a computer's hub-mode meeting and sends its sound once the hub is ready", async () => {
     const h = harness();
     const r = await import("./recorder");

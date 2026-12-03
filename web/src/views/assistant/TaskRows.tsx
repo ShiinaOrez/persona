@@ -202,7 +202,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, subt
       {row}
       <div className="px-3 pb-2.5">
         {todo.result_report && <div className="pl-7"><TaskResultStatus todo={todo} /></div>}
-        {!reporting && todo.wait != null && <Suspense fallback={null}><TaskWaitInfo todo={todo} /></Suspense>}
+        {!reporting && (todo.wait != null || todo.supervision?.state === "parked") && <Suspense fallback={null}><TaskWaitInfo todo={todo} /></Suspense>}
       </div>
     </div>
   );

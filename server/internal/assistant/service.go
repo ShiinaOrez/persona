@@ -98,6 +98,7 @@ type Options struct {
 
 // Service is the assistant. It implements Handler.
 type Service struct {
+	parkWatchSweep        sync.Mutex
 	criterionObservations criterionObservationBook
 
 	toolVisibility   toolVisibilityBook

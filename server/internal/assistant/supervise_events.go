@@ -134,6 +134,11 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 // superviseJudged: supervised task t's agents all stopped after work since work, and the judge said c (err: it could
 // not). Finished: the task waits for review. Not finished: the supervisor hears it stopped short.
 func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c taskDoneCheck, err error) {
+	if current, ok := s.todoNow(t.ID); ok {
+		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+			return // A reply is not an observation of the watched condition.
+		}
+	}
 	if s.closedSince(t.ID, work) {
 		s.logf("task %s: closed since the work judged began: judged %s, dropped", t.ID, cmp.Or(c.Verdict, "with an error"))
 		return
@@ -149,7 +154,12 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		detail := c.Reason
 		closed := false
+		watchHeld := false
 		v, _, uerr := s.updateSupervisionGuarded(ctx, t.ID, nil, func(v *Supervision) bool {
+			if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+				watchHeld = true
+				return false
+			}
 			if closed = s.closedSince(t.ID, work) || reviewClosedSince(v, work); closed {
 				return false // accepted or cancelled meanwhile: with the ledger's lock, so no review is undone
 			}
@@ -161,6 +171,9 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}, db.TodoSupervisionGuard{Run: c.run})
 		if uerr != nil {
 			s.logf("task %s: pending review: %v", t.ID, uerr)
+			return
+		}
+		if watchHeld {
 			return
 		}
 		if closed {
@@ -348,6 +361,9 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	var endedOwnerWaitKey string
 	var endedPendingReview bool
 	if _, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
+		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+			return false // Agent activity cannot satisfy an external command watch.
+		}
 		if v.State != reviewPending && v.State != reviewParked && v.State != reviewTimedOut && v.State != reviewClosing && v.Waits == nil {
 			return false
 		}

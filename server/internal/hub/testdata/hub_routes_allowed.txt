@@ -128,6 +128,7 @@ POST /api/v1/admin/doctor
 POST /api/v1/admin/login
 POST /api/v1/admin/logout
 POST /api/v1/admin/machines
+POST /api/v1/admin/machines/ssh/test
 POST /api/v1/admin/machines/{id}/connector
 POST /api/v1/admin/machines/{id}/link-pair
 POST /api/v1/admin/machines/{id}/reconnect
@@ -161,6 +162,8 @@ POST /api/v1/interactions/{id}/reanswer
 POST /api/v1/interactions/{id}/resolve
 POST /api/v1/interactions/{id}/seen # owner-only card view receipt to start short countdown on owner-only timed cards
 POST /api/v1/looks/uploads # the hub keeps the looks: personas/ is its own directory (look_uploads.go)
+POST /api/v1/machines/ssh # setup: the carrier probes before the hub registers the entry
+POST /api/v1/machines/ssh/test
 POST /api/v1/machines/{id}/confirm
 POST /api/v1/machines/{id}/reject
 POST /api/v1/machines/{mid}/doctor/fix

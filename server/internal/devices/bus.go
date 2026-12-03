@@ -98,6 +98,10 @@ func (d *Devices) Request(ctx context.Context, method string, params json.RawMes
 			addr, version, err := d.PairConnector(ctx, p)
 			return devicewire.PairConnectorReply{Address: addr, Version: version}, err
 		})
+	case devicewire.MethodSSHProbe:
+		return handleDeviceRequest(devicewire.SSHProbeMethod, decode, func(p devicewire.SSHProbeRequest) (devicewire.SSHProbeReply, error) {
+			return devicewire.SSHProbeReply{Outcome: probeSSH(ctx, p, runSSHProbe)}, nil
+		})
 	}
 	return nil, false, nil
 }

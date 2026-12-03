@@ -44,7 +44,7 @@ export function handleLoginRequired(fn: () => void) {
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
-export async function adminApi<T>(path: string, method: Method = "GET", json?: unknown, assistantId?: string): Promise<T> {
+export async function adminApi<T>(path: string, method: Method = "GET", json?: unknown, assistantId?: string, signal?: AbortSignal): Promise<T> {
   // the hub writes its error text in this language (docs/protocol/i18n.md "Protocol")
   const headers: Record<string, string> = { "Accept-Language": currentLanguage() };
   if (assistantId !== undefined) headers[MANAGER_HEADER] = assistantId;
@@ -54,7 +54,7 @@ export async function adminApi<T>(path: string, method: Method = "GET", json?: u
     body = JSON.stringify(json ?? {});
     if (csrf) CSRF_HEADERS.forEach(name => headers[name] = csrf);
   }
-  return answer<T>(await transport(`/api/v1/admin${path}`, { method, headers, body, credentials: "same-origin", cache: "no-store" }));
+  return answer<T>(await transport(`/api/v1/admin${path}`, { method, headers, body, credentials: "same-origin", cache: "no-store", ...(signal && { signal }) }));
 }
 
 // adminUpload posts a file as it is (application/octet-stream): the one admin write whose body is not JSON (an extension

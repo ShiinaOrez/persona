@@ -5518,6 +5518,22 @@ introduced. Successful reports return the stored canonical delivery URL and repo
 Supervision also flags code tasks in review or deployment with no delivery PR. Reuse report deduplication, suppress
 the reminder once a delivery link is present, and do not flag general tasks or tasks still in development.
 
+## Parked watch evidence
+
+Audience: people waiting for a to-do to resume in Assistant. Web reuses the waiting evidence presentation in to-do
+rows, details and conversation task cards. A recorded watch shows its wake condition and latest recorded check in
+plain language. The generated optional `TodoWait.watch` payload is authoritative, including the current observation and the latest
+review identity (`park_at`). The condition, computer and interval, latest check, deadline and risk remain visible.
+The existing waiting-details disclosure retains source evidence; a nested native **Check details** disclosure
+contains the command, timeout, trigger, exit status, output fingerprint and failure count. Watch commands, controls
+and observations load only when a watch card is rendered, never in the startup or idle preload tier; the waiting
+condition remains visible while that chunk loads. Technical details stay
+collapsed even in the to-do detail view. Commands are inert text. **Check now** and **Stop watching** post the
+unchanged projected review identity to the manager. Both actions disable immediately while a request is pending,
+show acceptance without claiming execution finished, and keep failures visible with retry available. A newer wait
+never borrows watch evidence from supervision history. Existing non-watch waits keep their conditions visible
+when waiting details are expanded. These controls share the existing button tokens, keyboard behavior and wrapped
+button group; no new motion or visual tokens are introduced.
 ## New Agent directory admission
 
 Who this serves: people starting an Agent from any web entry, including Inbox. Start accepts an absolute folder path;

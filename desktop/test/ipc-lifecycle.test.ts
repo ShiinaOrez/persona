@@ -187,9 +187,11 @@ export class DesktopDictation extends RealDesktopDictation {
   return { state, installDesktopIPC: mod.installDesktopIPC, DesktopNotifications: mod.DesktopNotifications };
 }
 
-function makeDeps(hubUrl: string, notifications: import("../src/ipc.js").DesktopNotifications) {
+function makeDeps(hubUrl: string, notifications: import("../src/ipc.js").DesktopNotifications, live: unknown[] = [], rings: unknown[] = []) {
   const hub = parseHubAddress(hubUrl);
   return {
+    live: { set: (value: unknown) => void live.push(value), clear: () => void live.push("cleared") },
+    ring: { ring: (value: unknown) => void rings.push(value), stop: (id: unknown) => void rings.push(`stop ${String(id)}`), stopAll: () => void rings.push("stop all") },
     hub: () => hub,
     notifications,
     presence: () => ({ active: true, notifies: true }),
@@ -294,4 +296,39 @@ test("renderer crash cancels active dictation helper and cleanup detaches the li
   assert.equal(win.webContents.listenerCount("render-process-gone"), 0);
   assert.equal(win.webContents.listenerCount("did-start-navigation"), 0);
   assert.equal(state.app.listenerCount("before-quit"), 0);
+});
+
+test("the page's live calls and recordings reach the shell, and a document that goes takes them with it (#21379)", async (t) => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  const live: unknown[] = [];
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {}), live));
+  const value = { call: { name: "Persona", muted: false }, offers: { call: true, meeting: true } };
+  sendSync(state, win, "desktop:live", value);
+  assert.deepEqual(live, [value]);
+  // A quit kept on (a call is live and the user said Cancel) ends nothing; one that goes does.
+  state.app.emit("before-quit", { defaultPrevented: true });
+  assert.deepEqual(live, [value]);
+  state.app.emit("before-quit", { defaultPrevented: false });
+  assert.deepEqual(live, [value, "cleared"]);
+  // The page navigating away clears it too.
+  win.webContents.emit("did-start-navigation", {}, hubUrl, false, true);
+  assert.deepEqual(live, [value, "cleared", "cleared"]);
+  cleanup();
+});
+
+test("a ringing call reaches the shell and stops as the page says, and a document that goes stops every ring (#21403)", async (t) => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  const rings: unknown[] = [];
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, new DesktopNotifications(() => {}), [], rings));
+  const ring = { id: "call_ring", title: "Urgent call", body: "x", answer: "Answer", decline: "Decline" };
+  sendSync(state, win, "desktop:ring", ring);
+  sendSync(state, win, "desktop:ring-stop", "call_ring");
+  assert.deepEqual(rings, [ring, "stop call_ring"]);
+  win.webContents.emit("did-start-navigation", {}, hubUrl, false, true);
+  assert.deepEqual(rings.at(-1), "stop all");
+  cleanup();
 });

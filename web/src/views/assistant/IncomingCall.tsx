@@ -5,12 +5,14 @@
 // end takes it away. Answer reports it, opens the call's conversation (its matter and its card are there) and asks for
 // a voice call there (lib/voice-request.ts), unless a module takes the call's kind (core/module-host.ts
 // takeAnsweredCall: the weekly review's meeting walks the review in its presenter, #19127). A review meeting's call is
-// named for the meeting.
+// named for the meeting. In the desktop app the call rings the app too (#21403): its notification's Answer and Decline
+// act as this card's.
 import { useEffect, useRef, useState } from "react";
 import { takeAnsweredCall } from "../../core/module-host";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { conversationRoute } from "../../lib/conversation-page";
+import type { DesktopRingAction } from "../../lib/desktop-types";
 import { closeNotification, postNotification } from "../../lib/notify";
 import { navigate } from "../../lib/router";
 import { getState, onHubEvent } from "../../lib/store";
@@ -75,12 +77,28 @@ export function IncomingCall({ id, onGone }: { id: string; onGone: () => void })
 
   const ringing = call !== null && phase === "ringing";
   useRing(ringing);
+  // the card's own Answer and Decline, for the desktop app's notification buttons (set below, each render)
+  const act = useRef<{ answer: () => void; decline: () => void }>({ answer: () => {}, decline: () => {} });
   useEffect(() => {
     if (!call || !ringing) return;
-    const tag = `call:${call.id}`;
-    if (document.visibilityState !== "visible" || !document.hasFocus()) {
-      postNotification({ title: callTitle(call), body: call.title, tag, url: location.pathname }, () => window.focus());
+    if (document.visibilityState === "visible" && document.hasFocus()) return; // the card is in front: it is the ring
+    const app = window.personaDesktop;
+    if (app?.ring) {
+      // the desktop app rings like a phone (#21403): its notification's Answer and Decline, the Dock, the window in
+      // front without the keyboard; what the person does there comes back as this card's own buttons
+      app.ring({ id: call.id, title: callTitle(call), body: call.title, answer: t("assistant-urgentcall.answer"), decline: t("assistant-urgentcall.decline") });
+      const off = app.onRingAction?.((rid: string, action: DesktopRingAction) => {
+        if (rid !== call.id) return;
+        if (action === "answer") act.current.answer();
+        else if (action === "decline") act.current.decline();
+      });
+      return () => {
+        off?.();
+        app.stopRing?.(call.id);
+      };
     }
+    const tag = `call:${call.id}`;
+    postNotification({ title: callTitle(call), body: call.title, tag, url: location.pathname }, () => window.focus());
     return () => closeNotification(tag);
   }, [call, ringing]);
 
@@ -113,6 +131,7 @@ export function IncomingCall({ id, onGone }: { id: string; onGone: () => void })
     void report("declined").catch(() => {});
     gone.current();
   };
+  act.current = { answer: () => void answer(), decline };
 
   return (
     <div

@@ -108,3 +108,64 @@ func TestGitPRForkBranchLookupFallsBackToForkOwner(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestExplicitDeliveryURLDoesNotReadCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name, author, address, oid, auth string
+		want                             bool
+	}{
+		{"fork from non repository", "contributor", "https://github.com/acme/web/pull/42", "abc", "", true},
+		{"different author", "other", "https://github.com/acme/web/pull/42", "abc", "", false},
+		{"different review", "contributor", "https://github.com/acme/web/pull/43", "abc", "", false},
+		{"missing head", "contributor", "https://github.com/acme/web/pull/42", "", "", false},
+		{"signed out", "contributor", "https://github.com/acme/web/pull/42", "abc", "out", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPullFixture(t)
+			calls := fakePRGh(t, tc.auth, fmt.Sprintf(`{"url":%q,"author":{"login":%q},"headRefName":"fix/login","headRefOid":%q,"headRepository":{"name":"web"},"headRepositoryOwner":{"login":"contributor"}}`, tc.address, tc.author, tc.oid))
+			args, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "ownership": true, "url_only": true, "pr_url": "https://github.com/acme/web/pull/42"})
+			got, err := f.node.gitWrite(t.Context(), methodGitPR, args)
+			if !tc.want {
+				if err == nil {
+					t.Fatalf("invalid ownership accepted: %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("explicit fork URL depends on checkout: %v", err)
+			}
+			result := got.(map[string]any)
+			if result["url_verified"] != true || result["viewer"] != "contributor" || result["branch"] != nil {
+				t.Fatalf("not an independent URL proof: %v", got)
+			}
+			if c := calls(); len(c) != 2 || !strings.Contains(c[0], "pr view https://github.com/acme/web/pull/42 --json") {
+				t.Fatal(c)
+			}
+		})
+	}
+}
+
+func TestExplicitDeliveryURLUsesGitHubHostname(t *testing.T) {
+	for _, address := range []string{
+		"https://ghe.example.test/acme/web/pull/42",
+		"http://ghe.example.test/acme/web/pull/42",
+		"https://ghe.example.test:8443/acme/web/pull/42",
+		"http://ghe.example.test:8080/acme/web/pull/42",
+	} {
+		t.Run(address, func(t *testing.T) {
+			f := newPullFixture(t)
+			calls := fakePRGh(t, "", fmt.Sprintf(`{"url":%q,"author":{"login":"contributor"},"headRefName":"fix/login","headRefOid":"abc","headRepository":{"name":"web"},"headRepositoryOwner":{"login":"contributor"}}`, address))
+			args, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "ownership": true, "url_only": true, "pr_url": address})
+			if _, err := f.node.gitWrite(t.Context(), methodGitPR, args); err != nil {
+				t.Fatal(err)
+			}
+			got := calls()
+			// gh selects credentials/API configuration by hostname, as its PR
+			// lookup does. Its --hostname validator rejects schemes and ports.
+			if len(got) != 2 || !strings.Contains(got[0], "pr view "+address+" --json") ||
+				got[1] != "api user --hostname ghe.example.test --jq .login" {
+				t.Fatalf("PR URL or authenticated-host selection changed: %v", got)
+			}
+		})
+	}
+}

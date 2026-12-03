@@ -184,6 +184,8 @@ type TaskReview struct {
 	// DueResends: how many times its parked_due was told again because no task_review followed the reminder.
 	DueResends        int                       `json:"due_resends,omitempty"`
 	DueDeliveredAt    time.Time                 `json:"due_delivered_at,omitzero"`
+	WatchStopped      bool                      `json:"watch_stopped,omitempty"`
+	WatchObservation  *parkWatchObservation     `json:"watch_observation,omitempty"`
 	DeployObservation parkDeploymentObservation `json:"deploy_observation,omitzero"`
 	// ParkEndedAt is recorded when this wait is replaced or resolved, so its time is excluded from stalled checks.
 	ParkEndedAt time.Time `json:"park_ended_at,omitzero"`
@@ -256,6 +258,14 @@ func (v *Supervision) clone() *Supervision {
 	out.Reviews = make([]TaskReview, len(v.Reviews))
 	for i, r := range v.Reviews {
 		out.Reviews[i] = r
+		if r.WatchObservation != nil {
+			o := *r.WatchObservation
+			if o.Failure != nil {
+				failure := *o.Failure
+				o.Failure = &failure
+			}
+			out.Reviews[i].WatchObservation = &o
+		}
 		if r.Handoff != nil {
 			handoff := *r.Handoff
 			out.Reviews[i].Handoff = &handoff

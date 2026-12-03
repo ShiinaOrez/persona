@@ -52,6 +52,12 @@ func (b *runtimeHub) lastList() []proto.Session {
 	return b.lists[len(b.lists)-1]
 }
 
+func (b *runtimeHub) listCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.lists)
+}
+
 // runtimeNode is a node with a runtime socket in a short temp dir (unix socket paths are short on macOS) and a fake hub.
 func runtimeNode(t *testing.T) (*Node, *runtimeHub) {
 	t.Helper()
@@ -509,7 +515,7 @@ func TestRuntimeLeavingTakesItsSessions(t *testing.T) {
 				return false
 			}
 		}
-		return len(hub.lists) > 1
+		return hub.listCount() > 1
 	})
 	if _, ok := listed(t, n)["session-1"]; ok {
 		t.Fatal("still listed after its host left")

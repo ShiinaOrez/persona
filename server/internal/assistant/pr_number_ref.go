@@ -159,7 +159,7 @@ func (s *Service) ownedReplyPR(ctx context.Context, t Todo, machine, session, te
 		}
 		candidates = append(candidates, repository.LinkInput{URL: url})
 	}
-	owned, err := s.ownedTaskRepositoryLinkInputs(ctx, t, machine, session, candidates, text, at)
+	owned, err := s.ownedTaskRepositoryLinkInputs(ctx, t, machine, session, candidates, "", text, at)
 	if err == nil && len(owned) > 0 {
 		return owned[len(owned)-1].URL
 	}
@@ -419,7 +419,7 @@ func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (p
 		if sameReplyPR(pr, current) {
 			pr = current
 		} else {
-			owned, err := s.importOwnedTaskRepositoryLinks(ctx, t, a.MachineID, a.SessionID, []string{pr}, text, replyAt, nil)
+			owned, err := s.importOwnedTaskRepositoryLinks(ctx, t, a.MachineID, a.SessionID, []string{pr}, "", text, replyAt, nil)
 			if err != nil {
 				return "", false, fmt.Errorf("task %s: delivery PR ownership could not be verified: %w", t.ID, err)
 			}

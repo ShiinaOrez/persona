@@ -39,6 +39,74 @@
           "done"
         ]
       },
+      "watch": {
+        "type": "object",
+        "required": [
+          "condition",
+          "until",
+          "target",
+          "wake"
+        ],
+        "description": "blocked reports only: park your own task with a bounded command watch; same risk admission and owner approval as task_review",
+        "properties": {
+          "condition": {
+            "type": "object",
+            "required": [
+              "machine",
+              "command",
+              "trigger"
+            ],
+            "properties": {
+              "machine": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "interval_s": {
+                "type": "integer",
+                "minimum": 60,
+                "default": 300
+              },
+              "timeout_s": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 120,
+                "default": 30
+              },
+              "trigger": {
+                "type": "string",
+                "enum": [
+                  "exit_code",
+                  "changed",
+                  "match"
+                ]
+              },
+              "exit_code": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1
+                ]
+              },
+              "match": {
+                "type": "string",
+                "maxLength": 2048
+              }
+            }
+          },
+          "until": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "wake": {
+            "type": "string"
+          }
+        }
+      },
       "wait_state": {
         "type": "object",
         "required": [

@@ -292,7 +292,7 @@ func (s *Service) reportedRuntimeDeliveryPR(ctx context.Context, t Todo, machine
 	if sameReplyPR(t.PRURL, pr) {
 		return t.PRURL, nil
 	}
-	links, err := s.importOwnedTaskRepositoryLinks(ctx, t, machine, session, []string{pr}, "", time.Time{}, nil)
+	links, err := s.importOwnedTaskRepositoryLinks(ctx, t, machine, session, []string{pr}, pr, "", time.Time{}, nil)
 	if err != nil {
 		return "", err
 	}

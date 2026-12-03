@@ -1,5 +1,5 @@
 {
-  "legacy_tip": "ssh is no longer recommended. Install the node service on that computer, add it again with \"Computer connects\" or \"Hub connects\", and delete this entry once it's online.",
+  "legacy_tip": "Existing Tailcat computers can still connect. Use Persona Link to set up a new computer.",
   "title": "Computers",
   "subtitle": "Computers connected to the hub. One hub is all you need: install the node service on your other computers, then add them here.",
   "count_one": "{count} computer",
@@ -20,7 +20,7 @@
   "last_seen": "Last online {time}",
   "version_mismatch_hint": "This computer's node doesn't match the hub's version. Update the node service on that computer",
   "version_mismatch": "Version mismatch",
-  "legacy_tag": "ssh not recommended, see docs",
+  "legacy_tag": "Legacy Tailcat",
   "member_only": "Configured only on member \"{member}\"; the primary hub reaches this computer through it. Delete it from that hub's admin page.",
   "repair": "Re-pair",
   "pair_link_hint": "Create a pairing link for this computer's Persona Link",

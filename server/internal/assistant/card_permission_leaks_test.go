@@ -29,7 +29,8 @@ func TestPrivatePermissionStaysAppOnlyAcrossAllSessions(t *testing.T) {
 		}
 		done := e.raise(ix)
 		waitFor(t, "private main permission shown on apps", func() bool {
-			return e.lastShown(ix.ID).ID == ix.ID
+			got, ok := e.shown(ix.ID)
+			return ok && got.ID == ix.ID
 		})
 		e.settle()
 
@@ -72,7 +73,8 @@ func TestPrivatePermissionStaysAppOnlyAcrossAllSessions(t *testing.T) {
 		}
 		done := e.raise(ix)
 		waitFor(t, "private unsupervised-todo permission shown", func() bool {
-			return e.lastShown(ix.ID).ID == ix.ID
+			got, ok := e.shown(ix.ID)
+			return ok && got.ID == ix.ID
 		})
 		e.settle()
 
@@ -107,7 +109,8 @@ func TestPrivatePermissionStaysAppOnlyAcrossAllSessions(t *testing.T) {
 		}
 		done := e.raise(ix)
 		waitFor(t, "private supervised permission shown", func() bool {
-			return e.lastShown(ix.ID).ID == ix.ID
+			got, ok := e.shown(ix.ID)
+			return ok && got.ID == ix.ID
 		})
 		e.settle()
 
@@ -170,7 +173,10 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 			CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		}
 		done := e.raise(ix)
-		waitFor(t, "card routed to lead1", func() bool { return e.lastShown(ix.ID).Delegating })
+		waitFor(t, "card routed to lead1", func() bool {
+			got, ok := e.shown(ix.ID)
+			return ok && got.Delegating
+		})
 
 		if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{
 			"todo_id":   e.todo.ID,
@@ -294,7 +300,10 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 			done <- r
 		}()
 		e.waitPendingID(ix.ID)
-		waitFor(t, "card routed to lead1", func() bool { return e.lastShown(ix.ID).Delegating })
+		waitFor(t, "card routed to lead1", func() bool {
+			got, ok := e.shown(ix.ID)
+			return ok && got.Delegating
+		})
 
 		e.s.fleet.mu.Lock()
 		p := e.s.fleet.interactions[ix.ID]
@@ -328,7 +337,8 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 		ix2.CreatedAt = now.Add(time.Second)
 		done2 := e.raise(ix2)
 		waitFor(t, "re-announced wake-fallback card shown", func() bool {
-			return e.lastShown(ix.ID).CreatedAt.Equal(ix2.CreatedAt)
+			got, ok := e.shown(ix.ID)
+			return ok && got.CreatedAt.Equal(ix2.CreatedAt)
 		})
 		e.settle()
 		if e.pushesOf(ix.ID) != 0 {
@@ -977,7 +987,10 @@ func TestAgentCardsToOwnerRecordsSubscribedSourceAndKeepsSixClasses(t *testing.T
 		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	heldDone := e.raise(heldPerm)
-	waitFor(t, "held permission routed to lead1", func() bool { return e.lastShown(heldPerm.ID).Delegating })
+	waitFor(t, "held permission routed to lead1", func() bool {
+		got, ok := e.shown(heldPerm.ID)
+		return ok && got.Delegating
+	})
 
 	cardsToOwner(t, e.s, true)
 	e.s.settingsChanged(context.Background())

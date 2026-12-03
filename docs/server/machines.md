@@ -626,6 +626,24 @@ every write that passed the gate is audited; credentials stay in the extension. 
 bindings, start and reconnect, routes, audit, tools and what the web draws) is
 [machine-cloud-ops.md](../design/machine-cloud-ops.md).
 
+## Adding a computer over SSH
+
+Web **Machines → Add Computer → Advanced → Connect over SSH** and **Hub Admin → Computers → Advanced** are for
+users who already have key-based SSH access from the hub machine. Set up an alias in the SSH configuration of the
+account running the hub's built-in manager. The remote computer needs the node binary used by the existing SSH
+transport (`~/.persona/bin/personad` by default).
+
+The built-in manager runs `ssh -n -T -o BatchMode=yes -o ConnectTimeout=8 -o ClearAllForwardings=yes -- <alias> true`
+with a 12-second command context. It uses the SSH configuration and host key policy of that account. Only a localized,
+classified reason is sent to the client on failure. The test verifies SSH access. The machine becomes Online when the
+existing transport opens the node connection and the manager reports it.
+
+Add runs the test again and calls the normal live registration path only on success. It stores the entry in the
+manager's own list if it keeps one, or in `hub.json`, and starts connecting immediately. Test attempts record
+`ssh_test` with the outcome and successful registrations record `ssh_add` in the existing machine audit. No SSH
+diagnostics or credentials are recorded. The request shapes and roles are in
+[protocol.md](../protocol/protocol.md) "SSH computer setup".
+
 ## Renaming a computer
 
 A computer's name is its hub.json `name`; its id never changes. It can be renamed from the admin page, the web app's machine details (and, once PR 2 lands, the iOS / Mac / Android ones), the computer's

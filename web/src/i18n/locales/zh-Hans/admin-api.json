@@ -17,7 +17,7 @@
   "err_invalid_name": "名称最多 40 个字符，且不能换行",
   "err_invalid_proxy": "代理格式应为 socks5://主机:端口",
   "err_invalid_kind": "当前版本的 hub 不支持此连接方式，请先升级 hub。",
-  "err_ssh_unsupported": "已不再支持添加 SSH 电脑。请在该电脑上安装 node 服务，并选择「电脑主动连接」或「hub 主动连接」。",
+  "err_ssh_unsupported": "此处无法添加 Tailcat 电脑。若要使用 Persona Link，请选择「电脑主动连接」或「hub 主动连接」。",
   "err_not_service": "这台电脑不是通过「hub 主动连接」接入的",
   "err_exists": "已存在使用该 ID 的电脑",
   "err_not_active": "请先重启 hub，再操作这台电脑",

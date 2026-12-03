@@ -46,6 +46,38 @@ func (s *Service) modelQuotaUnavailable(ctx context.Context, machine, launcher, 
 	return h, blocked
 }
 
+// agyDefaultModelExhausted: launcher, an Antigravity launcher on machine, has a live quota record naming the model it
+// runs when no model is given, so a start with no model (a retry's launcher-only alternative) would hit that limit
+// again. AGY quota is per model and keeps the launcher selectable (#19402); an automatic retry still falls back from an
+// exhausted agy to Claude (#18963). The default comes from the cached model list, else the node's when there is such a
+// record; an unknown default, or a record naming no model, keeps the launcher.
+func (s *Service) agyDefaultModelExhausted(ctx context.Context, machine, launcher, agent string) bool {
+	if launcher != "agy" && agent != "agy" {
+		return false
+	}
+	h, ok := s.launcherHealth(ctx, machine, launcher)
+	if !ok || !h.agyQuota() || h.State == healthOK || len(h.limitModels()) == 0 {
+		return false
+	}
+	rows := s.cachedLauncherModelRows(ctx, machine, launcher)
+	if len(rows) == 0 {
+		if res, err := s.askLauncherModels(ctx, machine, launcher, false); err == nil {
+			rows = res.Models
+		}
+	}
+	for _, m := range rows {
+		if !m.Default {
+			continue
+		}
+		for _, id := range []string{m.ID, m.Resolved} {
+			if _, blocked := h.agyModelQuota(id); blocked {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Service) launcherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) map[string]*time.Time {
 	h, _ := s.launcherHealth(ctx, machine, launcher)
 	var limits map[string]*time.Time

@@ -125,6 +125,7 @@ export interface ConnectorRepair {
 export interface MachinesView {
   machines: AdminMachine[];
   tls: boolean;
+  ssh_setup?: boolean;
   restart: Restart;
 }
 

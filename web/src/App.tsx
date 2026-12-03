@@ -199,6 +199,9 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
 // lib/todo-triage.ts changes App's exports, so the page reloads where it used to refresh in place.
 export { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
 
+// What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
+if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
+
 export function App() {
   const [authed, setAuthed] = useState(() => !linked?.token && Boolean(getToken()));
   const [joining, setJoining] = useState(() => Boolean(linked?.token));

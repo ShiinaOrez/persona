@@ -3,13 +3,14 @@ import fixtures from "../../../../spec/fixtures/todo-wait/todo_wait.json";
 import type { TodoWait } from "../../lib/todo-wait-wire";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDate, initI18n, t } from "../../i18n";
 import { reset } from "../../lib/store";
 import { assistantEntries } from "../../lib/assistant-entries";
 import { todoStatusLabel, TODO_STATUS_INFO, type Todo } from "../../lib/todos";
 import { ParkedTaskRows } from "./ParkedTaskRow";
 import { TaskWaitInfo } from "./TaskWaitInfo";
+import { loadPages } from "../../lib/lazy-page";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -30,6 +31,8 @@ let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;
 const render = async (todo: Todo) => act(async () => { root.render(<TaskWaitInfo todo={todo} expanded />); });
 const text = (selector: string) => host.querySelector<HTMLElement>(selector)?.textContent ?? "";
+
+beforeAll(() => loadPages(), 60_000);
 
 beforeEach(async () => {
   await initI18n("en");
@@ -452,5 +455,119 @@ describe("TodoWait wire fixtures", () => {
   it.each([undefined, null])("keeps recorded evidence when wait is %s", async (wait) => {
     await render(makeTodo({ kind: "external_event", target: "Earlier target" }, { wait }));
     expect(text("[data-wait-target]")).toContain("Earlier target");
+  });
+});
+
+describe("watch evidence", () => {
+  it("renders a typed failure message as inert text", async () => {
+    const todo = makeTodo(undefined, { wait: { kind: "external_event", watch: {
+      park_at: new Date(NOW).toISOString(), machine: "computer", command: "check-build", interval_s: 60, timeout_s: 10, trigger: "changed", exit_code: 0, risk: "low",
+      observation: { checked_at: new Date(NOW).toISOString(), failure: {code: "unavailable", message: "<script>offline</script>"}, failures: 1 },
+    } } });
+    await render(todo);
+    expect(text("[data-watch-result]")).toContain("<script>offline</script>");
+    expect(host.querySelector("[data-watch-result] script")).toBeNull();
+  });
+  it("shows the current result and discloses technical details with command details collapsed", async () => {
+    const todo = makeTodo(undefined, { wait: { kind: "external_event", wake_condition: "The build completes", watch: {
+      park_at: new Date(NOW).toISOString(), machine: "computer", command: "check-build", interval_s: 60, timeout_s: 10, trigger: "exit_code", exit_code: 0, risk: "low",
+      observation: { checked_at: new Date(NOW).toISOString(), result: { exit_code: 1, output_hash: "abc", summary: "Still building" }, failures: 2, hit: false },
+    } } });
+    await render(todo);
+    expect(text("[data-watch-summary]")).toContain("Still building");
+    expect(text("[data-watch-summary]")).toContain("The build completes");
+    expect(text("[data-watch-details]")).toContain("check-build");
+    expect(text("[data-watch-summary]")).toContain("computer");
+    expect(host.querySelector("[data-watch-details]")?.hasAttribute("open")).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("watch controls", () => {
+  const watch = { park_at: "2026-11-17T11:00:00Z", machine: "computer", command: "check-build", interval_s: 60, timeout_s: 10, trigger: "changed", exit_code: 0, risk: "low" };
+  it("uses the projected review identity, prevents duplicates, and accepts an empty 202", async () => {
+    let finish!: (response: Response) => void;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    await render(makeTodo(undefined, { wait: { kind: "external_event", watch } }));
+    const check = host.querySelector<HTMLButtonElement>('[data-testid="watch-check"]')!;
+    await act(async () => { check.click(); check.click(); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/v1/todos/wait-1/watch/check");
+    expect(JSON.parse(options.body)).toEqual({ park_at: watch.park_at });
+    expect(check.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="watch-stop"]')!.disabled).toBe(true);
+    await act(async () => finish(new Response(null, { status: 202 })));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Check requested");
+    expect(check.disabled).toBe(false);
+  });
+  it("restores a stopped watch from the hub after remount and keeps its condition and command", async () => {
+    const todo = makeTodo(undefined, { wait: { kind: "external_event", wake_condition: "The build completes", watch } });
+    todo.supervision!.parked!.watch_stopped = true;
+    await render(todo);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Watch stopped");
+    expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
+    expect(host.querySelector('[data-testid="watch-stop"]')).toBeNull();
+    expect(text("[data-watch-summary]")).toContain("The build completes");
+    expect(text("[data-watch-details]")).toContain(watch.command);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render(JSON.parse(JSON.stringify(todo)));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Watch stopped");
+    expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("does not carry an accepted stop into a newer parked review", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await render(makeTodo(undefined, { wait: { kind: "external_event", watch } }));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="watch-stop"]')!.click());
+    expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
+    await render(makeTodo(undefined, { wait: { kind: "external_event", watch: { ...watch, park_at: "2026-11-18T11:00:00Z" } } }));
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="watch-check"]')?.disabled).toBe(false);
+    expect(host.textContent).not.toContain("Watch stopped");
+  });
+  it("uses the typed stopped projection without requiring legacy supervision", async () => {
+    const todo = makeTodo(undefined, { wait: { kind: "external_event", watch: { ...watch, stopped: true } } });
+    delete todo.supervision;
+    await render(todo);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Watch stopped");
+    expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
+    expect(host.querySelector('[data-testid="watch-stop"]')).toBeNull();
+    const resumed = makeTodo(undefined, { wait: { kind: "external_event", watch: { ...watch, stopped: false } } });
+    resumed.supervision!.parked!.watch_stopped = true;
+    await render(resumed);
+    expect(host.querySelector('[data-testid="watch-check"]')).not.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it("shows stop failures and allows retry, then accepts 204", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("Review changed", { status: 409 })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await render(makeTodo(undefined, { wait: { kind: "external_event", watch } }));
+    const stop = host.querySelector<HTMLButtonElement>('[data-testid="watch-stop"]')!;
+    await act(async () => stop.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Review changed");
+    expect(stop.disabled).toBe(false);
+    await act(async () => stop.click());
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/watch/stop");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Watch stopped");
+    expect(host.querySelector('[data-testid="watch-check"]')).toBeNull();
+    expect(host.querySelector('[data-testid="watch-stop"]')).toBeNull();
+  });
+});
+
+describe("existing waiting conditions", () => {
+  it.each([
+    ["pr_event", "merge_review", "The pull request merges"],
+    ["deploy_contains", "external_event", "The hub runs the approved revision"],
+    ["person_reply", "person_reply", "The recipient replies"],
+    ["date", "date", "The scheduled date arrives"],
+  ] as const)("keeps %s visible without borrowing a stale watch", async (_binding, kind, condition) => {
+    await render(makeTodo({ kind: "watch", wake: "Old watch", watch: { command: "old-command" } }, {
+      wait: { kind, waiting_on: "Current target", wake_condition: condition },
+    }));
+    expect(text("[data-wait-wake]")).toContain(condition);
+    expect(host.querySelector("[data-watch-summary]")).toBeNull();
+    expect(host.textContent).not.toContain("old-command");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -352,7 +352,7 @@ func TestResidentRefusedHandoverRollsBackWithoutSIGKILL(t *testing.T) {
 			}
 			tc.setupPlan(t, ctx, cancel, &plan, hangBarrier)
 
-			files, proceed, stop := plan.run(ctx, "update", id)
+			files, proceed, stop, _ := plan.run(ctx, "update", id)
 			if files != nil || proceed || stop != tc.wantStop {
 				t.Fatalf("plan.run = (files=%v, proceed=%v, stop=%v), want (nil, false, %v)", files, proceed, stop, tc.wantStop)
 			}

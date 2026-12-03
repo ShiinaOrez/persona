@@ -325,7 +325,7 @@ export function TodoDetailFocusBanner({
     : [];
   const waitBlocker = primary && blockers ? primaryWaitBlocker(primary, blockers) : undefined;
   const waitMergedIntoBlockers = waitBlocker && wait &&
-    !(wait.contact || wait.reason || wait.wake_condition || wait.wake_at || wait.until || wait.step || wait.pr_blockers?.length);
+    !(wait.contact || wait.reason || wait.wake_condition || wait.wake_at || wait.until || wait.step || wait.pr_blockers?.length || wait.watch);
   const waitTarget = primary?.target_kind === "todo" && waitBlocker && primary.waiting_on && !RAW_TODO_ID_RE.test(primary.waiting_on)
     ? { blocker: waitBlocker, title: primary.waiting_on }
     : undefined;

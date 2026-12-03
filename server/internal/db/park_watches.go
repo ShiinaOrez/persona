@@ -1,0 +1,82 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// ParkWatchRow is a durable observation job bound to one parking round.
+type ParkWatchRow struct {
+	TodoID      string
+	ParkAt      time.Time
+	Machine     string
+	Command     string
+	Condition   json.RawMessage
+	Observation json.RawMessage
+	Until       time.Time
+	NextAt      time.Time
+	LeaseUntil  time.Time
+	Stopped     bool
+	WakeKey     string
+}
+
+// PutParkWatch never resets the results of an existing parking round.
+func (d *DB) PutParkWatch(ctx context.Context, r ParkWatchRow) error {
+	_, err := d.pool.Exec(ctx, `INSERT INTO park_watches
+ (todo_id, park_at, machine, command, condition, until_at, next_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (todo_id,park_at) DO NOTHING`,
+		r.TodoID, r.ParkAt, r.Machine, r.Command, r.Condition, r.Until, r.NextAt)
+	return err
+}
+
+// ClaimParkWatches leases due work atomically, including jobs abandoned by a restart.
+func (d *DB) ClaimParkWatches(ctx context.Context, now time.Time) ([]ParkWatchRow, error) {
+	rows, err := d.pool.Query(ctx, `WITH due AS (
+ SELECT todo_id,park_at FROM park_watches WHERE NOT stopped AND until_at > $1
+ AND next_at <= $1 AND lease_until <= $1 ORDER BY next_at LIMIT 8 FOR UPDATE SKIP LOCKED
+ ) UPDATE park_watches w SET lease_until = $1 + interval '3 minutes'
+ FROM due WHERE w.todo_id=due.todo_id AND w.park_at=due.park_at
+ RETURNING w.todo_id,w.park_at,w.machine,w.command,w.condition,w.observation,w.until_at,w.next_at,w.lease_until,w.stopped,w.wake_key`, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ParkWatchRow
+	for rows.Next() {
+		var r ParkWatchRow
+		if err := rows.Scan(&r.TodoID, &r.ParkAt, &r.Machine, &r.Command, &r.Condition, &r.Observation, &r.Until, &r.NextAt, &r.LeaseUntil, &r.Stopped, &r.WakeKey); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// FinishParkWatch rejects results from a retired lease or stopped job.
+func (d *DB) FinishParkWatch(ctx context.Context, r ParkWatchRow) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE park_watches SET observation=$4,next_at=$5,lease_until='epoch',wake_key=$6,stopped=$7
+ WHERE todo_id=$1 AND park_at=$2 AND lease_until=$3 AND NOT stopped`, r.TodoID, r.ParkAt, r.LeaseUntil, r.Observation, r.NextAt, r.WakeKey, r.Stopped)
+	return tag.RowsAffected() == 1, err
+}
+
+// ParkWatchApproved binds an owner's approval to the exact bytes and machine.
+func (d *DB) ParkWatchApproved(ctx context.Context, machine, command string) (bool, error) {
+	var yes bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM park_watch_approvals WHERE machine=$1 AND command=$2)`, machine, command).Scan(&yes)
+	return yes, err
+}
+
+// ApproveParkWatch records only an affirmative owner decision.
+func (d *DB) ApproveParkWatch(ctx context.Context, machine, command, interaction string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `INSERT INTO park_watch_approvals(machine,command,interaction_id,approved_at) VALUES($1,$2,$3,$4)
+ ON CONFLICT(machine,command) DO NOTHING`, machine, command, interaction, at)
+	return err
+}
+
+// ControlParkWatch queues one check without stealing a live lease, or stops the exact round.
+func (d *DB) ControlParkWatch(ctx context.Context, id string, parkAt time.Time, stop bool, now time.Time) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE park_watches SET stopped=$3,next_at=$4
+ WHERE todo_id=$1 AND park_at=$2 AND NOT stopped AND until_at>$4`, id, parkAt, stop, now)
+	return tag.RowsAffected() == 1, err
+}

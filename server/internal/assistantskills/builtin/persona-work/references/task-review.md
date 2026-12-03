@@ -44,11 +44,12 @@ be loaded with every request. Read the section for the verdict you are about to 
 - `reason` is required: the cause of the wait plus the PR link. `waiting_on` is required: `someone_else`, `external_event` or `date`; owner decisions use `needs_user`.
 - `until`: a duration (`3d`, `36h`, `90m`) or RFC 3339, 1 minute to 30 days; default 24 hours. `date` requires RFC 3339.
 - `evidence` is required; inspect the source first. `recorded_by` is output only; missing legacy evidence is unverified.
-  - `kind`: `person_reply`, `merge_review`, `external_event` or `date`. `target`: the person or external object (≤200). `wake`: the observable change that ends the wait (≤600).
+  - `kind`: `person_reply`, `merge_review`, `external_event`, `date` or `watch`. `target`: the person or external object (≤200). `wake`: the observable change that ends the wait (≤600).
   - `next_actor`: `external` (a third party, system or time, with no prior owner step) or `owner` (use `needs_user` instead).
   - `url`: required for `merge_review` (a ready PR/MR) and for `external_event` unless `deploy_contains` is used. `ready: true` is for `merge_review` only.
   - `interaction_id` (`external_event` only): the worker's pending owner request id from `agents_list`.
   - `pr_event` for a GitHub PR: `merged`, or for `external_event` `terminal` / `terminal_or_review`.
+  - `watch` (`kind: watch` only): a bounded command watch on `machine` running `command` every `interval_s` (≥60, default 300) with `timeout_s` (1–120, default 30). `trigger` is `exit_code` (with `exit_code` 0 or 1), `changed` (starts from a baseline) or `match` (`match` is a literal string). A hit requests supervisor review.
   - `deploy_contains` (`external_event` only, replaces `url`): wakes when the serving build (`local_hub`, `nwverse/persona`) contains the 40-hex `commit`.
   - `contact` (required for `person_reply` and `merge_review`): the request actually sent: `channel`, `url` (the sent message or receipt, not a channel home page), `sender`, `sent_at` (actual time, not future), `request`, `status: sent`.
   - `reply` (`person_reply`): the exact ids from the configured lark-cli reader, never names: `source: larkcli`, `brand` (`feishu`/`lark`), `app_id`, `account_open_id`, `person_open_id` (the expected human in this app, not yourself), `chat_id`, `thread_id` (the provider topic id, not the root message id), `request_message_id`. `contact.url` must match the topic AppLink. A verified reply requests supervisor review, not direct delivery to the Agent.

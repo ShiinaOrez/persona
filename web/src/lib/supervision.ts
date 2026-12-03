@@ -1,3 +1,4 @@
+import type { TodoWaitWatch, TodoWaitWatchObservation } from "./todo-wait-wire";
 import type { CriterionArtifact, CriterionReview } from "./criterion-evidence-wire";
 import { formatDate, t } from "../i18n";
 import { isLegacyCodexRouteNotice } from "./compatibility";
@@ -12,6 +13,8 @@ export type ReviewState = "" | "pending_review" | "user_check" | "rework" | "nee
 /** What a parked task waits for (#3804, docs/assistant/todos.md "Parked tasks"): the reason in one sentence, until when,
  *  what kind of thing it waits on, and how many times in a row it was parked with no agent turn in between. */
 export interface Parked {
+  /** Persisted by the hub for the current parked review. */
+  watch_stopped?: boolean;
   reason: string;
   until: string;
   waiting_on: "owner_priority" | "someone_else" | "external_event" | "date" | "todo_handoff";
@@ -31,7 +34,8 @@ export interface ParkContact {
 }
 
 export interface ParkEvidence {
-  kind: "person_reply" | "merge_review" | "external_event" | "date";
+  kind: "person_reply" | "merge_review" | "external_event" | "date" | "watch";
+  watch?: TodoWaitWatch;
   target: string;
   url?: string;
   wake: string;
@@ -79,6 +83,7 @@ export interface ReviewCheck {
 }
 
 export interface TaskReview {
+  watch_observation?: TodoWaitWatchObservation;
   at: string;
   verdict: "accepted" | "rework" | "needs_user" | "parked" | "cancelled";
   /** "reviewer": a rework the independent reviewer's findings started (#2173); absent: the supervisor's. */
