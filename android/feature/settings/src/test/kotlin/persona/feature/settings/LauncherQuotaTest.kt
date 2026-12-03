@@ -35,7 +35,7 @@ class LauncherQuotaTest {
     @Test fun amountsReadByTheirUnit() {
         assertEquals("$496 / $800", QuotaText.amount(res, w(ratio = 0.62, used = 496.0, limit = 800.0, unit = "usd")))
         assertEquals("$12.50 / $50.00", QuotaText.amount(res, w(used = 12.5, limit = 50.0, unit = "usd")))
-        assertEquals("6401 / 1 万", QuotaText.amount(res, w(ratio = 0.64, used = 6401.0, limit = 10000.0, unit = "credits")))
+        assertEquals("6.4K / 10K", QuotaText.amount(res, w(ratio = 0.64, used = 6401.0, limit = 10000.0, unit = "credits")))
         assertEquals("8.4K / 500K token", QuotaText.amount(res, w(used = 8400.0, limit = 500000.0, unit = "tokens")))
         assertEquals("3 / 100 次", QuotaText.amount(res, w(used = 3.0, limit = 100.0, unit = "requests")))
         // percent, or no numbers: the ratio
@@ -48,10 +48,6 @@ class LauncherQuotaTest {
     }
 
     @Test fun countsMoneyAndUsage() {
-        assertEquals("287", QuotaText.count(res, 287.0))
-        assertEquals("1.2 万", QuotaText.count(res, 12000.0))
-        assertEquals("2.1 亿", QuotaText.count(res, 210552323.0))
-        assertEquals("60.1 亿", QuotaText.count(res, 6.012e9))
         assertEquals("123", QuotaText.money(123.12))
         assertEquals("9.90", QuotaText.money(9.9))
         assertEquals("287 次 · 211M token · $123", QuotaText.usage(res, QuotaUsage("今日", 287, 210552323, 123.12)))
@@ -62,9 +58,9 @@ class LauncherQuotaTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         data class Example(val locale: Locale, val usage: String, val requests: String, val credits: String, val tokens: String)
         val examples = listOf(
-            Example(Locale.ENGLISH, "12K requests · 1K tokens", "9999 / 10K requests", "9999 / 10K", "999 / 1K tokens"),
-            Example(Locale.SIMPLIFIED_CHINESE, "1.2 万 次 · 1K token", "9999 / 1 万 次", "9999 / 1 万", "999 / 1K token"),
-            Example(Locale.JAPANESE, "1.2万回・1Kトークン", "9999 / 1万回", "9999 / 1万", "999 / 1Kトークン"),
+            Example(Locale.ENGLISH, "12K requests · 1K tokens", "10K / 10K requests", "10K / 10K", "999 / 1K tokens"),
+            Example(Locale.SIMPLIFIED_CHINESE, "12K 次 · 1K token", "10K / 10K 次", "10K / 10K", "999 / 1K token"),
+            Example(Locale.JAPANESE, "12K回・1Kトークン", "10K / 10K回", "10K / 10K", "999 / 1Kトークン"),
         )
         for (example in examples) {
             val config = android.content.res.Configuration(context.resources.configuration).apply { setLocale(example.locale) }
@@ -73,6 +69,8 @@ class LauncherQuotaTest {
             assertEquals(example.locale.toString(), example.requests, QuotaText.amount(localized, w(used = 9999.0, limit = 10000.0, unit = "requests")))
             assertEquals(example.locale.toString(), example.credits, QuotaText.amount(localized, w(used = 9999.0, limit = 10000.0, unit = "credits")))
             assertEquals(example.locale.toString(), example.tokens, QuotaText.amount(localized, w(used = 999.0, limit = 1000.0, unit = "tokens")))
+            assertEquals(example.locale.toString(), "999K / 1M", QuotaText.amount(localized, w(used = 999499.0, limit = 999500.0, unit = "credits")))
+            assertEquals(example.locale.toString(), "-1K / 1K", QuotaText.amount(localized, w(used = -999.6, limit = 999.6, unit = "credits")))
         }
     }
 
